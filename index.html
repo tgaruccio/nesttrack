@@ -1054,7 +1054,7 @@ setTimeout(function(){
     <summary style="cursor:pointer;font-size:14px;font-weight:600;">How this works</summary>
     <div style="font-size:12.5px;line-height:1.6;color:var(--text2);margin-top:10px;display:flex;flex-direction:column;gap:10px;">
       <div><strong>1. Drop in the subject.</strong> The tax record or the MLS sheet for the seller's home. NestTrack reads the beds, baths, size, year and taxes. Check them and fix anything that's off.</div>
-      <div><strong>2. Drop in your comps.</strong> Run your search in the MLS, export the results as a PDF (agent full or a CMA export), and drop it here. Up to 5 PDFs and 15 homes are read. Up to 8 go in the report; the most recent sales are ticked for you.</div>
+      <div><strong>2. Drop in your comps.</strong> Run your search in the MLS, export the results as a PDF (agent full or a CMA export), and drop it here. Up to 5 PDFs and 15 homes. Every home you export goes in the report — remove one with the ✕ if something extra got pulled in.</div>
       <div><strong>3. Tell the AI what it can't see.</strong> Anything you know that isn't in the MLS: the kitchen was just redone, the basement takes water, the seller has to move by March.</div>
       <div><strong>4. Generate, edit, send.</strong> Every section can be changed. Send it as a private link by email, with a short video of you walking them through it if you want.</div>
       <div style="background:var(--surface2);border-radius:var(--r);padding:12px;">
@@ -40104,7 +40104,7 @@ function cmaEmailHtml(st, agent, link){
 }
 
 // ── CMA builder (agent Tools). The report itself is cmaRenderHtml above. ──
-var CMA_MAX_PDFS = 5, CMA_MAX_READ = 15, CMA_MAX_IN = 8;
+var CMA_MAX_PDFS = 5, CMA_MAX_READ = 15;
 var CMA_SUBJ_FIELDS = [
   ['street','Street address'],['unit','Unit'],['city','City'],['state','State'],['zip','ZIP'],
   ['beds','Beds'],['fullBaths','Full baths'],['halfBaths','Half baths'],['sqft','Sq ft'],
@@ -40215,8 +40215,8 @@ async function cmaReadComps(ev){
   if (ev && ev.target) ev.target.value = '';
   if (!files.length) return;
   if (files.length > CMA_MAX_PDFS) { _cmaSay('cma-comps-status', 'Up to ' + CMA_MAX_PDFS + ' PDFs at a time. Only the first ' + CMA_MAX_PDFS + ' were read.', true); files = files.slice(0, CMA_MAX_PDFS); }
-  var bad = files.filter(function(f){ return (!/\.pdf$/i.test(f.name||'') && f.type !== 'application/pdf') || f.size > 15*1024*1024; });
-  if (bad.length) { _cmaSay('cma-comps-status', 'Each file must be a PDF under 15 MB.', true); return; }
+  var bad = files.filter(function(f){ return (!/\.pdf$/i.test(f.name||'') && f.type !== 'application/pdf') || f.size > 22*1024*1024; });
+  if (bad.length) { _cmaSay('cma-comps-status', 'Each file must be a PDF under 22 MB. Export without photos, or split it into two PDFs.', true); return; }
   var have = {}; _cma.comps.forEach(function(c){ have[_cmaCompId(c)] = 1; });
   var added = 0, skipped = 0, errs = [];
   for (var i = 0; i < files.length; i++) {
@@ -40239,26 +40239,20 @@ async function cmaReadComps(ev){
   var msg = added ? added + ' home' + (added===1?'':'s') + ' read.' : 'No new homes were found.';
   if (skipped) msg += ' ' + CMA_MAX_READ + ' is the most that can be read, so the rest were left out.';
   if (errs.length) msg += ' ' + errs.join(' ');
-  _cmaSay('cma-comps-status', msg + (added ? ' The ' + CMA_MAX_IN + ' most recent sales are ticked; change them below.' : ''), !added);
+  _cmaSay('cma-comps-status', msg + (added ? ' All of them go in the report. Remove any you don\'t want with ✕.' : ''), !added);
   if (_cma.write) _cmaPreview();
 }
-function _cmaAutoInclude(){
-  var ms = function(c){ var d = _cmaDate(c.closeDate); return d ? d.getTime() : 0; };
-  var sold = _cma.comps.filter(function(c){ return c.status === 'sold'; }).sort(function(a,b){ return ms(b) - ms(a); });
-  var other = _cma.comps.filter(function(c){ return c.status !== 'sold'; });
-  var take = {}; sold.concat(other).slice(0, CMA_MAX_IN).forEach(function(c){ take[c.key] = 1; });
-  _cma.comps.forEach(function(c){ c.include = !!take[c.key]; });
-}
+// Every home the agent exported goes in the report. They remove one with the ✕.
+function _cmaAutoInclude(){ _cma.comps.forEach(function(c){ c.include = true; }); }
 function _cmaRetier(){ _cma.comps.forEach(function(c){ if (!c.tierSet) c.tier = cmaAutoTier(c, _cma.subject); }); }
 function _cmaDrawComps(){
   var box = _cmaEl('cma-comps-table'); if (!box) return;
   if (!_cma.comps.length) { box.innerHTML = ''; return; }
-  var e = _cmaEsc, n = _cma.comps.filter(function(c){ return c.include !== false; }).length;
+  var e = _cmaEsc, n = _cma.comps.length;
   var inp = 'style="width:84px;padding:4px 6px;font-size:12px;"';
   var rows = _cma.comps.map(function(c){
     var price = c.status === 'sold' ? 'closePrice' : 'listPrice';
-    return '<tr style="border-bottom:1px solid var(--border);'+(c.include===false?'opacity:.55;':'')+'">'
-      + '<td style="padding:6px 4px;"><input type="checkbox" '+(c.include!==false?'checked':'')+' onchange="cmaCompTick(\''+c.key+'\',this)"/></td>'
+    return '<tr style="border-bottom:1px solid var(--border);">'
       + '<td style="padding:6px 4px;min-width:150px;"><div style="font-weight:600;">'+e(_cmaFullAddr(c))+'</div><div style="color:var(--text3);font-size:11px;">'+e(c.status)+(c.closeDate?' · '+e(c.closeDate):'')+(c.beds||_cmaBathsLabel(c)?' · '+e([c.beds,_cmaBathsLabel(c)].filter(Boolean).join('/'))+' bd/ba':'')+'</div></td>'
       + '<td style="padding:6px 4px;"><input type="number" '+inp+' value="'+e(c.sqft||'')+'" placeholder="sq ft" onchange="cmaCompSet(\''+c.key+'\',\'sqft\',this.value)"/></td>'
       + '<td style="padding:6px 4px;"><input type="number" '+inp+' value="'+e(c[price]||'')+'" placeholder="'+(c.status==='sold'?'sold':'list')+' $" onchange="cmaCompSet(\''+c.key+'\',\''+price+'\',this.value)"/></td>'
@@ -40266,17 +40260,10 @@ function _cmaDrawComps(){
       + ['direct','bracketing','directional'].map(function(t){ return '<option value="'+t+'"'+(c.tier===t?' selected':'')+'>'+t+'</option>'; }).join('') + '</select></td>'
       + '<td style="padding:6px 4px;"><button class="btn btn-sm" title="Remove" onclick="cmaCompRemove(\''+c.key+'\')" style="padding:3px 8px;">✕</button></td></tr>';
   }).join('');
-  box.innerHTML = '<div style="font-size:12px;color:var(--text3);margin-bottom:6px;">'+n+' of up to '+CMA_MAX_IN+' in the report. <b>Direct</b>: same beds, baths and about the same size. <b>Bracketing</b>: a bit bigger or smaller. <b>Directional</b>: older sale or a different kind of home — context only.</div>'
-    + '<div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;font-size:12.5px;"><thead><tr style="text-align:left;color:var(--text3);font-size:11px;"><th></th><th>Home</th><th>Sq ft</th><th>Price</th><th>Tier</th><th></th></tr></thead><tbody>'+rows+'</tbody></table></div>';
+  box.innerHTML = '<div style="font-size:12px;color:var(--text3);margin-bottom:6px;">'+n+' home'+(n===1?'':'s')+' in the report. <b>Direct</b>: same beds, baths and about the same size. <b>Bracketing</b>: a bit bigger or smaller. <b>Directional</b>: older sale or a different kind of home — context only.</div>'
+    + '<div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;font-size:12.5px;"><thead><tr style="text-align:left;color:var(--text3);font-size:11px;"><th>Home</th><th>Sq ft</th><th>Price</th><th>Tier</th><th></th></tr></thead><tbody>'+rows+'</tbody></table></div>';
 }
 function _cmaComp(k){ for (var i = 0; i < _cma.comps.length; i++) if (_cma.comps[i].key === k) return _cma.comps[i]; return null; }
-function cmaCompTick(k, el){
-  var c = _cmaComp(k); if (!c) return;
-  if (el.checked && _cma.comps.filter(function(x){ return x.include !== false; }).length >= CMA_MAX_IN) {
-    el.checked = false; _cmaSay('cma-comps-status', CMA_MAX_IN + ' homes is the most for one report. Untick one first.', true); return;
-  }
-  c.include = !!el.checked; _cmaDrawComps(); if (_cma.write) _cmaPreview();
-}
 function cmaCompSet(k, f, v){
   var c = _cmaComp(k); if (!c) return;
   if (f === 'tier') { c.tier = v; c.tierSet = true; }
@@ -40455,6 +40442,7 @@ async function cmaLoad(id){
     var out = await _socialApi('/api/v1/cma/get?id=' + encodeURIComponent(id));
     var d = {}; try { d = JSON.parse(out.data || '{}'); } catch(e){}
     _cma = Object.assign(_cmaBlank(), d, { id: out.id, url: out.url });
+    _cmaAutoInclude();
     _cmaDrawAll();
     window.scrollTo(0, 0);
   } catch(e) { if (typeof showToast === 'function') showToast((e && e.message) || 'That report could not be opened.'); }
