@@ -39637,7 +39637,7 @@ function _lpSocialCaption(d, url){
   var sq=t(d.sqft).replace(/[^0-9]/g,''); if(sq) facts.push(Number(sq).toLocaleString('en-US')+' sq ft');
   if(facts.length) lines.push(facts.join(' \u00b7 '));
   if(t(d.descHead)) lines.push(t(d.descHead));
-  var feats=t(d.features).split('|').map(function(x){ return x.trim(); }).filter(Boolean).slice(0,4);
+  var feats=_lpFeatList(d.features).slice(0,4);
   if(feats.length) lines.push(feats.join(' \u00b7 '));
   lines.push('Photos and details: '+url);
   return lines.join('\n');
@@ -39671,6 +39671,14 @@ async function lpShareListing(id){
 }
 window.lpShareListing=lpShareListing;
 
+// Features are comma-separated. Pages saved before that used "|", so a list with "|" in it is
+// still split on "|" (its items may themselves contain commas).
+function _lpFeatList(s){
+  var t=String(s==null?'':s);
+  return t.split(t.indexOf('|')!==-1?'|':',').map(function(x){ return x.trim(); }).filter(Boolean);
+}
+window._lpFeatList=_lpFeatList;
+
 // ── Fill a listing page from the MLS sheet ──
 // The worker reads the PDF (the same reader the emailed sheets use) and hands back the facts.
 // Only what the sheet shows is filled in; the headline and photos stay the agent's.
@@ -39693,7 +39701,9 @@ async function lpReadSheet(ev){
     put('lpl-address',s.address); put('lpl-price',s.price); put('lpl-liststatus',s.badge);
     put('lpl-beds',s.beds); put('lpl-baths',s.baths); put('lpl-sqft',s.sqft); put('lpl-lot',s.lotSize);
     put('lpl-year',s.yearBuilt); put('lpl-type',s.propType); put('lpl-desc',s.description);
-    if(s.features && s.features.length) put('lpl-features',s.features.join(' | '));
+    if(s.features && s.features.length) put('lpl-features',s.features.join(', '));
+    // The headline is only filled when the agent has not written one.
+    var hd=document.getElementById('lpl-deschead'); if(hd && !hd.value.trim() && s.headline) hd.value=String(s.headline);
     if(s.mlsNumber) _lpMls=String(s.mlsNumber);
     say((s.multiple?'That PDF had more than one listing, so the first one was used. ':'')+'Filled in from the sheet. Check it over, add photos, then Save.');
   }catch(e){ say((e&&e.message)||'The sheet could not be read.', true); }
@@ -39714,7 +39724,7 @@ async function _lpInboxDraw(make){
     +'<div style="font-size:12px;font-weight:700;color:#047857;margin-bottom:6px;">\uD83D\uDCE7 Email an MLS sheet to make or update a listing page</div>'
     +'<div style="display:flex;align-items:center;gap:8px;"><code id="lp-inbox-addr" style="flex:1;min-width:0;font-size:12px;word-break:break-all;color:#065F46;">'+partnerEsc(addr)+'</code>'
     +'<button class="btn btn-sm" onclick="lpInboxCopy()" style="flex-shrink:0;">Copy</button></div>'
-    +'<div style="font-size:11px;color:#047857;opacity:.85;margin-top:6px;">Attach the PDF, or send the listing from the MLS. Send it again after a price or status change and the page updates. Keep this address private.</div>'
+    +'<div style="font-size:11px;color:#047857;opacity:.85;margin-top:6px;">Attach your MLS listing sheet (PDF) for every detail. Or send the listing straight from your MLS: if its email links to the listing, the photos come too. Send it again after a price or status change and the page updates. Keep this address private.</div>'
   +'</div>';
 }
 window._lpInboxDraw=_lpInboxDraw;
@@ -39760,8 +39770,8 @@ async function lpEditListing(id){
     +_lpField('Property type (e.g. Single Family)','lpl-type',cfg.propType)
     +_lpField('Headline (e.g. Stunning 4-Bed Colonial)','lpl-deschead',cfg.descHead)
     +_lpField('Description','lpl-desc',cfg.description,true)
-    +_lpField('Features (separate with | )','lpl-features',cfg.features)
-    +'<div style="font-size:11px;color:var(--text3);margin-top:-2px;">e.g. Updated kitchen | 3-car garage | Finished basement</div>'
+    +_lpField('Features (separate with commas)','lpl-features',cfg.features)
+    +'<div style="font-size:11px;color:var(--text3);margin-top:-2px;">e.g. Updated kitchen, 3-car garage, Finished basement</div>'
     +_lpField('Video URL — YouTube or Vimeo (optional)','lpl-video',cfg.videoUrl)
     +'<div style="font-size:11px;color:var(--text3);margin-top:-2px;">Paste the normal share link — no need to find the embed code.</div>'
     +_lpField('3D tour / Matterport URL (optional)','lpl-tour',cfg.tourUrl)
