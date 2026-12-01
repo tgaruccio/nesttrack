@@ -1207,9 +1207,10 @@ setTimeout(function(){
     <button data-t="look" onclick="siteTab('look')">3. Look</button>
     <button data-t="home" onclick="siteTab('home')">4. Home page</button>
     <button data-t="tools" onclick="siteTab('tools')">5. Tools</button>
-    <button data-t="pages" onclick="siteTab('pages')">6. Blog &amp; areas</button>
-    <button data-t="search" onclick="siteTab('search')">7. Home search</button>
-    <button data-t="domain" onclick="siteTab('domain')">8. Your domain</button>
+    <button data-t="social" onclick="siteTab('social')">6. Social</button>
+    <button data-t="pages" onclick="siteTab('pages')">7. Blog &amp; areas</button>
+    <button data-t="search" onclick="siteTab('search')">8. Home search</button>
+    <button data-t="domain" onclick="siteTab('domain')">9. Your domain</button>
   </div>
 
   <div class="sb-wrap">
@@ -1262,7 +1263,6 @@ setTimeout(function(){
           <div></div>
         </div>
         <div><label class="flabel">Heading on the "Follow along" bar</label><input type="text" id="st-follow" maxlength="90" placeholder="Homes, tips and local news" data-cfg/></div>
-        <label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;cursor:pointer;"><input type="checkbox" id="st-feeddef" data-cfg checked style="width:auto;margin-top:3px;"/><span>When I post from <b>Social</b>, show it on my website too. Your latest three posts show under your links, and all of them on a <b>Social</b> page. You can still untick it on any post.</span></label>
         <button class="btn sb-next" onclick="siteTab('look')">Next →</button>
       </div>
 
@@ -1347,6 +1347,17 @@ setTimeout(function(){
         <div class="sb-sec">Tools on your site</div>
         <div class="sb-help">Pick what to add. They show as a row of buttons near the top of your home page and on a <b>Tools</b> page in your menu. They're connected to your NestTrack account: change your partners or pre-approval link in NestTrack and your site updates by itself, no publishing needed.</div>
         <div id="st-tools" style="display:flex;flex-direction:column;gap:8px;"></div>
+        <button class="btn sb-next" onclick="siteTab('social')">Next →</button>
+      </div>
+
+      <!-- 6. Social -->
+      <div class="sb-pane" data-p="social">
+        <div class="sb-sec">Your social posts on your website</div>
+        <div class="sb-help">Posts you make in <b>Social</b> can show on your website too: your latest three under your social links on the home page, and all of them on a <b>Social</b> page in your menu, with your blog under it. They show up by themselves, no publishing needed.</div>
+        <label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;cursor:pointer;"><input type="checkbox" id="st-feeddef" data-cfg checked style="width:auto;margin-top:3px;"/><span><b>Show my posts on my website.</b> New posts start with "Also show this on my website" ticked, and you can untick it on any post. Turn this off and the Social page comes off your site.</span></label>
+        <div><button class="btn" onclick="siteFeedNew()" style="background:#1D4ED8;color:#fff;border-color:#1D4ED8;">＋ New post</button></div>
+        <div class="sb-sec" style="margin-top:4px;">On your website</div>
+        <div id="sb-feed" style="display:flex;flex-direction:column;gap:6px;font-size:12.5px;"></div>
         <button class="btn sb-next" onclick="siteTab('pages')">Next →</button>
       </div>
 
@@ -37092,6 +37103,8 @@ function socDraw(){
     body = list.map(_socCard).join('');
   }
   root.innerHTML = '<div class="soc-shell">'+rail+'<div style="min-width:0;">'+tabs+body+'</div></div>';
+  // Sent here by "New post" on the Website page.
+  if(_soc.openNew){ _soc.openNew=false; socCompose(); }
 
   // While something is on its way out, keep the lists fresh. Otherwise leave them alone.
   var busy=_soc.posts.some(function(p){ return p.status==='publishing' || (p.status==='scheduled' && p.scheduledAt-Date.now() < 5*60*1000); });
@@ -41172,6 +41185,7 @@ function siteTab(t){
   try { localStorage.setItem('ntSiteTab', t); } catch(e){}
   if (t !== 'pages' && _site.editing) siteCloseEditor();
   if (t === 'pages') sitePrevGo('blog/index.html', true);
+  else if (t === 'social') { _siteDrawFeed(); sitePrevGo('social/index.html', true); }
   else if (t === 'search' && _site.pages['homes/index.html']) sitePrevGo('homes/index.html');
   else if (t === 'home' || t === 'you' || t === 'look') sitePrevGo('index.html', true);
   window.scrollTo(0, 0);
@@ -41551,6 +41565,37 @@ function _siteDrawTsts(){
 function _siteReadTsts(){ var q = document.querySelectorAll('#st-tsts .st-tq'), n = document.querySelectorAll('#st-tsts .st-tn'), out = []; for (var i = 0; i < q.length; i++) { if (q[i].value.trim()) out.push({ quote:q[i].value.trim(), name:((n[i] || {}).value || '').trim() }); } return out; }
 function siteAddTst(){ _site.tsts = _siteReadTsts(); if (_site.tsts.length >= 8) { _siteToast('Eight reviews is the most.'); return; } _site.tsts.push({ quote:'', name:'' }); _siteDrawTsts(); var all = document.querySelectorAll('#st-tsts .st-tq'); if (all.length) all[all.length - 1].focus(); }
 function siteDelTst(i){ _site.tsts = _siteReadTsts(); _site.tsts.splice(i, 1); _siteDrawTsts(); siteChanged(); }
+
+// ── Social tab: the posts on the website, and taking one off ──
+async function _siteDrawFeed(){
+  var b = _siteEl('sb-feed'); if (!b) return;
+  b.innerHTML = '<div style="color:var(--text3);">Loading…</div>';
+  try {
+    var out = await _socialApi('/api/v1/site/feed/mine');
+    var x = out.items || [];
+    if (!x.length) { b.innerHTML = '<div style="color:var(--text3);line-height:1.5;">No posts on your website yet. Press <b>New post</b>, or tick "Also show this on my website" on your next post in Social.</div>'; return; }
+    b.innerHTML = x.map(function(p){
+      var m = (p.media || [])[0] || {}, pic = m.thumb || m.url || p.still || '';
+      var when = new Date(p.at).toLocaleDateString('en-US', { month:'short', day:'numeric' });
+      return '<div class="sb-row" style="align-items:center;gap:10px;">'
+        + (pic ? '<img src="' + _siteE(pic) + '" alt="" style="width:46px;height:46px;object-fit:cover;border-radius:6px;flex:none;"/>' : '<div style="width:46px;height:46px;border-radius:6px;background:var(--surface2,#f1f3f5);display:flex;align-items:center;justify-content:center;flex:none;">Aa</div>')
+        + '<div style="min-width:0;flex:1;"><div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + _siteE(p.caption || (p.kind === 'video' ? 'Video' : 'Photo')) + '</div><div style="font-size:11px;color:var(--text3);">' + (p.upcoming ? 'Goes up ' + when : 'On your site · ' + when) + (p.kind === 'video' ? ' · video' : '') + '</div></div>'
+        + '<button class="btn btn-sm" onclick="siteFeedRemove(\'' + _siteE(p.id) + '\')">Remove</button></div>';
+    }).join('');
+  } catch(e) { b.innerHTML = '<div style="color:#B91C1C;">' + _siteE((e && e.message) || 'Your posts could not be loaded.') + '</div>'; }
+}
+async function siteFeedRemove(id){
+  if (!confirm('Take this post off your website? It stays on your social accounts.')) return;
+  try { await _socialApi('/api/v1/site/feed/remove', 'POST', { id: id }); _siteToast('Taken off your website.'); }
+  catch(e) { _siteToast((e && e.message) || 'That did not go through.'); }
+  _siteDrawFeed(); sitePreviewSoon();
+}
+// Opens Social with a new post ready to write.
+function siteFeedNew(){
+  if (typeof _soc !== 'undefined') _soc.openNew = true;
+  if (typeof go === 'function') go('social', document.querySelector('[data-pg=social]'));
+}
+window.siteFeedRemove = siteFeedRemove; window.siteFeedNew = siteFeedNew;
 
 // ── Google preview and the small in-app writer for it ──
 function siteGPrev(){
