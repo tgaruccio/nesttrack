@@ -1320,7 +1320,7 @@ setTimeout(function(){
         <div id="st-tsts" style="display:flex;flex-direction:column;gap:8px;"></div>
         <button class="btn btn-sm" onclick="siteAddTst()" style="align-self:flex-start;">＋ Add a review</button>
         <div class="sb-sec">What's on the home page, in order</div>
-        <div class="sb-help">Untick to hide a section; use the arrows to move it. Your top section stays first and your contact form stays last. (A section with nothing in it — no reviews yet, say — doesn't show either way.)</div>
+        <div class="sb-help">Drag a section by its name to move it; untick Show to hide it. Your top section stays first and your contact form stays last. (A section with nothing in it — no reviews yet, say — doesn't show either way.)</div>
         <div id="st-order" style="display:flex;flex-direction:column;gap:4px;"></div>
         <div class="sb-sec">How you show up in Google</div>
         <div class="sb-help">When someone Googles you, your site shows as a <b style="color:#1a0dab;">blue headline</b> with <span style="color:#4d5156;">two lines of gray text</span> under it. Leave these blank and NestTrack writes them from your name and towns.</div>
@@ -41186,18 +41186,43 @@ function _siteDrawOrder(){
   SITE_HOME_ORDER.forEach(function(x){ if (ord.indexOf(x[0]) < 0) ord.push(x[0]); });
   _site.homeOrder = ord;
   var lbl = {}; SITE_HOME_ORDER.forEach(function(x){ lbl[x[0]] = x[1]; });
-  b.innerHTML = ord.map(function(k, i){
+  b.innerHTML = ord.map(function(k){
     var on = !(_site.sections && _site.sections[k] === false);
-    return '<div style="display:flex;align-items:center;gap:8px;border:1px solid var(--border);border-radius:8px;padding:6px 8px;background:var(--surface,#fff);' + (on ? '' : 'opacity:.55;') + '">'
-      + '<input type="checkbox" style="width:auto;" ' + (on ? 'checked ' : '') + 'onchange="siteSecToggle(\'' + k + '\',this.checked)" aria-label="Show ' + _siteE(lbl[k]) + '"/>'
-      + '<span style="flex:1;font-size:13px;">' + _siteE(lbl[k]) + '</span>'
-      + '<button type="button" class="btn btn-sm" style="padding:2px 9px;" ' + (i ? '' : 'disabled ') + 'onclick="siteSecMove(\'' + k + '\',-1)" aria-label="Move up">↑</button>'
-      + '<button type="button" class="btn btn-sm" style="padding:2px 9px;" ' + (i < ord.length - 1 ? '' : 'disabled ') + 'onclick="siteSecMove(\'' + k + '\',1)" aria-label="Move down">↓</button></div>';
+    return '<div class="so-row" data-k="' + k + '" style="display:flex;align-items:center;gap:10px;border:1px solid var(--border);border-radius:8px;padding:8px 10px;background:var(--surface,#fff);user-select:none;' + (on ? '' : 'opacity:.55;') + '">'
+      + '<span class="so-h" title="Drag to move" style="cursor:grab;touch-action:none;font-size:18px;line-height:1;color:var(--text3);padding:2px 4px;">⠿</span>'
+      + '<span class="so-h" style="flex:1;font-size:13px;cursor:grab;touch-action:none;">' + _siteE(lbl[k]) + '</span>'
+      + '<label style="display:flex;align-items:center;gap:5px;font-size:12px;color:var(--text3);cursor:pointer;"><input type="checkbox" style="width:auto;" ' + (on ? 'checked ' : '') + 'onchange="siteSecToggle(\'' + k + '\',this.checked)"/>Show</label></div>';
   }).join('');
+  b.querySelectorAll('.so-h').forEach(function(h){ h.addEventListener('pointerdown', _siteOrderDrag); });
+}
+// Drag a row by its handle or name: the list reorders live under the pointer (mouse or finger).
+function _siteOrderDrag(e){
+  if (e.button > 0) return;
+  var row = e.target.closest('.so-row'), box = _siteEl('st-order'); if (!row || !box) return;
+  e.preventDefault();
+  row.style.boxShadow = '0 8px 20px rgba(0,0,0,.15)'; row.style.borderColor = 'var(--text2)'; row.style.position = 'relative'; row.style.zIndex = 2;
+  document.body.style.cursor = 'grabbing';
+  var move = function(ev){
+    var rows = [].slice.call(box.querySelectorAll('.so-row'));
+    for (var i = 0; i < rows.length; i++) {
+      var r = rows[i]; if (r === row) continue;
+      var bb = r.getBoundingClientRect();
+      if (ev.clientY > bb.top && ev.clientY < bb.bottom) {
+        if (ev.clientY < bb.top + bb.height / 2) box.insertBefore(row, r); else box.insertBefore(row, r.nextSibling);
+        break;
+      }
+    }
+  };
+  var up = function(){
+    document.removeEventListener('pointermove', move); document.removeEventListener('pointerup', up); document.removeEventListener('pointercancel', up);
+    row.style.boxShadow = ''; row.style.borderColor = ''; row.style.zIndex = ''; document.body.style.cursor = '';
+    var ord = [].slice.call(box.querySelectorAll('.so-row')).map(function(r){ return r.getAttribute('data-k'); });
+    if (ord.join() !== (_site.homeOrder || []).join()) { _site.homeOrder = ord; siteChanged(); }
+  };
+  document.addEventListener('pointermove', move); document.addEventListener('pointerup', up); document.addEventListener('pointercancel', up);
 }
 function siteSecToggle(k, on){ _site.sections = _site.sections || {}; _site.sections[k] = !!on; _siteDrawOrder(); siteChanged(); }
-function siteSecMove(k, d){ var o = _site.homeOrder, i = o.indexOf(k), j = i + d; if (i < 0 || j < 0 || j >= o.length) return; o.splice(i, 1); o.splice(j, 0, k); _siteDrawOrder(); siteChanged(); }
-window.siteSecToggle = siteSecToggle; window.siteSecMove = siteSecMove;
+window.siteSecToggle = siteSecToggle;
 // ── Tools: NestTrack tools on the website. The pre-approval link and partners are copied to the site's
 // record whenever they change, and the live site reads them from there. ──
 var SITE_TOOL_LIST = [
