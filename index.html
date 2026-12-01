@@ -2884,6 +2884,9 @@ setTimeout(function(){
 .pln-card.posted .pln-t{color:var(--text2);}
 .pln-top{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11.5px;font-weight:600;color:var(--text2);}
 .pln-pill{font-size:11px;font-weight:700;padding:3px 9px;border-radius:999px;background:var(--surface2);color:var(--text2);white-space:nowrap;}
+.pln-loc{font-style:normal;display:inline-block;margin-left:6px;padding:1px 7px;border-radius:20px;background:var(--blue-lt);color:var(--blue-dk);font-size:10.5px;font-weight:600;vertical-align:1px;}
+.pln-by{font-size:11.5px;font-weight:600;color:var(--amber-dk);margin-top:4px;}
+.pln-src{font-size:12.5px;color:var(--text2);margin-top:6px;}.pln-src a{color:var(--green-dk);font-weight:600;text-decoration:none;}
 .pln-pill.scripted{background:var(--blue-lt);color:var(--blue-dk);}
 .pln-pill.filmed{background:var(--amber-lt);color:var(--amber-dk);}
 .pln-pill.posted{background:var(--green-lt);color:var(--green-dk);}
@@ -37393,7 +37396,7 @@ function plnMonth(m){ if(m===_pln.month || _pln.busy) return; _pln.month=m; _pln
 // ── Content profile ──
 function _plnFormStart(){
   var p=_pln.profile||{};
-  _pln.form={ market:p.market||'', communities:(p.communities||[]).join(', '), focus:p.focus||'', voice:p.voice||'', cta:p.cta||'', perWeek:p.perWeek||3, own:false, say:'' };
+  _pln.form={ market:p.market||'', communities:(p.communities||[]).join(', '), focus:p.focus||'', voice:p.voice||'', cta:p.cta||'', perWeek:p.perWeek||3, mix:p.mix||'mix', own:false, say:'' };
   var fbk=_plnFilmBlock();
   _pln.form.filmDay=fbk?String(fbk.day||''):''; _pln.form.filmStart=(fbk&&fbk.startTime)||'09:00'; _pln.form.filmEnd=fbk?(fbk.endTime||''):'11:00';
   _pln.form.own = !!(_pln.form.voice && _plnVoices.indexOf(_pln.form.voice)===-1);
@@ -37402,6 +37405,10 @@ function plnEditProfile(on){ _pln.editProfile=!!on; if(on) _plnFormStart(); else
 function plnField(k, v){ if(_pln.form) _pln.form[k]=v; }
 function plnVoice(v){ if(!_pln.form) return; if(v==='__own'){ _pln.form.own=true; if(_plnVoices.indexOf(_pln.form.voice)!==-1) _pln.form.voice=''; } else { _pln.form.own=false; _pln.form.voice=v; } _plnDraw(); if(v==='__own'){ var i=document.getElementById('pln-voice'); if(i) i.focus(); } }
 function plnPerWeek(v){ if(_pln.form){ _pln.form.perWeek=+v||3; _plnDraw(); } }
+function plnMix(v){ if(_pln.form){ _pln.form.mix=v; _plnDraw(); } }
+// What the videos cover. Half and half unless the agent picks one.
+var _plnMixes=[['mix','Half and half','Half real estate, half local'],['realestate','Only real estate','Only real estate'],['local','Only local','Only local news']];
+function _plnMixWord(m){ var x=_plnMixes.filter(function(r){ return r[0]===m; })[0]; return x?x[2]:_plnMixes[0][2]; }
 function plnFilmField(k, v){ if(!_pln.form) return; _pln.form[k]=String(v||''); if(k==='filmDay') _plnDraw(); }
 // andPlan: after saving, hand straight off to the AI.
 async function plnSaveProfile(andPlan){
@@ -37409,7 +37416,7 @@ async function plnSaveProfile(andPlan){
   if(!String(f.market||'').trim()){ f.say='Add your market first: the city or area you work in.'; _plnDraw(); var m=document.getElementById('pln-market'); if(m) m.focus(); return; }
   f.say='';
   var w=andPlan ? _plnOpenTab() : null;
-  var ok=await _plnSend('/api/v1/content/profile', { market:f.market, communities:f.communities, focus:f.focus, voice:f.voice, cta:f.cta, perWeek:f.perWeek },
+  var ok=await _plnSend('/api/v1/content/profile', { market:f.market, communities:f.communities, focus:f.focus, voice:f.voice, cta:f.cta, perWeek:f.perWeek, mix:f.mix||'mix' },
     function(){ _pln.editProfile=false; _pln.form=null; });
   if(!ok){ try { if(w) w.close(); } catch(e){} return; }
   var filmOk=await _plnFilmSave(f);
@@ -37708,6 +37715,8 @@ function _plnFormHtml(){
     +   '<div class="pln-f"><div class="l">How you talk</div><div class="pln-chips">'+chips+'</div>'
     +     (f.own ? '<input class="pln-in" id="pln-voice" type="text" maxlength="160" aria-label="How you talk, in your own words" placeholder="In a few words" value="'+partnerEsc(f.voice)+'" oninput="plnField(\'voice\',this.value)"/>' : '')+'</div>'
     +   '<div class="pln-f"><label for="pln-cta">What should viewers do at the end of a video?</label><input class="pln-in" id="pln-cta" type="text" maxlength="200" placeholder="Book a call, send you a message, get a guide…" value="'+partnerEsc(f.cta)+'" oninput="plnField(\'cta\',this.value)"/></div>'
+    +   '<div class="pln-f"><div class="l">What your videos cover</div><div class="pln-chips">'+_plnMixes.map(function(m){ return '<button type="button" class="'+((f.mix||'mix')===m[0]?'on':'')+'" onclick="plnMix(\''+m[0]+'\')">'+m[1]+'</button>'; }).join('')+'</div>'
+    +     '<p class="pln-fine">'+({ mix:'Half your videos answer real estate questions. The other half are local news that touches homes: new businesses, new development, city projects, community events, market numbers, and changes homeowners feel like taxes or trash pickup.', realestate:'Every video answers a real estate question people in your market are asking.', local:'Every video is local news that touches homes: new businesses, new development, city projects, community events, market numbers, and changes homeowners feel like taxes or trash pickup.' })[f.mix||'mix']+(f.mix==='realestate'?'':' Never crime, safety, school ratings or politics. Each local idea links to where it came from.')+'</p></div>'
     +   _plnFilmHtml(f, opts)
     + '</div>'
     + '<div class="pln-say" role="alert">'+partnerEsc(f.say||'')+'</div>'
@@ -37719,14 +37728,19 @@ function _plnFormHtml(){
     + '</div>';
 }
 
+// "2026-12-05" as "Sat, Dec 5".
+function _plnDayWord(d){ var m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(String(d||'')); if(!m) return ''; var t=new Date(+m[1], +m[2]-1, +m[3]); return t.toLocaleDateString('en-US',{ weekday:'short', month:'short', day:'numeric' }); }
+function _plnSafeUrl(u){ u=String(u||''); return /^https:\/\/[^\s<>"']+$/.test(u) ? u : ''; }
 function _plnCardHtml(v){
   var id=_plnId(v.id); if(!id) return '';
   var word={ idea:'Idea', scripted:'Scripted', filmed:'Filmed', posted:'Posted' }[v.status]||'Idea';
-  var sub = v.own ? 'Added by you' : (v.search ? 'Answers: '+v.search : (v.angle||''));
+  var loc=v.topic==='local';
+  var sub = v.own ? 'Added by you' : (loc ? (v.angle||'') : (v.search ? 'Answers: '+v.search : (v.angle||'')));
   return '<div class="pln-card'+(v.keep?' kept':'')+(v.posted?' posted':'')+'">'
-    + '<div class="pln-top"><span>'+v.n+(v.format_label?' · '+partnerEsc(v.format_label):'')+'</span><span class="pln-pill '+partnerEsc(v.status||'idea')+'">'+word+'</span></div>'
+    + '<div class="pln-top"><span>'+v.n+(v.format_label?' · '+partnerEsc(v.format_label):'')+(loc?' <i class="pln-loc">Local</i>':'')+'</span><span class="pln-pill '+partnerEsc(v.status||'idea')+'">'+word+'</span></div>'
     + '<button class="pln-t" onclick="plnOpen(\''+id+'\')">'+partnerEsc(v.title)+'</button>'
     + (sub?'<div class="pln-s">'+partnerEsc(sub)+'</div>':'')
+    + (loc && v.post_by && !v.posted ? '<div class="pln-by">Post by '+partnerEsc(_plnDayWord(v.post_by))+'</div>' : '')
     + '<div class="pln-foot"><label class="pln-chk"><input type="checkbox"'+(v.filmed?' checked':'')+' onchange="plnSet(\''+id+'\',\'filmed\',this.checked)"/>Filmed</label>'
     + (v.own ? '' : '<button class="pln-keep'+(v.keep?' on':'')+'" aria-pressed="'+(v.keep?'true':'false')+'" onclick="plnSet(\''+id+'\',\'keep\','+(v.keep?'false':'true')+')">'+(v.keep?'Kept':'Keep')+'</button>')
     + '</div></div>';
@@ -37739,6 +37753,7 @@ function _plnBoardHtml(){
   var bits=[p.market].concat((p.communities||[]).length?[(p.communities||[]).join(', ')]:[]).concat(p.voice?[p.voice]:[]).concat(p.cta?['“'+p.cta+'”']:[]);
   var fday=_plnFilmBlock();
   bits.push((p.perWeek||3)+' videos a week'+(fday&&fday.day?', filmed on '+fday.day+'s':''));
+  bits.push(_plnMixWord(p.mix||'mix'));
   var months=_plnMonths();
   var h=_plnClaudeHtml()+'<div class="pln-strip"><div><b>Your content profile</b>'+partnerEsc(bits.join(' · '))+'</div><button class="pln-btn sm" onclick="plnEditProfile(true)">Edit</button></div>';
   h+='<div class="pln-head"><div>'
@@ -37841,7 +37856,9 @@ function _plnDetailHtml(v){
   }
   var c=v.captions||{}, cap=c.instagram||c.tiktok||'';
   var h=back+'<div class="pln-detail">'
-    + '<div class="pln-dh"><div style="min-width:0;flex:1 1 300px;"><div class="pln-tags"><span>Video '+v.n+' · Week '+v.week+'</span></div><h2>'+partnerEsc(v.title)+'</h2></div>'
+    + '<div class="pln-dh"><div style="min-width:0;flex:1 1 300px;"><div class="pln-tags"><span>Video '+v.n+' · Week '+v.week+'</span>'+(v.topic==='local'?'<i class="pln-loc">Local</i>':'')+'</div><h2>'+partnerEsc(v.title)+'</h2>'
+    + (v.topic==='local' && (v.source||v.post_by) ? '<div class="pln-src">'+(v.post_by?'<b>Post by '+partnerEsc(_plnDayWord(v.post_by))+'</b>':'')+(v.post_by&&_plnSafeUrl(v.source)?' · ':'')+(_plnSafeUrl(v.source)?'<a href="'+partnerEsc(_plnSafeUrl(v.source))+'" target="_blank" rel="noopener noreferrer">Source: '+partnerEsc((function(){ try { return new URL(v.source).hostname.replace(/^www\./,''); } catch(e){ return 'link'; } })())+' ↗</a>':'')+'</div>' : '')
+    + '</div>'
     + '<div class="pln-morewrap"><button class="pln-btn" aria-haspopup="true" aria-expanded="'+(_pln.more?'true':'false')+'" onclick="plnMore()">More ▾</button>'+_plnMoreHtml(v)+'</div></div>';
   if(show.why && !v.own){
     var why=(v.search?'Answers the search “'+v.search+'.” ':'')+(v.evidence||'');
