@@ -1206,9 +1206,10 @@ setTimeout(function(){
     <button data-t="you" onclick="siteTab('you')">2. About you</button>
     <button data-t="look" onclick="siteTab('look')">3. Look</button>
     <button data-t="home" onclick="siteTab('home')">4. Home page</button>
-    <button data-t="pages" onclick="siteTab('pages')">5. Blog &amp; areas</button>
-    <button data-t="search" onclick="siteTab('search')">6. Home search</button>
-    <button data-t="domain" onclick="siteTab('domain')">7. Your domain</button>
+    <button data-t="tools" onclick="siteTab('tools')">5. Tools</button>
+    <button data-t="pages" onclick="siteTab('pages')">6. Blog &amp; areas</button>
+    <button data-t="search" onclick="siteTab('search')">7. Home search</button>
+    <button data-t="domain" onclick="siteTab('domain')">8. Your domain</button>
   </div>
 
   <div class="sb-wrap">
@@ -1333,10 +1334,18 @@ setTimeout(function(){
         <div class="sb-sec">Fine print under your forms (optional)</div>
         <div class="sb-help">Under each form there's a small checkbox line where people agree you can call, text or email them back. Leave it blank to use the standard wording shown, or type your brokerage's.</div>
         <textarea id="st-consent" rows="3" style="width:100%;box-sizing:border-box;" data-cfg></textarea>
+        <button class="btn sb-next" onclick="siteTab('tools')">Next →</button>
+      </div>
+
+      <!-- 5. Tools -->
+      <div class="sb-pane" data-p="tools">
+        <div class="sb-sec">Tools on your site</div>
+        <div class="sb-help">Pick what to add. They show as a row of buttons near the top of your home page and on a <b>Tools</b> page in your menu. They're connected to your NestTrack account: change your partners or pre-approval link in NestTrack and your site updates by itself, no publishing needed.</div>
+        <div id="st-tools" style="display:flex;flex-direction:column;gap:8px;"></div>
         <button class="btn sb-next" onclick="siteTab('pages')">Next →</button>
       </div>
 
-      <!-- 4. Blog & areas -->
+      <!-- 6. Blog & areas -->
       <div class="sb-pane" data-p="pages">
         <div id="site-pagelist" style="display:flex;flex-direction:column;gap:10px;">
           <div class="sb-help"><b>Blog posts</b> answer questions buyers and sellers Google, like "How much house can I afford?". <b>Area pages</b> are guides to the towns you sell in, like "Living in Bay Village" — they show in your Areas menu and list your homes for sale in that town automatically.</div>
@@ -13634,11 +13643,15 @@ window.loadAgentPartners = loadAgentPartners;
 // Save the team list (leader's doc).
 async function _saveTeamPartners() {
   try { await fb.setDoc(fb.doc(fb.db,'agent_partners', _partnerTeamId), {partners:_teamPartners, hidden:(_partnerIsLeaderView()?_hiddenPartnerIds:[]), _v2:true}); } catch(e){ console.log('saveTeam:',e.message); }
+  // The agent's website shows this list live; keep its copy current.
+  if (typeof _siteSyncToolsSoon === 'function') _siteSyncToolsSoon();
 }
 // Save this user's personal list + hidden (member's own doc).
 async function _savePersonalPartners() {
   var id = _partnerAgentId || (userProfile && userProfile.agentId) || '';
   try { await fb.setDoc(fb.doc(fb.db,'agent_partners', id), {partners:_personalPartners, hidden:_hiddenPartnerIds, _v2:true}); } catch(e){ console.log('savePersonal:',e.message); }
+  // The agent's website shows this list live; keep its copy current.
+  if (typeof _siteSyncToolsSoon === 'function') _siteSyncToolsSoon();
 }
 // Persist whichever doc holds this user's hidden list.
 async function _saveHidden() { if (_partnerIsLeaderView()) await _saveTeamPartners(); else await _savePersonalPartners(); }
@@ -41080,6 +41093,7 @@ async function siteOpen(){
   var t = 'connect'; try { t = localStorage.getItem('ntSiteTab') || ''; } catch(e){}
   siteTab(_site.data.connected ? (t && t !== 'connect' ? t : 'you') : 'connect');
   sitePreviewSoon(true);
+  _siteSyncTools();
   // Sent here from Social's "Add to blog": open that post in the editor.
   if (_site.openPost) { var op = _site.openPost; _site.openPost = ''; siteTab('pages'); siteEditPost(op); }
 }
@@ -41106,7 +41120,7 @@ function _siteFillForm(){
   _site.template = c.template || 'signature'; _site.heroImage = c.heroImage || '';
   set('st-css', c.customCss || '');
   _site.stats = Array.isArray(c.stats) ? c.stats.slice() : []; _site.tsts = Array.isArray(c.testimonials) ? c.testimonials.slice() : [];
-  _siteDrawTpl(); _siteDrawSwatches(); _siteHeroThumb(); _siteDrawStats(); _siteDrawTsts();
+  _site.tools = Object.assign({}, c.tools || {}); _siteDrawTools(); _siteDrawTpl(); _siteDrawSwatches(); _siteHeroThumb(); _siteDrawStats(); _siteDrawTsts();
   _siteDrawImgs(); siteGPrev();
   _siteSay('st-img-status', /^data:/.test(_site.photo) ? 'Your profile photo is small — add a bigger one for the best look.' : '');
   // A site that has never been saved gets its starting settings saved right away.
@@ -41124,6 +41138,51 @@ function _siteBindForm(){
     sitePrevNav(m.ntPreviewNav, m.from || _site.prevPath);
   });
 }
+// ── Tools: NestTrack tools on the website. The pre-approval link and partners are copied to the site's
+// record whenever they change, and the live site reads them from there. ──
+var SITE_TOOL_LIST = [
+  ['preapproval','Get pre-approved','A button that opens your pre-approval application.'],
+  ['calculator','Mortgage calculator','Monthly payment with taxes and insurance, with a pre-approval button under it.'],
+  ['homeValue','What’s my home worth?','The home value form on its own page. Requests come in as leads.'],
+  ['moving','Moving checklist','Your NestTrack moving checklist. Visitors tick it off and can email it to themselves (that’s a lead).'],
+  ['photo','Photo-ready checklist','Room-by-room prep before listing photos. Great for sellers; emailing it is a lead.'],
+  ['partners','Preferred partners','Your Preferred Partners list, with call, text, email and website buttons.'],
+  ['contactCard','Save my contact','A button that adds you to their phone contacts in one tap.']
+];
+function _siteReadTools(){ var o = {}; SITE_TOOL_LIST.forEach(function(t){ o[t[0]] = !!(_site.tools && _site.tools[t[0]]); }); return o; }
+function _siteToolNote(k){
+  if (k === 'preapproval' || k === 'calculator') {
+    var l = (typeof agentPreApproval === 'function' && agentPreApproval()) || '';
+    if (k === 'calculator') return '';
+    return l ? 'Uses: <a href="' + _siteE(l) + '" target="_blank" rel="noopener">' + _siteE(l.replace(/^https?:\/\//,'').slice(0,48)) + '…</a>' : '<span style="color:#B45309;">No pre-approval link in NestTrack yet — add your lender or your apply link in your profile, and the button appears by itself.</span>';
+  }
+  if (k === 'partners') { var n = (typeof agentPartners !== 'undefined' && agentPartners) ? agentPartners.length : 0; return (n ? n + ' partner' + (n === 1 ? '' : 's') + ' from your list' : 'Your partner list is empty') + ' · <a href="#" onclick="event.preventDefault();go(\'partners\',document.querySelector(\'[data-pg=partners]\'));">Edit partners</a>'; }
+  if (k === 'contactCard') return 'Uses your name, phone, email, brokerage and photo from “About you”.';
+  return '';
+}
+function _siteDrawTools(){
+  var b = _siteEl('st-tools'); if (!b) return;
+  b.innerHTML = SITE_TOOL_LIST.map(function(t){
+    var on = !!(_site.tools && _site.tools[t[0]]), note = _siteToolNote(t[0]);
+    return '<label style="display:flex;gap:10px;align-items:flex-start;border:1px solid ' + (on ? 'var(--text2)' : 'var(--border)') + ';border-radius:var(--r);padding:10px 12px;cursor:pointer;background:var(--surface,#fff);">'
+      + '<input type="checkbox" style="width:auto;margin-top:3px;" ' + (on ? 'checked ' : '') + 'onchange="siteToolToggle(\'' + t[0] + '\',this.checked)"/>'
+      + '<span style="min-width:0;"><b style="font-size:13.5px;">' + t[1] + '</b><span style="display:block;font-size:12px;color:var(--text3);line-height:1.45;">' + t[2] + '</span>' + (note ? '<span style="display:block;font-size:12px;margin-top:3px;">' + note + '</span>' : '') + '</span></label>';
+  }).join('');
+}
+function siteToolToggle(k, on){ _site.tools = _site.tools || {}; _site.tools[k] = !!on; _siteDrawTools(); siteChanged(); if (on && (k === 'preapproval' || k === 'partners' || k === 'calculator')) _siteSyncTools(); }
+var _siteSyncT = null;
+async function _siteSyncTools(){
+  try {
+    if (!userProfile || !userProfile.agentId) return;
+    if (typeof loadAgentPartners === 'function' && (typeof _partnerAgentId === 'undefined' || _partnerAgentId !== userProfile.agentId || !agentPartners.length)) await loadAgentPartners(userProfile.agentId);
+    var ps = (typeof agentPartners !== 'undefined' ? agentPartners : []).map(function(p){ return { cat:p.cat||'', name:p.name||'', co:p.co||'', phone:p.phone||'', email:p.email||'', web:p.web||'', note:p.note||'', topPick:!!p.topPick }; });
+    await _socialApi('/api/v1/site/tools-sync', 'POST', { preApproval: (typeof agentPreApproval === 'function' && agentPreApproval()) || '', partners: ps });
+    _siteDrawTools();
+  } catch(e){}
+}
+// Called from the Preferred Partners page after any change.
+function _siteSyncToolsSoon(){ clearTimeout(_siteSyncT); _siteSyncT = setTimeout(_siteSyncTools, 1500); }
+window._siteSyncToolsSoon = _siteSyncToolsSoon; window.siteToolToggle = siteToolToggle;
 function _siteDrawImgs(){
   var b = _siteEl('st-imgs'); if(!b) return;
   var one = function(u, label, k){ return u ? '<div style="text-align:center;font-size:11px;color:var(--text3);"><img src="'+_siteE(u)+'" style="width:72px;height:72px;object-fit:cover;border-radius:8px;border:1px solid var(--border);display:block;margin-bottom:3px;"/>'+label+' <a href="#" onclick="event.preventDefault();_site.'+k+'=\'\';_siteDrawImgs();siteChanged();">remove</a></div>' : ''; };
@@ -41140,6 +41199,7 @@ function _siteReadForm(){
     areasServed: v('st-areas'),
     seo: { title:v('st-seot'), description:v('st-seod') },
     social: { facebook:v('st-fb'), instagram:v('st-ig'), youtube:v('st-yt'), linkedin:v('st-li'), tiktok:v('st-tt') },
+    tools: _siteReadTools(),
     sections: { listings:ck('st-sx-listings'), homeValue:ck('st-sx-value'), alerts:ck('st-sx-alerts'), calculator:ck('st-sx-calc') },
     consentText: v('st-consent'),
     categories: (_site.cats || []).slice(),
@@ -41515,7 +41575,15 @@ window.addEventListener('resize', function(){ try { _sitePrevFit(); } catch(e){}
 function _sitePrevShow(){
   var f = _siteEl('site-preview'); if (!f) return;
   _sitePrevFit();
-  f.srcdoc = _site.pages[_site.prevPath] || _site.pages['index.html'] || '';
+  var html = _site.pages[_site.prevPath] || _site.pages['index.html'] || '';
+  // Every page is shown locked down, except the home search page: an MLS search can't run inside a
+  // locked-down frame, so that one page is shown as a stand-alone page that can't reach NestTrack.
+  if (_site.prevPath === 'homes/index.html') {
+    f.removeAttribute('sandbox'); f.removeAttribute('srcdoc'); f.src = 'data:text/html;charset=utf-8,' + encodeURIComponent(html);
+  } else {
+    if (f.getAttribute('src')) { f.removeAttribute('src'); }
+    f.setAttribute('sandbox', 'allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox'); f.srcdoc = html;
+  }
   var l = _siteEl('site-preview-label'); if (l) l.textContent = 'Live preview · /' + _site.prevPath.replace(/index\.html$/, '');
 }
 function sitePrevGo(path, soft){
@@ -41548,6 +41616,7 @@ async function sitePublish(){
   if (_siteCfgT) { clearTimeout(_siteCfgT); _siteCfgT = null; await siteSaveConfig(); }
   if (_sitePostT) { clearTimeout(_sitePostT); _sitePostT = null; await sitePostSave(); }
   if (btn) { btn.disabled = true; btn.textContent = 'Publishing…'; }
+  await _siteSyncTools();
   _siteSay('site-pub-status', '');
   try {
     var out = await _socialApi('/api/v1/site/publish', 'POST', {});
