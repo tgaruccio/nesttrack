@@ -1262,6 +1262,7 @@ setTimeout(function(){
           <div></div>
         </div>
         <div><label class="flabel">Heading on the "Follow along" bar</label><input type="text" id="st-follow" maxlength="90" placeholder="Homes, tips and local news" data-cfg/></div>
+        <label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;cursor:pointer;"><input type="checkbox" id="st-feeddef" data-cfg checked style="width:auto;margin-top:3px;"/><span>When I post from <b>Social</b>, show it on my website too. Your latest three posts show under your links, and all of them on a <b>Social</b> page. You can still untick it on any post.</span></label>
         <button class="btn sb-next" onclick="siteTab('look')">Next →</button>
       </div>
 
@@ -2781,6 +2782,7 @@ setTimeout(function(){
 .soc-madd{width:84px;height:84px;border-radius:10px;border:1.5px dashed var(--border2,var(--border));background:none;color:var(--text3);font-size:11px;font-weight:600;cursor:pointer;font-family:inherit;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;}
 .soc-madd:hover{border-color:var(--green);color:var(--green-dk);}
 .soc-madd span{font-size:22px;line-height:1;font-weight:400;}
+.soc-webt{display:flex;align-items:center;gap:8px;margin:8px 0 2px;font-size:13px;cursor:pointer;}.soc-webt input{width:auto;margin:0;}
 .soc-hint{font-size:11.5px;color:var(--text3);line-height:1.5;margin:4px 2px 14px;}
 .soc-hint.warn{color:#8A5A08;}
 .soc-seg{display:inline-flex;border:1.5px solid var(--border);border-radius:10px;overflow:hidden;}
@@ -37939,6 +37941,7 @@ async function socDeletePost(id){
   var p=_soc.posts.find(function(x){ return x.id===id; }); if(!p) return;
   var q = p.status==='scheduled' ? 'Cancel this scheduled post? It will not be published.'
         : (p.status==='draft' ? 'Delete this draft?' : 'Remove this from your list?\n\nAnything already published stays up. Delete it on the platform itself if you want it taken down.');
+  if(p.web && p.status!=='draft') q+='\n\nIt also comes off your website.';
   if(!confirm(q)) return;
   try { await _socialApi('/api/v1/social/posts/delete', 'POST', { id:id }); _socToast(p.status==='scheduled'?'Post cancelled.':'Removed.'); }
   catch(e){ _socToast((e&&e.message)||'Could not do that.'); }
@@ -37954,7 +37957,9 @@ function socCompose(post, slotMs, seed){
   var chs=_socChannels();
   var hasSched=(_socSchedule().slots||[]).length>0;
   // mode: queue (next open posting time) | next (front of the queue) | now | time (picked)
-  var c={ id:'', channels:{}, caption:'', media:[], mode:(hasSched?'queue':'now'), at:Date.now()+3600000, tt:{}, ttInfo:{}, yt:{}, gb:{} };
+  var c={ id:'', channels:{}, caption:'', media:[], mode:(hasSched?'queue':'now'), at:Date.now()+3600000, tt:{}, ttInfo:{}, yt:{}, gb:{},
+    // Also show it on the agent's website: their own setting decides for a new post.
+    web:(post ? post.web===true : (_soc.webInfo ? !!(_soc.webInfo.has && _soc.webInfo.def) : undefined)) };
   if(slotMs){ c.mode='time'; c.at=slotMs; }
   if(post){
     c.id=post.id; c.caption=post.caption||'';
@@ -37996,7 +38001,7 @@ function socCompose(post, slotMs, seed){
   modal.innerHTML =
       '<div class="soc-mh"><b>'+(post?(post.status==='draft'?'Edit draft':'Edit post'):'New post')+'</b><button onclick="socCloseCompose()" aria-label="Close">&times;</button></div>'
     + '<div class="soc-mb"><div class="soc-ed">'
-    +   '<div class="soc-lab">Post to</div><div class="soc-pick" id="soc-pick"></div>'
+    +   '<div class="soc-lab">Post to</div><div class="soc-pick" id="soc-pick"></div><div id="soc-web"></div>'
     +   '<textarea id="soc-cap" maxlength="2200" placeholder="What do you want to say?" oninput="socCapInput()"></textarea>'
     +   '<div class="soc-cnt" id="soc-cnt">0 / 2200</div>'
     +   '<div class="soc-lab">Photos or video</div><div class="soc-media" id="soc-media"></div>'
@@ -38018,9 +38023,40 @@ function socCompose(post, slotMs, seed){
   document.getElementById('soc-at').value=_socLocalInput(c.at);
   box.classList.add('on');
   socComposeDraw();
+  _socWebLoad(); _socWebDraw(c);
   if(seed && !post && seed.files && seed.files.length) _socAddFiles(seed.files);
 }
 window.socCompose=socCompose;
+
+// ── "Also show on my website" ──
+// Shown only to agents with a website. Their site setting decides whether it starts ticked.
+function _socWebLoad(){
+  if(_soc.webInfo!==undefined) return;
+  _soc.webInfo=null;
+  _socialApi('/api/v1/site').then(function(j){
+    var cf=(j&&j.config)||{};
+    _soc.webInfo={ has:!!(cf.agent&&cf.agent.name), def:cf.feedDefault!==false };
+  }).catch(function(){ _soc.webInfo={ has:false, def:false }; }).then(function(){
+    var c=_soc.c; if(!c) return;
+    if(c.web===undefined) c.web=!!(_soc.webInfo.has && _soc.webInfo.def);
+    _socWebDraw(c);
+  });
+}
+function _socWebDraw(c){
+  var el=document.getElementById('soc-web'); if(!el) return;
+  if(!_soc.webInfo || !_soc.webInfo.has){ el.innerHTML=''; return; }
+  el.innerHTML='<label class="soc-webt"><input type="checkbox"'+(c.web?' checked':'')+' onchange="socWebSet(this.checked)"/><span>🌐 Also show this on my website</span></label>';
+}
+function socWebSet(on){ if(_soc.c) _soc.c.web=!!on; }
+window.socWebSet=socWebSet;
+// A small copy of a photo for the website's grid, so visitors don't load full-size photos.
+async function _socThumb(file){
+  var bmp=await createImageBitmap(file), w=bmp.width, h=bmp.height, sc=Math.min(1, 480/Math.max(w,h));
+  var cv=document.createElement('canvas'); cv.width=Math.max(1,Math.round(w*sc)); cv.height=Math.max(1,Math.round(h*sc));
+  var x=cv.getContext('2d'); x.fillStyle='#fff'; x.fillRect(0,0,cv.width,cv.height); x.drawImage(bmp,0,0,cv.width,cv.height);
+  try { if(bmp.close) bmp.close(); } catch(e){}
+  return await new Promise(function(res){ cv.toBlob(res,'image/jpeg',0.78); });
+}
 
 function socEdit(id){ var p=_soc.posts.find(function(x){ return x.id===id; }); if(p) socCompose(p); }
 window.socEdit=socEdit;
@@ -38543,6 +38579,9 @@ async function socSubmit(draft){
     // Files not yet on the server go up first. Each one is remembered as it lands, so a
     // retry after a failure does not send the same file twice.
     var todo=c.media.filter(function(m){ return !m.key; });
+    // Website posts: a small copy of each new photo for the website's grid.
+    var webTh=[];
+    if(!draft && c.web){ for(var wi=0;wi<c.media.length;wi++){ var wm=c.media[wi]; if(wm.kind==='image' && wm.file){ try { webTh[wi]=await _socThumb(wm.file); } catch(e){} } } }
     // A small still of the post is made before the files go up, while they are still here.
     var stillBlob=null;
     if(todo.length && c.media[0] && !c.media[0].key){ try { stillBlob=await _socStill(c.media[0]); } catch(e){ stillBlob=null; } }
@@ -38561,10 +38600,12 @@ async function socSubmit(draft){
     }
     // The still is a nicety: if it cannot be made or sent, the post goes out without one.
     if(stillBlob){ try { c.thumbKey=(await _socialUpload(stillBlob, 'image/jpeg', 'still.jpg', function(){})).key; } catch(e){} }
+    var webThumbs=[];
+    for(var wj=0;wj<c.media.length;wj++){ webThumbs[wj]=''; if(webTh[wj]){ try { webThumbs[wj]=(await _socialUpload(webTh[wj], 'image/jpeg', 'thumb.jpg', function(){})).key; } catch(e){} } }
     _socSay(draft?'Saving…':(c.mode==='now'?'Posting…':'Scheduling…'));
     var out=await _socialApi('/api/v1/social/posts', 'POST', { id:c.id||undefined, draft:!!draft, channels:ids, caption:caption,
       media:c.media.map(function(m){ return m.key; }), thumb:c.thumbKey||undefined, scheduledAt:(!draft&&c.mode==='time')?at:0,
-      when:(!draft&&(c.mode==='queue'||c.mode==='next'))?c.mode:'', tiktok:_socTtPayload(c, ids), youtube:_socYtPayload(c, ids), google:_socGbPayload(c, ids) });
+      when:(!draft&&(c.mode==='queue'||c.mode==='next'))?c.mode:'', web:!!c.web, webThumbs:webThumbs, tiktok:_socTtPayload(c, ids), youtube:_socYtPayload(c, ids), google:_socGbPayload(c, ids) });
     _soc.busy=false;
     _socDiscardCopies(c, false);
     socCloseCompose(true);
@@ -41168,7 +41209,7 @@ function _siteFillForm(){
   set('st-idxembed', ix.embed || ''); set('st-idxurl', ix.url || '');
   var ck = function(id, v){ var el=_siteEl(id); if(el) el.checked = v !== false; };
   _site.sections = Object.assign({}, sx); _site.homeOrder = Array.isArray(c.homeOrder) && c.homeOrder.length ? c.homeOrder.slice() : SITE_HOME_ORDER.map(function(x){ return x[0]; }); _siteDrawOrder();
-  set('st-follow', c.followTitle || '');
+  set('st-follow', c.followTitle || ''); var fdf = _siteEl('st-feeddef'); if (fdf) fdf.checked = c.feedDefault !== false;
   _site.photo = c.heroPhoto || a.photo || ''; _site.logo = a.logo || '';
   _site.cats = Array.isArray(c.categories) ? c.categories.slice() : ['Home Buyers', 'Home Sellers', 'Local News'];
   _site.template = c.template || 'signature'; _site.heroImage = c.heroImage || ''; _site.heroPhoto = '';
@@ -41301,7 +41342,7 @@ function _siteReadForm(){
     seo: { title:v('st-seot'), description:v('st-seod') },
     social: { facebook:v('st-fb'), instagram:v('st-ig'), youtube:v('st-yt'), linkedin:v('st-li'), tiktok:v('st-tt') },
     tools: _siteReadTools(),
-    sections: _siteReadSections(), homeOrder: (_site.homeOrder || []).slice(), followTitle: v('st-follow'),
+    sections: _siteReadSections(), homeOrder: (_site.homeOrder || []).slice(), followTitle: v('st-follow'), feedDefault: ck('st-feeddef'),
     consentText: v('st-consent'),
     categories: (_site.cats || []).slice(),
     idx: { embed: String((_siteEl('st-idxembed')||{}).value||'').trim(), url: v('st-idxurl') },
