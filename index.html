@@ -1235,7 +1235,7 @@ setTimeout(function(){
           <div><label class="flabel">Email</label><input type="text" id="st-email" data-cfg/></div>
         </div>
         <div class="fg2">
-          <div><label class="flabel">Brokerage</label><input type="text" id="st-brokerage" data-cfg/></div>
+          <div><label class="flabel">Brokerage (shown under your name at the top of every page)</label><input type="text" id="st-brokerage" data-cfg/></div>
           <div><label class="flabel">License # (optional)</label><input type="text" id="st-license" data-cfg/></div>
         </div>
         <div><label class="flabel">Brokerage address (optional — shown at the bottom of the site)</label><input type="text" id="st-baddr" data-cfg/></div>
@@ -1295,7 +1295,7 @@ setTimeout(function(){
       <!-- 4. Home page -->
       <div class="sb-pane" data-p="home">
         <div class="fg2">
-          <div><label class="flabel">Big headline (blank = your name)</label><input type="text" id="st-headline" data-cfg/></div>
+          <div><label class="flabel">Big headline at the top (leave blank to use your name)</label><input type="text" id="st-headline" data-cfg/></div>
           <div><label class="flabel">Tagline</label><input type="text" id="st-tagline" placeholder="Your Neighborhood Realtor." data-cfg/></div>
         </div>
         <div class="fg2">
@@ -41143,7 +41143,7 @@ function _siteFillForm(){
   set('st-name', a.name || ((p.firstName||'')+' '+(p.lastName||'')).trim());
   set('st-title', a.title || 'REALTOR®'); set('st-phone', a.phone || p.phone || ''); set('st-email', a.email || p.email || '');
   set('st-brokerage', a.brokerage || p.brokerage || ''); set('st-license', a.license || ''); set('st-baddr', a.brokerageAddress || '');
-  set('st-headline', h.headline || ''); set('st-tagline', h.tagline || 'Your Neighborhood Realtor.'); set('st-place', h.place || '');
+  set('st-headline', h.headline && h.headline !== (a.name || '') ? h.headline : ''); set('st-tagline', h.tagline || 'Your Neighborhood Realtor.'); set('st-place', h.place || '');
   set('st-accent', c.accent || '#3B82F6'); set('st-areas', c.areasServed || ''); set('st-abouth', ab.heading || '');
   rteSet('st-about', ab.body != null && ab.body !== '' ? ab.body : String(p.bio || '').split(/\n\s*\n/).map(function(x){ return x.trim(); }).filter(Boolean).join('\n\n'));
   set('st-seot', se.title || ''); set('st-seod', se.description || '');
@@ -41279,7 +41279,7 @@ function _siteReadForm(){
   return {
     accent: v('st-accent') || '#3B82F6',
     agent: { name:v('st-name'), title:v('st-title'), phone:v('st-phone'), email:v('st-email'), brokerage:v('st-brokerage'), license:v('st-license'), brokerageAddress:v('st-baddr'), photo:_site.photo||'', logo:_site.logo||'' },
-    hero: { headline:v('st-headline'), tagline:v('st-tagline'), place:v('st-place') },
+    hero: { headline:(v('st-headline') === v('st-name') ? '' : v('st-headline')), tagline:v('st-tagline'), place:v('st-place') },
     about: { heading:v('st-abouth'), body:rteGet('st-about') },
     areasServed: v('st-areas'),
     seo: { title:v('st-seot'), description:v('st-seod') },
@@ -41346,10 +41346,26 @@ function _siteDrawConn(){
 }
 
 // ── Images go to the agent's own storage folder; the site uses their address. ──
+// Pictures that can be see-through (PNG, WebP, GIF, SVG — logos especially) keep their transparency;
+// photos are shrunk to JPEG. An SVG is stored as is.
+async function _siteResizeKeepAlpha(file, max){
+  var url = URL.createObjectURL(file);
+  try {
+    var img = await new Promise(function(ok, bad){ var i = new Image(); i.onload = function(){ ok(i); }; i.onerror = bad; i.src = url; });
+    var w = img.naturalWidth, h = img.naturalHeight, k = Math.min(1, max / Math.max(w, h));
+    var c = document.createElement('canvas'); c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k));
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    return await new Promise(function(ok){ c.toBlob(ok, 'image/png'); });
+  } finally { URL.revokeObjectURL(url); }
+}
 async function _siteStoreImage(fileOrBlob, max){
-  var blob = fileOrBlob;
-  if (fileOrBlob && fileOrBlob.name !== undefined) { var dataUrl = await resizeImageToDataUrl(fileOrBlob, max || 1600, 0.84); blob = await (await fetch(dataUrl)).blob(); }
-  var sRef = fb.storageRef(fb.storage, 'site_images/' + currentUser.uid + '/' + Date.now() + '_' + Math.random().toString(36).slice(2,6) + '.jpg');
+  var blob = fileOrBlob, ext = 'jpg', type = String((fileOrBlob && fileOrBlob.type) || '');
+  if (fileOrBlob && fileOrBlob.name !== undefined) {
+    if (/svg/.test(type)) { ext = 'svg'; }
+    else if (/png|webp|gif/.test(type)) { blob = await _siteResizeKeepAlpha(fileOrBlob, max || 1600); ext = 'png'; }
+    else { var dataUrl = await resizeImageToDataUrl(fileOrBlob, max || 1600, 0.84); blob = await (await fetch(dataUrl)).blob(); }
+  } else if (/png|webp|gif/.test(type)) { ext = 'png'; }
+  var sRef = fb.storageRef(fb.storage, 'site_images/' + currentUser.uid + '/' + Date.now() + '_' + Math.random().toString(36).slice(2,6) + '.' + ext);
   var snap = await fb.uploadBytes(sRef, blob);
   return await fb.getDownloadURL(snap.ref);
 }
