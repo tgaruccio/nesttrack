@@ -2886,6 +2886,8 @@ setTimeout(function(){
 .pln-src{font-size:12.5px;color:var(--text2);margin-top:6px;}.pln-src a{color:var(--green-dk);font-weight:600;text-decoration:none;}
 .pln-pill.scripted{background:var(--blue-lt);color:var(--blue-dk);}
 .pln-pill.filmed{background:var(--amber-lt);color:var(--amber-dk);}
+.pln-pill.sched{background:#EDE9FE;color:#5B21B6;}
+.pln-pill.edited{background:#E0F2FE;color:#075985;}
 .pln-pill.posted{background:var(--green-lt);color:var(--green-dk);}
 .pln-pill.high{background:var(--text);color:var(--surface);}
 .pln-t{background:none;border:none;padding:0;text-align:left;font-family:inherit;font-size:14px;font-weight:600;line-height:1.35;color:var(--text);cursor:pointer;}
@@ -2972,6 +2974,7 @@ textarea.pln-in{min-height:220px;line-height:1.6;resize:vertical;}
 .pln-step.on{background:var(--green);border-color:var(--green);color:#fff;}
 .pln-step:disabled{cursor:default;}
 .pln-detail>.pln-fine{margin-top:-10px;}
+.pln-roll{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:18px;padding-top:14px;border-top:1px solid var(--border);}.pln-roll .pln-btn{max-width:100%;}
 .pln-next{background:var(--bg);border-radius:14px;padding:14px 16px;display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;}
 .pln-next span{display:block;font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--text2);}
 .pln-next b{display:block;font-size:16px;font-weight:600;color:var(--text);margin-top:2px;}
@@ -37663,12 +37666,23 @@ function _plnPostBtn(v, dis){
     return '<button class="pln-btn"'+(p.status==='publishing'?' disabled':dis)+' onclick="socEdit(\''+partnerEsc(p.id)+'\')">'+partnerEsc(lab)+'</button>';
   }
   if(v.posted) return '';
-  return '<button class="pln-btn'+(v.filmed?' dark':'')+'"'+dis+' onclick="plnSchedule(\''+id+'\')">Schedule this post</button>';
+  return '<button class="pln-btn'+(v.filmed?' dark':'')+'"'+dis+' onclick="plnSchedule(\''+id+'\')">'+(v.edited?'Add the video &amp; schedule':'Schedule this post')+'</button>';
 }
 // Opens the scheduler with this card's caption and YouTube title filled in. The video is added there.
 function plnSchedule(id, files){
   var v=_plnFind(_plnId(id)); if(!v) return;
   if(!_socChannels().length){ _socToast('Connect an account first: add a Facebook Page, Instagram, TikTok or YouTube on the left.'); return; }
+  // Claude edits on the agent's side, so NestTrack only knows the file's name. Ask for the file
+  // first, then the scheduler opens with the video already in it.
+  if(!files && v.edited){
+    var pick=document.createElement('input');
+    pick.type='file'; pick.accept='video/mp4,video/quicktime,.mp4,.mov'; pick.style.display='none';
+    pick.onchange=function(){ var f=(pick.files||[])[0]; try { pick.remove(); } catch(e){} if(f) _plnTakeFile(v.id, f); };
+    document.body.appendChild(pick);
+    _socToast(v.edit_file ? 'Pick '+v.edit_file+' (download it from your Claude chat first).' : 'Pick your finished video.');
+    pick.click();
+    return;
+  }
   var c=v.captions||{};
   var yt=String(c.youtube||'').split('\n')[0].trim() || v.title;
   socCompose(null, 0, { caption: c.instagram || c.tiktok || '', ytTitle: yt, plan:{ month:_pln.month, id:v.id }, files: files||null });
@@ -37894,13 +37908,25 @@ function _plnFormHtml(){
 // "2026-12-05" as "Sat, Dec 5".
 function _plnDayWord(d){ var m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(String(d||'')); if(!m) return ''; var t=new Date(+m[1], +m[2]-1, +m[3]); return t.toLocaleDateString('en-US',{ weekday:'short', month:'short', day:'numeric' }); }
 function _plnSafeUrl(u){ u=String(u||''); return /^https:\/\/[^\s<>"']+$/.test(u) ? u : ''; }
+// Where a card stands, furthest step first: its post decides once there is one.
+function _plnStage(v){
+  if(v.posted) return ['posted','Posted'];
+  var p=_plnPostOf(v);
+  if(p && p.status==='publishing') return ['sched','Posting now'];
+  if(p && p.status==='scheduled') return ['sched','Scheduled '+_plnShortDay(p.scheduledAt)];
+  if(p && p.status==='draft') return ['filmed','Draft post'];
+  if(!p && v.post_id) return ['sched','Scheduled'];
+  if(v.edited) return ['edited','Edited'];
+  return [v.status||'idea', { idea:'Idea', scripted:'Scripted', filmed:'Filmed', posted:'Posted' }[v.status]||'Idea'];
+}
+function _plnShortDay(ms){ try { return new Date(ms).toLocaleDateString('en-US',{ month:'short', day:'numeric' }); } catch(e){ return ''; } }
 function _plnCardHtml(v){
   var id=_plnId(v.id); if(!id) return '';
-  var word={ idea:'Idea', scripted:'Scripted', filmed:'Filmed', posted:'Posted' }[v.status]||'Idea';
+  var st=_plnStage(v), word=st[1];
   var loc=v.topic==='local';
   var sub = v.own ? 'Added by you' : (loc ? (v.angle||'') : (v.search ? 'Answers: '+v.search : (v.angle||'')));
   return '<div class="pln-card'+(v.keep?' kept':'')+(v.posted?' posted':'')+'">'
-    + '<div class="pln-top"><span>'+v.n+(v.format_label?' · '+partnerEsc(v.format_label):'')+(loc?' <i class="pln-loc">Local</i>':'')+'</span><span class="pln-pill '+partnerEsc(v.status||'idea')+'">'+word+'</span></div>'
+    + '<div class="pln-top"><span>'+v.n+(v.format_label?' · '+partnerEsc(v.format_label):'')+(loc?' <i class="pln-loc">Local</i>':'')+'</span><span class="pln-pill '+st[0]+'">'+word+'</span></div>'
     + '<button class="pln-t" onclick="plnOpen(\''+id+'\')">'+partnerEsc(v.title)+'</button>'
     + (sub?'<div class="pln-s">'+partnerEsc(sub)+'</div>':'')
     + (loc && v.post_by && !v.posted ? '<div class="pln-by">Post by '+partnerEsc(_plnDayWord(v.post_by))+'</div>' : '')
@@ -37958,7 +37984,8 @@ function _plnBoardHtml(){
 // Everything occasional sits under More.
 function _plnStepsHtml(v, dis){
   var id=_plnId(v.id), p=_plnPostOf(v);
-  var sched=!!(p && (p.status==='scheduled' || p.status==='publishing'));
+  // Before the posts have loaded, a linked post still counts as scheduled.
+  var sched=p ? (p.status==='scheduled' || p.status==='publishing') : !!(v.post_id && !v.posted);
   var cur = !v.filmed ? 1 : (v.posted ? 0 : (sched ? 4 : (v.edited ? 3 : 2)));
   function step(n, label, on, click, off){
     return '<button class="pln-step'+(on?' on':'')+(cur===n?' cur':'')+'" aria-pressed="'+(on?'true':'false')+'"'+(off?' disabled':dis)+(click?' onclick="'+click+'"':'')+'>'+(on?'✓ ':n+' ')+label+'</button>';
@@ -37966,7 +37993,7 @@ function _plnStepsHtml(v, dis){
   return '<div class="pln-steps">'
     + step(1, 'Filmed', v.filmed, 'plnSet(\''+id+'\',\'filmed\','+(v.filmed?'false':'true')+')')
     + step(2, 'Edited', v.edited, 'plnSet(\''+id+'\',\'edited\','+(v.edited?'false':'true')+')')
-    + step(3, (sched || v.posted) ? 'Scheduled' : 'Schedule', sched || v.posted, sched ? 'socEdit(\''+partnerEsc(p.id)+'\')' : 'plnSchedule(\''+id+'\')', v.posted || (p && p.status==='publishing'))
+    + step(3, (sched || v.posted) ? 'Scheduled' : 'Schedule', sched || v.posted, sched ? 'socEdit(\''+partnerEsc(p ? p.id : v.post_id)+'\')' : 'plnSchedule(\''+id+'\')', v.posted || (p && p.status==='publishing'))
     + step(4, 'Posted', v.posted, 'plnSet(\''+id+'\',\'posted\','+(v.posted?'false':'true')+')')
     + '</div><p class="pln-fine">Tap Filmed, Edited or Posted to tick it. Schedule opens the scheduler. Edited ticks itself when Claude finishes, and the last two when you post through NestTrack.</p>';
 }
@@ -37980,13 +38007,13 @@ function _plnNextHtml(v, dis){
   if(p && p.status==='draft') return box('Finish the draft post', '<button class="pln-btn go"'+dis+' onclick="socEdit(\''+partnerEsc(p.id)+'\')">Open the draft</button>');
   if(!v.filmed) return box('Film this video', '<button class="pln-btn go"'+dis+' onclick="plnSet(\''+id+'\',\'filmed\',true)">Mark as filmed</button>');
   if(!v.edited) return box('Edit this video', '<button class="pln-btn go"'+dis+' onclick="plnEditAsk(\''+id+'\')">Edit with Claude</button>');
-  return box('Schedule this post', '<button class="pln-btn go"'+dis+' onclick="plnSchedule(\''+id+'\')">Schedule this post</button>');
+  return box(v.edit_file ? 'Add '+partnerEsc(v.edit_file)+' and schedule it' : 'Schedule this post', '<button class="pln-btn go"'+dis+' onclick="plnSchedule(\''+id+'\')">'+(v.edited?'Choose the video &amp; schedule':'Schedule this post')+'</button>');
 }
 // Where the finished video comes back in. Shown once it is filmed, until it has a post.
 function _plnDropHtml(v){
   var id=_plnId(v.id), p=_plnPostOf(v);
   if(!v.filmed || v.posted || p) return '';
-  var lead = v.edit_file ? 'Claude saved it as '+partnerEsc(v.edit_file)+'. Drop it here' : (v.edited ? 'Drop your finished video here' : 'Already edited? Drop your finished video here');
+  var lead = v.edit_file ? 'Claude edited it as '+partnerEsc(v.edit_file)+'. Download it from your Claude chat, then drop it here' : (v.edited ? 'Drop your finished video here' : 'Already edited? Drop your finished video here');
   return '<div class="pln-drop" id="pln-drop" ondragover="plnDragOver(event)" ondragleave="plnDragLeave()" ondrop="plnDropped(event,\''+id+'\')">'
     + '<b>'+lead+'</b>'
     + '<span>or <label class="pln-link">choose the file<input type="file" id="pln-file" accept="video/mp4,video/quicktime,.mp4,.mov" style="display:none;" onchange="plnPicked(this,\''+id+'\')"/></label>. The scheduler opens with the video and your caption in place.</span>'
@@ -38007,6 +38034,31 @@ function _plnPartHtml(label, dis){
   return '<label class="pln-vh" for="pln-part">'+label+'</label><textarea class="pln-in'+(_pln.part==='caption'?' short':'')+'" id="pln-part" maxlength="'+(_pln.part==='caption'?2200:3000)+'" oninput="plnPartType(this.value)">'+partnerEsc(_pln.partText||'')+'</textarea>'
     + '<div class="pln-acts"><button class="pln-btn go"'+dis+' onclick="plnPartSave()">Save</button><button class="pln-btn"'+dis+' onclick="plnPart(\'\')">Cancel</button></div>';
 }
+// Plan order: week, then number. Used to roll from one video to the next while filming.
+function _plnSeq(){ return _plnVideos().slice().sort(function(a,b){ return (a.week-b.week) || (a.n-b.n); }); }
+function _plnRollHtml(v, dis){
+  var seq=_plnSeq(), i=seq.findIndex(function(x){ return x.id===v.id; });
+  var prev=i>0?seq[i-1]:null, next=i>-1&&i<seq.length-1?seq[i+1]:null;
+  var nextUnfilmed=seq.slice(i+1).filter(function(x){ return !x.filmed && !x.posted; })[0] || null;
+  var id=_plnId(v.id);
+  var go = !v.filmed && !v.posted
+    ? '<button class="pln-btn go"'+dis+' onclick="plnFilmedNext(\''+id+'\')">\u2713 Filmed'+(nextUnfilmed?', next video \u2192':'')+'</button>'
+    : '';
+  return '<div class="pln-roll">'
+    + (prev ? '<button class="pln-btn" onclick="plnOpen(\''+_plnId(prev.id)+'\')">\u2190 '+partnerEsc(_plnShort(prev.title))+'</button>' : '<span></span>')
+    + go
+    + (next ? '<button class="pln-btn" onclick="plnOpen(\''+_plnId(next.id)+'\')">'+partnerEsc(_plnShort(next.title))+' \u2192</button>' : '<span></span>')
+    + '</div>';
+}
+function _plnShort(t){ t=String(t||''); return t.length>34 ? t.slice(0,32)+'\u2026' : t; }
+// Marks this one filmed and opens the next video that still needs filming.
+function plnFilmedNext(id){
+  var seq=_plnSeq(), i=seq.findIndex(function(x){ return _plnId(x.id)===_plnId(id); });
+  var nx=seq.slice(i+1).filter(function(x){ return !x.filmed && !x.posted; })[0];
+  plnSet(id,'filmed',true);
+  if(nx) plnOpen(nx.id);
+}
+window.plnFilmedNext=plnFilmedNext;
 function _plnDetailHtml(v){
   var id=_plnId(v.id), e=_pln.editVideo, dis=_pln.busy?' disabled':'', show=_pln.show||{};
   var back='<div><button class="pln-link" onclick="plnBack()">&larr; Back to '+_plnMonthNames[(+_pln.month.slice(5,7))-1]+'</button></div>';
@@ -38034,7 +38086,7 @@ function _plnDetailHtml(v){
   }
   if(!v.script){
     return h+'<div class="soc-empty"><h3>No script yet</h3><p>Your AI writes the opening line, the script and the caption for every video in this week.</p>'
-      + '<button class="pln-btn dark" onclick="plnAsk(\'scripts\','+v.week+')">Write week '+v.week+' scripts with Claude</button> <button class="pln-btn" onclick="plnPart(\'script\')">Write it myself</button></div></div>';
+      + '<button class="pln-btn dark" onclick="plnAsk(\'scripts\','+v.week+')">Write week '+v.week+' scripts with Claude</button> <button class="pln-btn" onclick="plnPart(\'script\')">Write it myself</button></div>'+_plnRollHtml(v, dis)+'</div>';
   }
   var hooks=v.hooks||[], best=(v.best_hook>=0 && v.best_hook<hooks.length) ? v.best_hook : 0;
   if(hooks.length){
@@ -38055,7 +38107,7 @@ function _plnDetailHtml(v){
     h+='<div><button class="pln-link" onclick="plnShow(\'caps\')">'+(show.caps?'Hide the other versions':others.map(function(k){ return k[1]; }).join(' and ')+' version'+(others.length===1?'':'s'))+'</button></div>'
       + (show.caps ? others.map(function(k){ return '<div class="pln-cap"><div><span>'+k[1]+'</span><button class="pln-btn sm" onclick="plnCopyPart(\''+k[0]+'\')">Copy</button></div><p>'+partnerEsc(c[k[0]])+'</p></div>'; }).join('') : '');
   }
-  return h+'</div></div>';
+  return h+_plnRollHtml(v, dis)+'</div></div>';
 }
 
 window.plnAsk=plnAsk; window.plnReplan=plnReplan; window.plnMonth=plnMonth; window.plnWaitStop=plnWaitStop; window.plnCheckNow=plnCheckNow;
