@@ -34695,6 +34695,19 @@ function _dealDoc(id) { return fb.doc(fb.db,'agents',_dealOwnerId(id),'deals',id
 window._dealOwnerId = _dealOwnerId;
 window._dealTeamId = _dealTeamId;
 
+// A deal is yours when it is assigned to you, or you are on it (co-agent or lender). A team
+// lead's folder also holds the team's deals; those are shown on the Team tab instead.
+// A deal with no agent at all stays, so nothing can vanish.
+function _dealIsMine(d) {
+  var me = (userProfile && userProfile.agentId) || '';
+  if (!d || !me || !d.agentId || d.agentId === me) return true;
+  var ids = [me, (userProfile && userProfile.lenderId) || ''].filter(Boolean);
+  var mem = Array.isArray(d.memberIds) ? d.memberIds : [];
+  if (ids.some(function(x){ return mem.indexOf(x) > -1 || (d.members && d.members[x]); })) return true;
+  if (d.coAgentId && ids.indexOf(d.coAgentId) > -1) return true;
+  if (d.lenderId && ids.indexOf(d.lenderId) > -1) return true;
+  return false;
+}
 function filterDeals(tab) {
   _activeFilter = tab;
   document.querySelectorAll('[id^="dchip-"]').forEach(function(b){
@@ -34707,6 +34720,7 @@ function filterDeals(tab) {
   if (tab === 'team') { renderTeamDeals(); return; }
   var q = (_dealSearch||'').trim().toLowerCase();
   var filtered = _deals.filter(function(d){
+    if (!_dealIsMine(d)) return false;   // a teammate's deal belongs on the Team tab, not here
     var status = dealStatusFromStep(d);
     var tabOk = (tab === 'pipeline') ? status === 'Pipeline'
       : (tab === 'active')   ? status === 'Listed'
