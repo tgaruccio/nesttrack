@@ -1263,6 +1263,26 @@ setTimeout(function(){
           <div></div>
         </div>
         <div><label class="flabel">Heading on the "Follow along" bar</label><input type="text" id="st-follow" maxlength="90" placeholder="Homes, tips and local news" data-cfg/></div>
+
+        <div class="sb-sec" style="display:flex;justify-content:space-between;align-items:center;">Your About page <button class="btn btn-sm" onclick="sitePrevGo('about/index.html', true)">👀 Preview it</button></div>
+        <div class="sb-help">Its own page, under About in your menu. Fill in what you want; anything left blank just doesn't show. Your story comes from the "About you" section on the Home tab, and your numbers and reviews show here too.</div>
+        <div><label class="flabel">Intro video (YouTube link)</label><input type="url" id="st-ab-video" placeholder="https://youtube.com/watch?v=… or a Shorts link" data-cfg style="width:100%;box-sizing:border-box;"/>
+          <div class="sb-help" style="margin-top:4px;">Upload a short "meet me" video to YouTube (Unlisted is fine), then paste its link here. It plays right at the top of the page.</div></div>
+        <div><label class="flabel">Headline</label><input type="text" id="st-ab-head" maxlength="100" placeholder="Hi, I'm …" data-cfg/></div>
+        <div><label class="flabel">One or two lines under it</label><textarea id="st-ab-intro" rows="2" maxlength="400" placeholder="What you do and who you help, in a sentence or two." data-cfg style="width:100%;box-sizing:border-box;"></textarea></div>
+        <div class="sb-sec">How I work (optional)</div>
+        <div class="sb-help">Your steps from first call to closing, up to five.</div>
+        <div id="st-ab-steps" style="display:flex;flex-direction:column;gap:6px;"></div>
+        <div class="sb-sec">Outside of real estate (optional)</div>
+        <textarea id="st-ab-personal" rows="4" maxlength="4000" placeholder="Family, your community, what you do on weekends." data-cfg style="width:100%;box-sizing:border-box;"></textarea>
+        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+          <label class="btn btn-sm" style="cursor:pointer;">🖼️ A personal photo<input type="file" accept="image/*" onchange="siteUpload(event,'personalPhoto')" style="display:none;"/></label>
+          <span id="st-ab-pp"></span>
+        </div>
+        <div class="sb-sec">Credentials (optional)</div>
+        <div class="sb-help">Designations, certifications and awards. Add a name, a badge or certificate image, or both.</div>
+        <div id="st-ab-creds" style="display:flex;flex-direction:column;gap:6px;"></div>
+        <div><button class="btn btn-sm" onclick="siteAddCred()">＋ Add a credential</button> <span id="st-ab-cst" style="font-size:12px;color:var(--text3);"></span></div>
         <button class="btn sb-next" onclick="siteTab('look')">Next →</button>
       </div>
 
@@ -41464,6 +41484,9 @@ function _siteFillForm(){
   set('st-css', c.customCss || '');
   var ap = c.areasPage || {}; set('st-ap-intro', ap.intro || ''); set('st-ap-ctitle', ap.closingTitle || ''); set('st-ap-ctext', ap.closingText || ''); set('st-ap-cbul', (ap.closingBullets || []).join('\n'));
   _site.stats = Array.isArray(c.stats) ? c.stats.slice() : []; _site.tsts = Array.isArray(c.testimonials) ? c.testimonials.slice() : [];
+  var abp = c.aboutPage || {}; set('st-ab-video', abp.video || ''); set('st-ab-head', abp.headline || ''); set('st-ab-intro', abp.intro || ''); set('st-ab-personal', abp.personal || '');
+  _site.abSteps = Array.isArray(abp.steps) ? abp.steps.slice() : []; _site.personalPhoto = abp.personalPhoto || ''; _site.creds = Array.isArray(abp.credentials) ? abp.credentials.map(function(x){ return Object.assign({}, x); }) : [];
+  _siteDrawAbSteps(); _siteDrawCreds(); _siteDrawPP();
   _site.tools = Object.assign({}, c.tools || {}); _siteDrawTools(); _siteDrawTpl(); _siteDrawSwatches(); _siteHeroThumb(); _siteDrawStats(); _siteDrawTsts();
   _siteDrawImgs(); siteGPrev();
   _siteSay('st-img-status', /^data:/.test(_site.photo) ? 'Your profile photo is small — add a bigger one for the best look.' : '');
@@ -41597,6 +41620,7 @@ function _siteReadForm(){
     template: _site.template || 'signature', heroImage: _site.heroImage || '', heroPhoto: _site.heroPhoto || '',
     stats: _siteReadStats(), testimonials: _siteReadTsts(),
     reviewLink: (typeof agentReviewLink === 'function' ? agentReviewLink() : '') || '',
+    aboutPage: { video: v('st-ab-video'), headline: v('st-ab-head'), intro: v('st-ab-intro'), steps: _siteReadAbSteps(), personal: String((_siteEl('st-ab-personal')||{}).value||'').trim(), personalPhoto: _site.personalPhoto || '', credentials: _siteReadCreds() },
     customCss: String((_siteEl('st-css')||{}).value||''),
     areasPage: { intro: v('st-ap-intro'), closingTitle: v('st-ap-ctitle'), closingText: v('st-ap-ctext'), closingBullets: _siteLines(v('st-ap-cbul')) }
   };
@@ -41684,6 +41708,7 @@ async function siteUpload(ev, kind){
   try {
     var url = await _siteStoreImage(f, kind === 'logo' ? 600 : (kind === 'heroImage' || kind === 'heroPhoto' || kind === 'photo' ? 2200 : 1600));
     if (kind === 'post') { _site.postImage = url; _siteCover(); _siteSay(stId, ''); sitePostChanged(); }
+    else if (kind === 'personalPhoto') { _site.personalPhoto = url; _siteDrawPP(); _siteSay(stId, ''); siteChanged(); }
     else { _site[kind] = url; _siteDrawImgs(); _siteHeroThumb(); _siteSay(stId, ''); siteChanged(); }
   } catch(e) { _siteSay(stId, 'Upload failed: ' + ((e && e.message) || ''), true); }
 }
@@ -41783,6 +41808,37 @@ function siteTemplate(t){
 }
 function _siteHeroThumb(){ var pi = _siteEl('st-herophoto'), px = _siteEl('st-herophoto-x'); if (pi) { pi.style.display = _site.heroPhoto ? 'block' : 'none'; if (_site.heroPhoto) pi.src = _site.heroPhoto; if (px) px.style.display = _site.heroPhoto ? '' : 'none'; }
   var im = _siteEl('st-heroimg'), x = _siteEl('st-heroimg-x'); if (!im) return; if (_site.heroImage) { im.src = _site.heroImage; im.style.display = 'block'; if (x) x.style.display = ''; } else { im.style.display = 'none'; if (x) x.style.display = 'none'; } }
+// ── About page: steps, personal photo, credentials ──
+function _siteDrawAbSteps(){
+  var b = _siteEl('st-ab-steps'); if (!b) return; var st = _site.abSteps || [], ph = [['Free consultation','We talk about your goals, timing and budget.'],['A plan for you','…'],['Under contract','…'],['Closing day','…'],['After closing','…']];
+  var h = ''; for (var i = 0; i < 5; i++) { var x = st[i] || {}; h += '<div style="display:grid;grid-template-columns:24px 1fr;gap:6px;align-items:start;"><b style="font-size:13px;padding-top:7px;">' + (i + 1) + '</b><div style="display:flex;flex-direction:column;gap:4px;"><input type="text" class="st-abs-t" maxlength="60" placeholder="' + ph[i][0] + '" value="' + _siteE(x.title || '') + '" oninput="siteChanged()"/><textarea class="st-abs-x" rows="2" maxlength="400" placeholder="' + ph[i][1] + '" oninput="siteChanged()" style="width:100%;box-sizing:border-box;">' + _siteE(x.text || '') + '</textarea></div></div>'; }
+  b.innerHTML = h;
+}
+function _siteReadAbSteps(){ var t = document.querySelectorAll('#st-ab-steps .st-abs-t'), x = document.querySelectorAll('#st-ab-steps .st-abs-x'), out = []; for (var i = 0; i < t.length; i++) { var a = t[i].value.trim(), c = ((x[i] || {}).value || '').trim(); if (a || c) out.push({ title:a, text:c }); } return out; }
+function _siteDrawPP(){
+  var b = _siteEl('st-ab-pp'); if (!b) return;
+  b.innerHTML = _site.personalPhoto ? '<img src="' + _siteE(_site.personalPhoto) + '" style="width:56px;height:56px;object-fit:cover;border-radius:8px;border:1px solid var(--border);vertical-align:middle;"/> <a href="#" onclick="event.preventDefault();_site.personalPhoto=\'\';_siteDrawPP();siteChanged();" style="font-size:12px;">remove</a>' : '';
+}
+function _siteDrawCreds(){
+  var b = _siteEl('st-ab-creds'); if (!b) return; var cr = _site.creds || [];
+  b.innerHTML = cr.length ? cr.map(function(x, i){
+    return '<div class="card" style="padding:8px;display:flex;gap:8px;align-items:center;">'
+      + (x.image ? '<img src="' + _siteE(x.image) + '" style="width:44px;height:44px;object-fit:contain;border-radius:6px;border:1px solid var(--border);background:#fff;flex:none;"/>' : '<label class="btn btn-sm" style="cursor:pointer;flex:none;" title="Add a badge or certificate image">🖼️<input type="file" accept="image/*" onchange="siteCredImg(event,' + i + ')" style="display:none;"/></label>')
+      + '<input type="text" class="st-cr-n" maxlength="80" placeholder="e.g. Certified Residential Specialist (CRS)" value="' + _siteE(x.name || '') + '" oninput="siteCredName(' + i + ',this.value)" style="flex:1;min-width:0;"/>'
+      + '<button class="btn btn-sm" onclick="siteDelCred(' + i + ')">✕</button></div>';
+  }).join('') : '<div style="font-size:12px;color:var(--text3);">None yet.</div>';
+}
+function _siteReadCreds(){ return (_site.creds || []).map(function(x){ return { name: String(x.name || '').trim(), image: x.image || '' }; }).filter(function(x){ return x.name || x.image; }); }
+function siteAddCred(){ _site.creds = _site.creds || []; if (_site.creds.length >= 12) { _siteSay('st-ab-cst', 'Twelve at most.'); return; } _site.creds.push({ name:'', image:'' }); _siteDrawCreds(); var n = document.querySelectorAll('#st-ab-creds .st-cr-n'); if (n.length) n[n.length - 1].focus(); }
+function siteCredName(i, v){ if (_site.creds && _site.creds[i]) { _site.creds[i].name = v; siteChanged(); } }
+function siteDelCred(i){ if (_site.creds) { _site.creds.splice(i, 1); _siteDrawCreds(); siteChanged(); } }
+async function siteCredImg(ev, i){
+  var f = ev && ev.target && ev.target.files && ev.target.files[0]; if (ev && ev.target) ev.target.value = ''; if (!f || !_site.creds || !_site.creds[i]) return;
+  _siteSay('st-ab-cst', 'Uploading…');
+  try { var url = await _siteStoreImage(f, 600); _site.creds[i].image = url; _siteDrawCreds(); _siteSay('st-ab-cst', ''); siteChanged(); }
+  catch(e) { _siteSay('st-ab-cst', 'Upload failed: ' + ((e && e.message) || ''), true); }
+}
+window.siteAddCred = siteAddCred; window.siteCredName = siteCredName; window.siteDelCred = siteDelCred; window.siteCredImg = siteCredImg;
 function _siteDrawStats(){
   var b = _siteEl('st-stats'); if (!b) return; var st = _site.stats || [];
   var h = ''; for (var i = 0; i < 4; i++) { var x = st[i] || {}; h += '<input type="text" class="st-sv" maxlength="20" placeholder="' + ['600+','8','78','5.0'][i] + '" value="' + _siteE(x.value || '') + '" oninput="siteChanged()"/><input type="text" class="st-sl" maxlength="40" placeholder="' + ['Homes sold','Years in business','Families helped this year','Google rating'][i] + '" value="' + _siteE(x.label || '') + '" oninput="siteChanged()"/>'; }
