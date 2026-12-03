@@ -1270,7 +1270,6 @@ setTimeout(function(){
           <label class="flabel">Realtor.com profile</label><input type="url" id="st-lk-realtor" placeholder="https://www.realtor.com/realestateagents/…" data-cfg style="width:100%;box-sizing:border-box;"/>
           <label class="flabel">Yelp page</label><input type="url" id="st-lk-yelp" placeholder="https://www.yelp.com/biz/…" data-cfg style="width:100%;box-sizing:border-box;"/>
           <label class="flabel">Any other profile (team site, brokerage page…)</label><input type="url" id="st-lk-other" placeholder="https://…" data-cfg style="width:100%;box-sizing:border-box;"/>
-          <div class="sb-help" id="st-lk-note" style="margin-top:6px;"></div>
         </details>
         <button class="btn sb-next" onclick="siteTab('look')">Next →</button>
       </div>
@@ -1278,7 +1277,7 @@ setTimeout(function(){
       <!-- 2. About you -->
       <div class="sb-pane" data-p="you">
         <div class="fg2">
-          <div><label class="flabel">Name on the site</label><input type="text" id="st-name" data-cfg/></div>
+          <div><label class="flabel">Name on the site</label><input type="text" id="st-name" data-cfg onfocus="this._was=this.value" oninput="var h=_siteEl('st-headline');if(h&&h.value===this._was)h.value=this.value;this._was=this.value"/></div>
           <div><label class="flabel">Title</label><input type="text" id="st-title" placeholder="REALTOR®" data-cfg/></div>
         </div>
         <div class="fg2">
@@ -1403,7 +1402,7 @@ setTimeout(function(){
       <!-- 4. Home page -->
       <div class="sb-pane" data-p="home">
         <div class="fg2">
-          <div><label class="flabel">Big headline at the top (leave blank to use your name)</label><input type="text" id="st-headline" data-cfg/></div>
+          <div><label class="flabel">Big headline at the top</label><input type="text" id="st-headline" data-cfg/></div>
           <div><label class="flabel">Tagline</label><input type="text" id="st-tagline" placeholder="Your Neighborhood Realtor." data-cfg/></div>
         </div>
         <div class="fg2">
@@ -41498,14 +41497,12 @@ function _siteDrawFound(){
   var areas = posts.filter(function(p){ return p.kind === 'area'; });
   var since = Date.now() - 60*864e5;
   var fresh = posts.some(function(p){ return Number(p.updatedAt) > since || (p.date && Date.parse(p.date) > since); });
-  var note = _siteEl('st-lk-note');
-  if (note) note.textContent = (card.google || card.zillow) && !v('st-lk-gbp') ? 'Left blank, the Google and Zillow links from your NestTrack business card are used.' : '';
   var rows = [
     [!!(s && s.url), 'Your site is live', 'Press Publish at the top.'],
     [!!(s && s.customDomain), 'Your own domain', 'Google trusts yourname.com more than a netlify.app address. See "Use your own domain" above.'],
     [!!v('st-seo-google'), 'Google Search Console connected', 'Step 1 below.'],
     [!!(v('st-seo-bing') || (_siteEl('st-seo-bingok') || {}).checked), 'Bing connected', 'Step 2 below.'],
-    [!!(v('st-lk-gbp') || card.google), 'Google Business Profile linked', 'Step 3 below. Your Google profile is the #1 place AI tools look for local agents.'],
+    [!!v('st-lk-gbp'), 'Google Business Profile linked', 'Step 3 below. Your Google profile is the #1 place AI tools look for local agents.'],
     [areas.length >= 3, 'Area guides: ' + areas.length, 'Write one for each town you serve. Area guides are what Google and AI quote for “living in” and “best agent in” searches.', 'pages'],
     [!!(v('st-ab-intro') && (_site.creds || []).length), 'About page with credentials', 'Add a short intro and your designations. AI answers quote them.', 'you'],
     [card.reviews > 0, 'Reviews on your site', 'Add reviews to your business card in NestTrack and they show here. Keep asking for Google reviews too.'],
@@ -41563,7 +41560,7 @@ function _siteFillForm(){
   set('st-name', a.name || ((p.firstName||'')+' '+(p.lastName||'')).trim());
   set('st-title', a.title || 'REALTOR®'); set('st-phone', a.phone || p.phone || ''); set('st-email', a.email || p.email || '');
   set('st-brokerage', a.brokerage || p.brokerage || ''); set('st-license', a.license || ''); set('st-baddr', a.brokerageAddress || '');
-  set('st-headline', h.headline && h.headline !== (a.name || '') ? h.headline : ''); set('st-tagline', h.tagline || 'Your Neighborhood Realtor.'); set('st-place', h.place || '');
+  set('st-headline', h.headline || a.name || ''); set('st-tagline', h.tagline || 'Your Neighborhood Realtor.'); set('st-place', h.place || '');
   set('st-accent', c.accent || '#3B82F6'); set('st-areas', c.areasServed || ''); set('st-abouth', ab.heading || '');
   rteSet('st-about', ab.body != null && ab.body !== '' ? ab.body : String(p.bio || '').split(/\n\s*\n/).map(function(x){ return x.trim(); }).filter(Boolean).join('\n\n'));
   set('st-seot', se.title || ''); set('st-seod', se.description || '');
@@ -42391,7 +42388,14 @@ async function sitePreviewLoad(){
     var out = await _socialApi('/api/v1/site/preview', 'POST', body);
     _site.pages = out.pages || {};
     if (Array.isArray(out.team)) { _site.team = out.team; _siteDrawTeam(); }
-    if (out.card) { _site.card = out.card; _siteDrawFound(); }
+    if (out.card) {
+      _site.card = out.card;
+      // Fill in the Google and Zillow links they already gave on their business card (once, so a cleared box stays cleared).
+      if (!_site.lkFilled) { _site.lkFilled = true; var fill = false;
+        [['st-lk-gbp', out.card.google], ['st-lk-zillow', out.card.zillow]].forEach(function(p){ var el = _siteEl(p[0]); if (el && !el.value.trim() && p[1]) { el.value = p[1]; fill = true; } });
+        if (fill) siteChanged(); }
+      _siteDrawFound();
+    }
     if (_site.editing && out.focus) _site.prevPath = out.focus;
     if (!_site.pages[_site.prevPath]) _site.prevPath = 'index.html';
     _sitePrevShow();
