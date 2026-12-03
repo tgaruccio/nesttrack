@@ -37369,8 +37369,15 @@ function _socCard(p){
       ? '<video src="'+partnerEsc(m.url)+'#t=0.5" preload="metadata" muted playsinline></video><u>Video</u>'
       : '<img src="'+partnerEsc(m.url)+'" alt="" loading="lazy"/>'+((p.media.length>1)?'<u>1/'+p.media.length+'</u>':'');
   } else {
-    thumb = m ? (m.kind==='video'?'▶':'🖼') : 'Aa';
+    // After it posts the files are cleared, but the small still made for it stays, so the card still shows what it was.
+    var yt=(p.channels||[]).filter(function(c){ return c.type==='youtube' && /[?&]v=([\w-]{6,})/.test(c.link||''); })[0];
+    var still=/^https:\/\//.test(p.thumb||'') ? p.thumb : (yt ? 'https://i.ytimg.com/vi/'+yt.link.match(/[?&]v=([\w-]{6,})/)[1]+'/hqdefault.jpg' : '');
+    thumb = still ? '<img src="'+partnerEsc(still)+'" alt="" loading="lazy" onerror="this.outerHTML=\''+(m&&m.kind==='video'?'▶':'🖼')+'\'"/>'+(m&&m.kind==='video'?'<u>▶ Video</u>':((p.media||[]).length>1?'<u>'+p.media.length+' photos</u>':''))
+      : (m ? (m.kind==='video'?'▶':'🖼') : 'Aa');
   }
+  // Click the picture to see the post where it went live.
+  var live=(p.channels||[]).filter(function(c){ return c.state==='done' && /^https:\/\//.test(c.link||''); }).sort(function(a,b){ var o=['instagram','youtube','facebook','tiktok','google']; return o.indexOf(a.type)-o.indexOf(b.type); })[0];
+  if(live && !(m && m.url)) thumb='<a href="'+partnerEsc(live.link)+'" target="_blank" rel="noopener" title="See it on '+partnerEsc(live.name||'')+'" style="display:contents;">'+thumb+'</a>';
   var when = p.status==='draft' ? 'Draft' : (p.status==='scheduled' ? _socFmtTime(p.scheduledAt) : (p.status==='publishing' ? 'Publishing now' : _socFmtWhen(p.publishedAt||p.scheduledAt)));
   var word = { done:'Posted', failed:'Failed', processing:'Preparing', pending:'Waiting', draft:'' };
   var pills=(p.channels||[]).map(function(c){
@@ -37387,7 +37394,8 @@ function _socCard(p){
     + (p.channels||[]).filter(function(c){ return c.state==='done'&&c.note; }).map(function(c){ return '<div class="soc-note">'+partnerEsc(c.name)+': '+partnerEsc(c.note)+'</div>'; }).join('');
   var id=partnerEsc(p.id), acts='';
   if(p.status==='draft' || p.status==='scheduled') acts+='<button onclick="socEdit(\''+id+'\')">Edit</button>';
-  if(p.caption && p.status!=='publishing') acts+='<button onclick="socToBlog(\''+id+'\')" title="Turn this post into a blog post on your website">Add to blog</button>';
+  if(p.blogPostId) acts+='<button onclick="socToBlogOpen(\''+partnerEsc(p.blogPostId)+'\')" title="It\u2019s on your website blog. Click to open it." style="color:#0F7B4E;border-color:#A7D7BF;background:#EEF8F2;">\u2713 On blog</button>';
+  else if(p.caption && p.status!=='publishing') acts+='<button onclick="socToBlog(\''+id+'\')" title="Turn this post into a blog post on your website">Add to blog</button>';
   if(p.status!=='publishing') acts+='<button onclick="socDeletePost(\''+id+'\')">'+(p.status==='scheduled'?'Cancel':(p.status==='draft'?'Delete':'Remove'))+'</button>';
   return '<div class="soc-card"><div class="soc-thumb">'+thumb+'</div><div class="soc-body">'
     + '<div class="soc-when">'+partnerEsc(when)+'</div>'
@@ -37437,7 +37445,7 @@ async function socToBlog(id){
   var desc=plain.length>160 ? plain.slice(0,157).replace(/\s+\S*$/,'')+'…' : plain;
   try {
     var out=await _socialApi('/api/v1/site/post','POST',{ kind:'post', title:title, body:rteMd(text), description:desc, image:cover, video:video, fromSocial:p.id, categories:[], date:new Date(p.publishedAt||Date.now()).toISOString().slice(0,10) });
-    _s2b.busy=false;
+    _s2b.busy=false; p.blogPostId=out.id;
     socToBlogOpen(out.id);
     if(isVid && !video) setTimeout(function(){ _siteToast('The video is added to this blog post by itself once your social post goes out.'); }, 900);
   } catch(e){ fail((e&&e.message)||'It could not be started just now.'); }
