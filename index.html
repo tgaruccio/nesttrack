@@ -37412,26 +37412,26 @@ function _s2bShell(inner){
   if(!o){ o=document.createElement('div'); o.id='s2b-ov'; o.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px;'; o.onclick=function(e){ if(e.target===o && !_s2b.busy) _s2bClose(); }; document.body.appendChild(o); }
   o.innerHTML='<div style="background:var(--surface);color:var(--text);border-radius:14px;max-width:520px;width:100%;max-height:90vh;overflow:auto;padding:20px 20px 18px;box-shadow:0 20px 60px rgba(0,0,0,.3);">'+inner+'</div>';
 }
+// "Add to blog": the caption becomes a draft blog post (photo as its cover), then the full blog editor
+// opens on it so they can write the rest, pick categories and publish from there.
 async function socToBlog(id){
-  var p=(_soc.posts||[]).find(function(x){ return x.id===id; }); if(!p) return;
-  _s2b.post=p; _s2b.picked=[]; _s2b.busy=false;
-  _s2bShell('<div style="font-size:13px;color:var(--text3);">Loading your website…</div>');
+  var p=(_soc.posts||[]).find(function(x){ return x.id===id; }); if(!p||_s2b.busy) return;
+  _s2b.post=p; _s2b.busy=true;
+  var fail=function(t){ _s2b.busy=false; _s2bShell('<div style="font-size:13px;color:#B91C1C;line-height:1.5;">'+partnerEsc(t)+'</div><div style="margin-top:12px;text-align:right;"><button class="btn btn-sm" onclick="_s2bClose()">Close</button></div>'); };
+  _s2bShell('<div style="font-size:15px;font-weight:600;margin-bottom:6px;">Starting your blog post…</div><div id="s2b-msg" style="font-size:12.5px;color:var(--text3);min-height:16px;"></div>');
+  var title=_s2bTitle(p.caption), text=_s2bBody(p.caption,title);
+  if(!text){ fail('This post has no caption to turn into a blog post.'); return; }
+  // Social pictures are cleared out after a while, so the cover is copied to the website's own photos.
+  var cover='', src=_s2bImage(p);
+  if(src){ _s2bMsg('Copying the photo…'); try { var blob=await (await fetch(src)).blob(); if(!/^image\//.test(blob.type||'')) throw new Error('not an image'); cover=await _siteStoreImage(blob); } catch(e){} }
+  _s2bMsg('Opening the blog editor…');
+  var plain=text.replace(/\s+/g,' ').trim();
+  var desc=plain.length>160 ? plain.slice(0,157).replace(/\s+\S*$/,'')+'…' : plain;
   try {
-    var j=await _socialApi('/api/v1/site');
-    var c=j.config||{};
-    _s2b.cats=Array.isArray(c.categories)&&c.categories.length ? c.categories.slice() : ['Home Buyers','Home Sellers','Local News'];
-    _s2b.site=j.site||null; _s2b.connected=!!j.connected;
-  } catch(e){ _s2bShell('<div style="font-size:13px;color:#B91C1C;">'+partnerEsc((e&&e.message)||'Your website could not be loaded.')+'</div><div style="margin-top:12px;text-align:right;"><button class="btn btn-sm" onclick="_s2bClose()">Close</button></div>'); return; }
-  if(!_s2b.post) return;
-  var img=_s2bImage(p);
-  _s2bShell('<div style="font-size:16px;font-weight:600;margin-bottom:4px;">Add to my website blog</div>'
-    + '<div style="font-size:12.5px;color:var(--text3);line-height:1.5;margin-bottom:14px;">The caption becomes the post'+(img?' and the photo its cover':'')+'. Hashtags are left off. You can add more to it on the Website page afterwards.</div>'
-    + (img?'<img src="'+partnerEsc(img)+'" alt="" style="width:100%;max-height:200px;object-fit:cover;border-radius:10px;margin-bottom:12px;"/>':'')
-    + '<label class="flabel">Title</label><input type="text" id="s2b-title" maxlength="120" value="'+partnerEsc(_s2bTitle(p.caption))+'" style="width:100%;box-sizing:border-box;font-size:14px;margin-bottom:12px;"/>'
-    + '<label class="flabel">Category</label><div id="s2b-cats" style="display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 16px;">'+_s2bCatsHtml()+'</div>'
-    + '<div id="s2b-msg" style="font-size:12px;min-height:16px;margin-bottom:8px;"></div>'
-    + '<div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;"><button class="btn" onclick="_s2bClose()">Cancel</button><button class="btn" id="s2b-go" onclick="socToBlogSave()" style="background:#27312c;color:#fff;border-color:#27312c;font-weight:600;">Add to blog</button></div>');
-  var t=document.getElementById('s2b-title'); if(t) t.focus();
+    var out=await _socialApi('/api/v1/site/post','POST',{ kind:'post', title:title, body:rteMd(text), description:desc, image:cover, categories:[], date:new Date(p.publishedAt||Date.now()).toISOString().slice(0,10) });
+    _s2b.busy=false;
+    socToBlogOpen(out.id);
+  } catch(e){ fail((e&&e.message)||'It could not be started just now.'); }
 }
 function _s2bCatsHtml(){
   return _s2b.cats.map(function(c,i){ var on=_s2b.picked.indexOf(c)>-1;
