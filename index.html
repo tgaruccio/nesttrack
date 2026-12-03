@@ -1499,6 +1499,10 @@ setTimeout(function(){
           </div>
           <div id="se-claude-row" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;"><button class="btn btn-sm" onclick="siteClaude('post')" style="background:#D97757;color:#fff;border-color:#D97757;">✨ Write it with Claude</button><span style="font-size:11.5px;color:var(--text3);">Opens your Claude with the instructions ready. Copy its answer and paste it in the box below.</span></div>
           <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;"><label class="btn btn-sm" style="cursor:pointer;">🖼️ Cover photo<input type="file" accept="image/*" onchange="siteUpload(event,'post')" style="display:none;"/></label><img id="se-cover" alt="" style="display:none;height:44px;border-radius:6px;"/><a href="#" id="se-cover-x" style="display:none;font-size:12px;" onclick="event.preventDefault();_site.postImage='';_siteCover();sitePostChanged();">remove</a><span id="se-img" style="font-size:12px;color:var(--text3);"></span></div>
+          <div id="se-video-wrap" style="display:flex;flex-direction:column;gap:6px;">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;"><span style="font-size:12.5px;font-weight:600;">🎬 Video at the top</span><input type="url" id="se-video" placeholder="Paste its YouTube, Instagram, TikTok or Facebook link" oninput="siteVideoLink(this.value)" style="flex:1;min-width:180px;"/><a href="#" id="se-video-x" style="display:none;font-size:12px;" onclick="event.preventDefault();siteVideoLink('');">remove</a></div>
+            <div id="se-video-prev"></div>
+          </div>
           <div>
             <div class="rte-tb" data-ed="se-body">
               <button type="button" onmousedown="event.preventDefault()" onclick="rteCmd('se-body','h2')">Heading</button><button type="button" onmousedown="event.preventDefault()" onclick="rteCmd('se-body','p')">Normal</button><button type="button" onmousedown="event.preventDefault()" onclick="rteCmd('se-body','bold')"><b>B</b></button><button type="button" onmousedown="event.preventDefault()" onclick="rteCmd('se-body','list')">• List</button><button type="button" onmousedown="event.preventDefault()" onclick="rteCmd('se-body','link')">🔗 Link</button><label class="rte-ph" onmousedown="rteSaveSel('se-body')">🖼️ Photo<input type="file" accept="image/*" onchange="rteAddPhoto(event,'se-body')" style="display:none;"/></label>
@@ -37424,13 +37428,18 @@ async function socToBlog(id){
   // Social pictures are cleared out after a while, so the cover is copied to the website's own photos.
   var cover='', src=_s2bImage(p);
   if(src){ _s2bMsg('Copying the photo…'); try { var blob=await (await fetch(src)).blob(); if(!/^image\//.test(blob.type||'')) throw new Error('not an image'); cover=await _siteStoreImage(blob); } catch(e){} }
+  // The video plays from where it was posted (YouTube first, then Instagram, Facebook, TikTok): nothing is stored.
+  var isVid=(p.media||[]).some(function(m){ return m && m.kind==='video'; }), video='';
+  if(isVid){ ['youtube','instagram','facebook','tiktok'].some(function(k){ var c=(p.channels||[]).filter(function(c){ return c.type===k && /^https:\/\//.test(c.link||''); })[0];
+    if(c){ video = k==='youtube' ? c.link.replace(/watch\?v=/,'shorts/') : c.link; } return !!c; }); }
   _s2bMsg('Opening the blog editor…');
   var plain=text.replace(/\s+/g,' ').trim();
   var desc=plain.length>160 ? plain.slice(0,157).replace(/\s+\S*$/,'')+'…' : plain;
   try {
-    var out=await _socialApi('/api/v1/site/post','POST',{ kind:'post', title:title, body:rteMd(text), description:desc, image:cover, categories:[], date:new Date(p.publishedAt||Date.now()).toISOString().slice(0,10) });
+    var out=await _socialApi('/api/v1/site/post','POST',{ kind:'post', title:title, body:rteMd(text), description:desc, image:cover, video:video, categories:[], date:new Date(p.publishedAt||Date.now()).toISOString().slice(0,10) });
     _s2b.busy=false;
     socToBlogOpen(out.id);
+    if(isVid && !video) setTimeout(function(){ _siteToast('This post hasn\u2019t gone out yet. Once it posts, paste its YouTube or Instagram link into \u201cVideo at the top\u201d.'); }, 900);
   } catch(e){ fail((e&&e.message)||'It could not be started just now.'); }
 }
 function _s2bCatsHtml(){
@@ -42059,19 +42068,19 @@ function sitePageTab(k){
 }
 window.sitePageTab = sitePageTab;
 async function siteEditPost(id, kind){
-  var p = { id:'', kind: kind || 'post', title:'', slug:'', description:'', body:'', image:'', date: new Date().toISOString().slice(0,10), categories:[] };
+  var p = { id:'', kind: kind || 'post', title:'', slug:'', description:'', body:'', image:'', video:'', date: new Date().toISOString().slice(0,10), categories:[] };
   if (id) {
     try { var out = await _socialApi('/api/v1/site/post?id=' + encodeURIComponent(id)); p = Object.assign(p, out.post, { id:id }); }
     catch(e) { _siteToast((e && e.message) || 'That page could not be opened.'); return; }
   }
-  _site.editing = p; _site.postImage = p.image || ''; _site.pageTab = p.kind === 'area' ? 'area' : 'post';
+  _site.editing = p; _site.postImage = p.image || ''; _site.postVideo = p.kind === 'area' ? '' : (p.video || ''); _site.pageTab = p.kind === 'area' ? 'area' : 'post';
   var isArea = p.kind === 'area';
   _siteEl('se-head').textContent = (id ? 'Edit ' : 'New ') + (isArea ? 'area page' : 'blog post');
   _siteEl('se-help').innerHTML = isArea
     ? 'A guide to one town you sell in. It gets its own page people find when they Google that town\'s homes or realtors, shows in your Areas menu, and lists your homes for sale in that town automatically.'
     : 'Answer a question buyers or sellers search for. It gets its own page Google can find, and ends with your contact form.';
   _siteEl('se-title-l').textContent = isArea ? 'Town or neighborhood (just the name, e.g. Bay Village)' : 'Title (the question or topic)';
-  _siteEl('se-cats-wrap').style.display = isArea ? 'none' : '';
+  _siteEl('se-cats-wrap').style.display = isArea ? 'none' : ''; if (_siteEl('se-video-wrap')) _siteEl('se-video-wrap').style.display = isArea ? 'none' : 'flex'; if (_siteEl('se-video')) _siteEl('se-video').value = ''; _siteVideoDraw();
   _siteEl('se-area').style.display = isArea ? 'flex' : 'none'; _siteEl('se-a-fill').style.display = isArea ? 'flex' : 'none'; _siteEl('se-claude-row').style.display = isArea ? 'none' : 'flex'; _siteAreaFill(isArea ? (p.area || {}) : {}); _siteSay('se-a-msg', ''); var ps = _siteEl('se-a-paste'); if (ps) ps.value = '';
   var sl = _siteEl('se-slug'); _siteEl('se-slug-l').textContent = 'Web address: yoursite/' + (isArea ? 'areas' : 'blog') + '/…'; sl.dataset.edited = id ? '1' : '';
   _siteEl('se-title').value = p.title; sl.value = p.slug; _siteEl('se-desc').value = p.description; rteSet('se-body', p.body); _siteEl('se-date').value = p.date || '';
@@ -42081,6 +42090,21 @@ async function siteEditPost(id, kind){
   if (id) sitePrevGo((isArea ? 'areas/' : 'blog/') + p.slug + '/index.html');
   _siteEl('se-title').focus();
 }
+// The blog post's video: its link on YouTube, Instagram, TikTok or Facebook. It plays from there.
+function _siteVideoOk(v){ return /^https?:\/\/(www\.|m\.)?(youtube\.com|youtu\.be|instagram\.com|tiktok\.com|facebook\.com)\//.test(v) && /(watch\?|youtu\.be\/|shorts\/|embed\/|live\/|\/p\/|\/reels?\/|\/tv\/|\/video\/|\/videos\/)/.test(v); }
+function siteVideoLink(v){
+  v = String(v || '').trim(); _site.postVideo = v;
+  var inp = _siteEl('se-video'); if (inp && !v) inp.value = '';
+  _siteVideoDraw(); sitePostChanged();
+}
+function _siteVideoDraw(){
+  var v = _site.postVideo || '', b = _siteEl('se-video-prev'), x = _siteEl('se-video-x'), inp = _siteEl('se-video'); if (!b) return;
+  if (inp && document.activeElement !== inp) inp.value = v;
+  if (x) x.style.display = v ? '' : 'none';
+  b.innerHTML = !v ? '' : (_siteVideoOk(v) ? '<div style="font-size:11.5px;color:var(--text3);">Plays from there at the top of the post. Nothing is stored.</div>'
+    : '<div style="font-size:11.5px;color:#B45309;">Paste the link to the video itself (a YouTube video, an Instagram reel, a TikTok or a Facebook video).</div>');
+}
+window.siteVideoLink = siteVideoLink;
 function _siteCover(){
   var im = _siteEl('se-cover'), x = _siteEl('se-cover-x'); if (!im) return;
   if (_site.postImage) { im.src = _site.postImage; im.style.display = 'block'; if (x) x.style.display = ''; } else { im.style.display = 'none'; if (x) x.style.display = 'none'; }
@@ -42095,7 +42119,7 @@ async function siteCloseEditor(){
 function _siteReadPost(){
   var p = _site.editing || { kind:'post' };
   return { id: p.id || '', kind: p.kind, title: _siteEl('se-title').value.trim(), slug: _siteEl('se-slug').value.trim() || _siteSlugify(_siteEl('se-title').value),
-    description: _siteEl('se-desc').value.trim(), body: rteGet('se-body'), image: _site.postImage || '', date: _siteEl('se-date').value, categories: (p.categories || []).slice(),
+    description: _siteEl('se-desc').value.trim(), body: rteGet('se-body'), image: _site.postImage || '', video: p.kind === 'area' ? '' : (_site.postVideo || ''), date: _siteEl('se-date').value, categories: (p.categories || []).slice(),
     area: p.kind === 'area' ? _siteAreaRead() : null };
 }
 function sitePostChanged(){
