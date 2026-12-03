@@ -41580,7 +41580,7 @@ function _siteFillForm(){
   var abp = c.aboutPage || {}; set('st-ab-video', abp.video || ''); set('st-ab-head', abp.headline || ''); set('st-ab-intro', abp.intro || ''); set('st-ab-personal', abp.personal || '');
   _site.abSteps = Array.isArray(abp.steps) ? abp.steps.slice() : []; _site.personalPhoto = abp.personalPhoto || ''; _site.creds = Array.isArray(abp.credentials) ? abp.credentials.map(function(x){ return Object.assign({}, x); }) : [];
   _siteDrawAbSteps(); _siteDrawCreds(); _siteDrawPP();
-  var tm = c.team || {}; _site.teamHide = Array.isArray(tm.hide) ? tm.hide.slice() : []; _site.teamPhotos = (tm.photos && typeof tm.photos === 'object') ? Object.assign({}, tm.photos) : {}; var tmo = _siteEl('st-team-on'); if (tmo) tmo.checked = tm.on === true; set('st-team-title', tm.title || ''); set('st-team-intro', tm.intro || '');
+  var tm = c.team || {}; _site.teamHide = Array.isArray(tm.hide) ? tm.hide.slice() : []; _site.teamPhotos = (tm.photos && typeof tm.photos === 'object') ? Object.assign({}, tm.photos) : {}; _site.teamOrder = Array.isArray(tm.order) ? tm.order.slice() : []; _site.teamExtra = Array.isArray(tm.extra) ? tm.extra.map(function(x){ return Object.assign({}, x); }) : []; var tmo = _siteEl('st-team-on'); if (tmo) tmo.checked = tm.on === true; set('st-team-title', tm.title || ''); set('st-team-intro', tm.intro || '');
   _site.cpages = Array.isArray(c.pages) ? c.pages.map(function(x){ return { id: x.id || _siteNewId(), title: x.title || '', html: x.html || '' }; }) : [];
   _site.menu = Array.isArray(c.menu) ? c.menu.map(function(m){ return { key: m.key, show: m.show !== false }; }) : [];
   _site.cpEdit = null; _siteDrawMenu(); _siteDrawPages();
@@ -41719,7 +41719,7 @@ function _siteReadForm(){
     reviewLink: (typeof agentReviewLink === 'function' ? agentReviewLink() : '') || '',
     pages: (_site.cpages || []).filter(function(x){ return String(x.title || '').trim(); }).map(function(x){ return { id: x.id, title: String(x.title).trim(), html: x.html || '' }; }),
     menu: _siteMenuList().map(function(m){ return { key: m.key, show: m.show }; }),
-    team: { on: ck('st-team-on') && !!(_siteEl('st-team-on') || {}).checked, title: v('st-team-title'), intro: v('st-team-intro'), hide: (_site.teamHide || []).slice(), photos: Object.assign({}, _site.teamPhotos || {}) },
+    team: { on: ck('st-team-on') && !!(_siteEl('st-team-on') || {}).checked, title: v('st-team-title'), intro: v('st-team-intro'), hide: (_site.teamHide || []).slice(), photos: Object.assign({}, _site.teamPhotos || {}), order: (_site.teamOrder || []).slice(), extra: (_site.teamExtra || []).filter(function(x){ return String(x.name || '').trim(); }).map(function(x){ return { id: x.id, name: x.name, role: x.role, phone: x.phone, email: x.email, bio: x.bio }; }) },
     aboutPage: { video: v('st-ab-video'), headline: v('st-ab-head'), intro: v('st-ab-intro'), steps: _siteReadAbSteps(), personal: String((_siteEl('st-ab-personal')||{}).value||'').trim(), personalPhoto: _site.personalPhoto || '', credentials: _siteReadCreds() },
     customCss: String((_siteEl('st-css')||{}).value||''),
     areasPage: { intro: v('st-ap-intro'), closingTitle: v('st-ap-ctitle'), closingText: v('st-ap-ctext'), closingBullets: _siteLines(v('st-ap-cbul')) }
@@ -42275,26 +42275,80 @@ function _siteMenuDrag(e){
   };
   document.addEventListener('pointermove', move); document.addEventListener('pointerup', up); document.addEventListener('pointercancel', up);
 }
-// Everyone on the team, from the last preview; untick someone to leave them off the page, or give
-// them a photo here when their profile has none.
+// Everyone on the team page: NestTrack teammates from the last preview plus anyone added by hand,
+// in the order the agent dragged them. Untick to leave someone off; add a photo for anyone without one.
+function _siteTeamAll(){
+  var ord = _site.teamOrder || [], rank = function(x){ var i = ord.indexOf(x.id); return i < 0 ? 1e6 : i; };
+  return (_site.team || []).concat((_site.teamExtra || []).map(function(x){ return Object.assign({ hand: true, hasPhoto: false }, x); }))
+    .map(function(x, i){ return { x: x, i: i }; }).sort(function(a, b){ return (rank(a.x) - rank(b.x)) || (a.i - b.i); }).map(function(o){ return o.x; });
+}
 function _siteDrawTeam(){
   var b = _siteEl('st-team-list'), box = _siteEl('st-team-box'), sum = _siteEl('st-team-sum'); if (!b) return;
-  var on = (_siteEl('st-team-on') || {}).checked, t = _site.team || [], hide = _site.teamHide || [], ph = _site.teamPhotos || {};
+  var on = (_siteEl('st-team-on') || {}).checked, t = _siteTeamAll(), hide = _site.teamHide || [], ph = _site.teamPhotos || {};
   if (box) box.style.display = on ? '' : 'none';
   if (!on) { b.innerHTML = ''; return; }
   if (sum) sum.textContent = t.length ? 'Who shows on the page (' + t.filter(function(x){ return hide.indexOf(x.id) < 0; }).length + ' of ' + t.length + ')' : 'Who shows on the page';
-  if (!t.length) { b.innerHTML = '<div style="font-size:12px;color:var(--text3);">Loading your team…</div>'; return; }
-  b.innerHTML = '<div style="font-size:12px;color:var(--text3);">Untick anyone you don\u2019t want on the page. Photos and bios come from each person\u2019s NestTrack profile; add a photo here for anyone without one.</div>' + t.map(function(x){
-    var own = ph[x.id], has = own || x.hasPhoto;
-    return '<div style="display:flex;align-items:center;gap:8px;font-size:13px;border:1px solid var(--border);border-radius:8px;padding:6px 10px;">'
+  if (_site.team == null && !t.length) { b.innerHTML = '<div style="font-size:12px;color:var(--text3);">Loading your team…</div>'; return; }
+  var add = '<button class="btn btn-sm" style="align-self:flex-start;margin-top:4px;" onclick="siteTeamAdd()">+ Add someone not in NestTrack</button>';
+  b.innerHTML = '<div style="font-size:12px;color:var(--text3);">Drag ⠿ to change the order. Untick anyone you don’t want on the page. Photos and bios come from each person’s NestTrack profile; add a photo here for anyone without one.</div>'
+    + '<div id="st-team-rows" style="display:flex;flex-direction:column;gap:4px;">' + t.map(function(x){
+    var own = ph[x.id], has = own || x.hasPhoto, ed = x.hand && _site.teamEdit === x.id;
+    var row = '<div class="tm-row" data-id="' + _siteE(x.id) + '" style="border:1px solid ' + (ed ? 'var(--text2)' : 'var(--border)') + ';border-radius:8px;padding:6px 10px;background:var(--surface,#fff);' + (hide.indexOf(x.id) < 0 ? '' : 'opacity:.6;') + '">'
+      + '<div style="display:flex;align-items:center;gap:8px;font-size:13px;user-select:none;">'
+      + '<span class="tm-h" title="Drag to move" style="cursor:grab;touch-action:none;font-size:18px;line-height:1;color:var(--text3);padding:2px 2px;">⠿</span>'
       + '<input type="checkbox" style="width:auto;" ' + (hide.indexOf(x.id) < 0 ? 'checked ' : '') + 'onchange="siteTeamShow(\'' + _siteE(x.id) + '\',this.checked)"/>'
       + (own ? '<img src="' + _siteE(own) + '" style="width:28px;height:28px;border-radius:50%;object-fit:cover;flex:none;"/>' : '')
-      + '<span style="flex:1;min-width:0;">' + _siteE(x.name) + '<span style="font-size:11px;color:var(--text3);"> · ' + (has ? (own ? 'photo added here' : 'profile photo') : 'no photo') + '</span></span>'
-      + '<label class="btn btn-sm" style="cursor:pointer;flex:none;">' + (own ? 'Change' : (has ? 'Replace' : '📷 Add photo')) + '<input type="file" accept="image/*" onchange="siteTeamPhoto(event,\'' + _siteE(x.id) + '\')" style="display:none;"/></label>'
-      + (own ? '<button class="btn btn-sm" title="Use their profile photo" onclick="siteTeamPhotoOff(\'' + _siteE(x.id) + '\')">✕</button>' : '')
+      + '<span class="tm-h" style="flex:1;min-width:0;cursor:grab;touch-action:none;">' + _siteE(x.name || 'New person') + '<span style="font-size:11px;color:var(--text3);"> · ' + (x.hand ? 'added here · ' : '') + (has ? (own ? 'photo added here' : 'profile photo') : 'no photo') + '</span></span>'
+      + (x.hand ? '<button class="btn btn-sm" style="flex:none;" onclick="siteTeamEdit(\'' + _siteE(x.id) + '\')">' + (ed ? 'Done' : 'Edit') + '</button>' : '')
+      + '<label class="btn btn-sm" style="cursor:pointer;flex:none;">' + (own ? 'Change' : (has ? 'Replace' : '📷')) + '<input type="file" accept="image/*" onchange="siteTeamPhoto(event,\'' + _siteE(x.id) + '\')" style="display:none;"/></label>'
+      + (own && !x.hand ? '<button class="btn btn-sm" title="Use their profile photo" onclick="siteTeamPhotoOff(\'' + _siteE(x.id) + '\')">✕</button>' : '')
+      + (x.hand ? '<button class="btn btn-sm" title="Remove" onclick="siteTeamDel(\'' + _siteE(x.id) + '\')">🗑</button>' : '')
       + '</div>';
-  }).join('');
+    if (ed) {
+      var f = function(k, label, type){ return '<div><label class="flabel">' + label + '</label><input type="' + (type || 'text') + '" value="' + _siteE(x[k] || '') + '" oninput="siteTeamField(\'' + _siteE(x.id) + '\',\'' + k + '\',this.value)" style="width:100%;box-sizing:border-box;"/></div>'; };
+      row += '<div style="display:grid;grid-template-columns:1fr 1fr;gap:6px 10px;margin-top:8px;">' + f('name', 'Name') + f('role', 'Role (Agent, Lender…)') + f('phone', 'Phone', 'tel') + f('email', 'Email', 'email') + '</div>'
+        + '<div style="margin-top:6px;"><label class="flabel">Short bio</label><textarea rows="3" oninput="siteTeamField(\'' + _siteE(x.id) + '\',\'bio\',this.value)" style="width:100%;box-sizing:border-box;">' + _siteE(x.bio || '') + '</textarea></div>';
+    }
+    return row + '</div>';
+  }).join('') + '</div>' + add;
+  b.querySelectorAll('.tm-h').forEach(function(h){ h.addEventListener('pointerdown', _siteTeamDrag); });
 }
+function _siteTeamDrag(e){
+  if (e.button > 0) return;
+  var row = e.target.closest('.tm-row'), box = _siteEl('st-team-rows'); if (!row || !box) return;
+  e.preventDefault();
+  row.style.boxShadow = '0 8px 20px rgba(0,0,0,.15)'; row.style.position = 'relative'; row.style.zIndex = 2; document.body.style.cursor = 'grabbing';
+  var move = function(ev){
+    var rows = [].slice.call(box.querySelectorAll('.tm-row'));
+    for (var i = 0; i < rows.length; i++) { var r = rows[i]; if (r === row) continue; var bb = r.getBoundingClientRect();
+      if (ev.clientY > bb.top && ev.clientY < bb.bottom) { if (ev.clientY < bb.top + bb.height / 2) box.insertBefore(row, r); else box.insertBefore(row, r.nextSibling); break; } }
+  };
+  var up = function(){
+    document.removeEventListener('pointermove', move); document.removeEventListener('pointerup', up); document.removeEventListener('pointercancel', up);
+    row.style.boxShadow = ''; row.style.zIndex = ''; document.body.style.cursor = '';
+    var ord = [].slice.call(box.querySelectorAll('.tm-row')).map(function(r){ return r.getAttribute('data-id'); });
+    if (ord.join() !== _siteTeamAll().map(function(x){ return x.id; }).join()) { _site.teamOrder = ord; siteChanged(); }
+  };
+  document.addEventListener('pointermove', move); document.addEventListener('pointerup', up); document.addEventListener('pointercancel', up);
+}
+function siteTeamAdd(){
+  var id = 'x' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  _site.teamExtra = (_site.teamExtra || []).concat([{ id: id, name: '', role: '', phone: '', email: '', bio: '' }]);
+  _site.teamOrder = _siteTeamAll().map(function(x){ return x.id; });
+  _site.teamEdit = id; _siteDrawTeam();
+  var el = document.querySelector('#st-team-rows .tm-row[data-id="' + id + '"] input[type=text]'); if (el) el.focus();
+}
+function siteTeamEdit(id){ _site.teamEdit = _site.teamEdit === id ? null : id; _siteDrawTeam(); }
+function siteTeamField(id, k, val){ (_site.teamExtra || []).forEach(function(x){ if (x.id === id) x[k] = val; }); siteChanged(); }
+function siteTeamDel(id){
+  var x = (_site.teamExtra || []).filter(function(p){ return p.id === id; })[0];
+  if (x && x.name && !confirm('Remove ' + x.name + ' from your team page?')) return;
+  _site.teamExtra = (_site.teamExtra || []).filter(function(p){ return p.id !== id; });
+  _site.teamOrder = (_site.teamOrder || []).filter(function(p){ return p !== id; });
+  if (_site.teamPhotos) delete _site.teamPhotos[id];
+  _siteDrawTeam(); siteChanged();
+}
+window.siteTeamAdd = siteTeamAdd; window.siteTeamEdit = siteTeamEdit; window.siteTeamField = siteTeamField; window.siteTeamDel = siteTeamDel;
 function siteTeamShow(id, on){
   var h = (_site.teamHide || []).filter(function(x){ return x !== id; }); if (!on) h.push(id); _site.teamHide = h; _siteDrawTeam(); siteChanged();
 }
