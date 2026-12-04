@@ -566,6 +566,7 @@ setTimeout(function(){
     <button class="nb" data-pg="doc-templates" onclick="go('doc-templates',this)" id="nb-doctemplates" style="display:none;">📄 Doc Templates</button>
 
     <button class="nb" onclick="enterClientPreview()" style="color:var(--green-dk);font-weight:500;margin-top:6px;">👁️ Preview as Client</button>
+    <button class="nb" id="nb-help" onclick="closeSidebar();helpOpen()" style="font-weight:600;">❓ Help</button>
   </div>
   <!-- CLIENT VIEW collapsible toggle (agents only; collapsed by default). Real clients never see this header; their menu shows normally. -->
   <div class="ns" id="client-view-toggle" onclick="toggleClientView()" style="display:none;cursor:pointer;user-select:none;align-items:center;justify-content:space-between;">
@@ -17016,6 +17017,8 @@ async function renderOwnerAdmin(){
   +'</div>';
 
   var helpTab='<div id="admintab-help" style="display:'+(tab==='help'?'block':'none')+';padding-top:14px;">'
+    +'<div id="admin-helpq" class="card" style="padding:16px;margin-bottom:14px;"><div style="font-size:12px;color:var(--text3);">Loading questions\u2026</div></div>'
+    +'<div id="admin-helpbot" class="card" style="padding:16px;margin-bottom:14px;"><div style="font-size:12px;color:var(--text3);">Loading the help chat guide\u2026</div></div>'
     +'<div id="admin-help-content" class="card" style="padding:16px;"><div style="font-size:12px;color:var(--text3);">Loading help content\u2026</div></div>'
     +'<div id="admin-obemail-content" class="card" style="padding:16px;margin-top:14px;"><div style="font-size:12px;color:var(--text3);">Loading onboarding emails\u2026</div></div>'
   +'</div>';
@@ -17367,6 +17370,7 @@ async function renderHelpAdmin(){
   box.innerHTML='<div style="font-size:14px;font-weight:700;margin-bottom:4px;">\uD83D\uDCDA Help Center Content</div>'
     +'<div style="font-size:12.5px;color:var(--text3);line-height:1.5;margin-bottom:14px;">Add a short explanation and a Loom (or YouTube) video for each section. These power the \u201C?\u201D help dots agents see throughout the app. Leave blank to use the built-in default text.</div>'
     +rows;
+  try { renderHelpBotAdmin(); renderHelpQuestions(); } catch(e){}
 }
 window.renderHelpAdmin=renderHelpAdmin;
 
@@ -17414,6 +17418,7 @@ async function helpSave(key){
     await fb.setDoc(fb.doc(fb.db,'help_content','sections'), { items: content, updatedAt: Date.now() }, {merge:true});
     window._helpContent = content;
     var el=document.getElementById('help-edit-modal'); if(el) el.remove();
+    try { await helpBotPublish(null, true); } catch(e){}
     renderHelpAdmin();
   }catch(e){ alert('Could not save help content: '+(e&&e.message||'')+'\n\nIf this is a permissions error, the help_content Firestore rule still needs to be added.'); }
 }
@@ -45739,5 +45744,318 @@ window.showEmailPreview = showEmailPreview;
       </div>
     </div>
   </div>
+<script>
+// ════════════════════════════════════════════════════════════════════════
+//  HELP PANEL — "❓ Help" at the bottom of the menu. Opens over the page the agent is on:
+//  the "How do I…" chat, help topics for this page, and Email support.
+//  The chat answers from help_content/bot (the guide + every help topic), which the admin
+//  Help Center saves. Questions are logged for the admin "What people are asking" list.
+// ════════════════════════════════════════════════════════════════════════
+var HELP_GUIDE_DEFAULT = `# How NestTrack works
+
+NestTrack is a real estate CRM and client-experience platform for agents and lenders. It covers three things: bringing clients in (website, social, business card, landing pages), giving them a great experience through the deal (offers, deal tracker, client portal, updates), and staying in touch after (email, NestTracker home values, follow-ups).
+
+## Getting around
+
+The menu on the left (on a phone, tap the menu button) holds everything. Top of the screen: Team Chat, Profile, and for team leaders the team tools.
+
+- Agent Dashboard: your day at a glance: clients, today's tasks, upcoming appointments, money earned / pending / sold, follow-ups due, and your onboarding progress.
+- Messages: conversations with your clients.
+- To-Do List: your tasks. Transaction-coordinator (TC) tasks are added automatically from your deal dates. Add your own with "Add a task".
+- My Hub: the working center, with tabs:
+  - Clients: every contact. Add, import (Import CSV), export (Export CSV), set status (active, pipeline, nurture, past), follow-ups, notes. Open a client card to call, text or email.
+  - Deals: the Deal Tracker. Stages, key dates (contract, inspection, appraisal, financing, walkthrough, closing), parties, documents and communications.
+  - Offers: the Offer Manager for your listings.
+  - Appts: showings and appointments.
+  - Seller Reports: weekly reports for your sellers.
+  - Partners: your preferred lenders, inspectors and other vendors.
+  - Finances: your commissions and income, with Export Report.
+  - Team: team stats and leaderboard (teams only).
+- My Onboarding: step-by-step setup checklist.
+- Marketing: the hub for Listings & Landing Pages, Business Card, Website, Social, Email campaigns, Smart Plans, NestTracker and more.
+- Website: build and publish your own website (see Website).
+- Email: send a branded email or newsletter to your contacts; the Sent tab shows everything you've sent.
+- CMA Report: build a seller-ready comparative market report from the tax record and MLS comps.
+- Net Sheet: seller net sheet calculator. Set your defaults in Profile > Settings > Net sheet.
+- Mortgage Calc: payment calculator.
+- Send Pre-Approval: send a pre-approval letter.
+- Doc Templates: your document templates.
+- Preview as Client: see exactly what your clients see in their portal.
+- Help: this help panel.
+
+## Profile and settings
+
+Open Profile (top of the screen). Two tabs:
+
+- Profile tab: You (photo, name, phone, brokerage, tagline, license, bio, Google and Zillow review links), Signature (email signature), Links (booking/calendar links), Videos, Emails (the automatic emails your clients get, which you can edit).
+- Settings tab: Integrations, Net sheet defaults, Schedule, Account.
+  - Integrations: your personal lead email and lead webhook (point Zillow, Realtor.com and other lead sources at it and leads become contacts), lead addresses by segment, Follow Up Boss import, ShowingTime, Quo texting, Meta Pixels, Zapier.
+  - Account: password reset link, client reply-to email, weekly TC digest email, and Billing & payment (Manage billing: update your card, see invoices, change or cancel your plan, manage NestTracker add-ons).
+
+Your tagline, name and photo from Profile are used across NestTrack: emails, your business card, your website.
+
+## Clients and deals
+
+- Add a client from My Hub > Clients (+ Add), by importing a CSV, from Follow Up Boss, or automatically from your lead email, website forms, landing pages and business card.
+- Each client can be given access to their own client portal (their dashboard), where they follow their deal step by step.
+- Step updates: when you move a deal forward, the client gets the update in the app, by email and (if Quo texting is connected) by text.
+- Deal Tracker: set the dates once and the client's timeline, milestone emails and your TC to-dos all update from them.
+- Offer Manager: add your listing, log offers as they come in, compare them, and send a client the offers with one click. Accepting an offer can create the deal.
+- Referrals: send a client to a preferred partner in one click.
+- Follow-ups: turn on a follow-up for a client (hot, warm, sphere or custom). When one is due it shows on your dashboard.
+
+## What clients see (the client portal)
+
+Clients sign in to their own portal with: The Home Buyers Trail, The Mortgage Trail, The Home Sellers Trail, Your Team, New Listings, Tour Mode, Property Photo Analyzer, Mortgage Calc, School Districts, Moving Checklist, Net Sheet Calculator, Home Prep Analyzer, Photo Checklist, Listing Updates, Message Your Agent, Documents, Document Explainer, Education and Preferred Partners. Use Preview as Client to see it.
+
+## Website
+
+Marketing > Website (or Website in the menu). Your site is built from what is already in NestTrack and hosted free on your own Netlify account, so it is yours even if you leave NestTrack.
+
+Tabs, in order: 1. Connect (connect Netlify, your domain, get found on Google & AI), 2. Look (design, colors, big photo), 3. Home page (headline, tagline, your numbers, reviews, section order, Google listing text, fine print), 4. About you (photo and logo, social links, About page, story, how you work, credentials), 5. Menu & pages (menu order, team page, your own pages), 6. Tools (calculators and forms on your site), 7. Social (your social posts on your site), 8. Blog & areas (blog posts and "Living in [town]" area pages), 9. Home search (IDX).
+
+Tap Publish to put changes live. Reviews, star rating and the Google/Zillow review links come from your Business Card. Many fields fill from your Profile the first time (name, tagline, phone, email, brokerage, license, bio).
+
+## Social
+
+Marketing > Social. Connect a Facebook Page, Instagram (professional account), TikTok, YouTube and Google Business Profile, then write a post once and send it everywhere, now or on a schedule. Tabs: Queue, Drafts, Sent, Planner. Posting schedule sets your usual posting times. "Add to blog" turns a post into a blog post on your website, video included. The Planner plans a month of videos with Claude; "Edit with Claude" has Claude edit a video for you. Some platforms may show "Coming soon" while they wait on that company's approval.
+
+## Using NestTrack with Claude
+
+NestTrack connects to Claude (and other AI assistants as they are added). Once connected, you can ask Claude about your to-dos, deals, appointments, clients and follow-ups, and it powers the Planner and Edit with Claude. The Planner page has the "Connect NestTrack" link; connect once and sign in.
+
+## Plans, billing and policies
+
+- Free trial: 30 days, no credit card required.
+- Cancel: any time, from Profile > Settings > Account > Manage billing.
+- Your website stays yours: it lives on your own Netlify account.
+- Your clients: export your whole client list any time from My Hub > Clients > Export CSV.
+- NestTracker: 40 homes are included; more can be added in blocks (100 homes for $19/month) from Manage billing.
+- Brokerage rates are available by arrangement.
+- Support: email hi@nesttrack.io.
+
+## Getting more help
+
+Every "?" dot in the app opens a short explanation (some with a video). If the help chat can't solve it, use Email support in the Help panel; it fills in your question and the page you're on.
+`;
+var HELP_SUPPORT_EMAIL = 'hi@nesttrack.io';
+
+// ── Admin: the guide the help chat reads, and what people are asking ──
+function _helpPlain(html){
+  var d=document.createElement('div');
+  d.innerHTML=String(html||'').replace(/<br\s*\/?>/gi,'\n').replace(/<\/(p|div|li)>/gi,'\n');
+  return (d.textContent||'').replace(/\n{3,}/g,'\n\n').trim();
+}
+// Every help topic, as plain text: the admin's saved version where there is one, else the built-in text.
+function _helpBotTopics(content){
+  content=content||{}; var seen={}, out=[];
+  var keys=HELP_SECTIONS.map(function(s){ return s.key; }).concat(Object.keys(HELP_DEFAULTS||{}));
+  keys.forEach(function(k){
+    if(seen[k] || k==='welcome_intro' || k==='walkthrough') return; seen[k]=1;
+    var c=content[k]||{}, d=HELP_DEFAULTS[k]||{};
+    var t=_helpPlain(c.title||d.title||''), b=_helpPlain(c.body||d.body||'');
+    if(t||b) out.push('### '+(t||k)+'\n'+b+(c.video?'\n(This topic has a video in its "?" dot.)':''));
+  });
+  return out.join('\n\n');
+}
+// Saves the guide (from the editor, or as it was) plus every topic, so the chat answers from the latest.
+async function helpBotPublish(guide, quiet){
+  var snap=await fb.getDoc(fb.doc(fb.db,'help_content','bot'));
+  var cur=(snap.exists() && snap.data()) || {};
+  if(guide==null) guide=cur.guide||HELP_GUIDE_DEFAULT;
+  var content=await _loadHelpContent(true);
+  await fb.setDoc(fb.doc(fb.db,'help_content','bot'), { guide:String(guide), topics:_helpBotTopics(content), updatedAt:Date.now() });
+  if(!quiet) renderHelpBotAdmin();
+}
+window.helpBotPublish=helpBotPublish;
+async function renderHelpBotAdmin(){
+  var box=document.getElementById('admin-helpbot'); if(!box) return;
+  var cur={}; try { var snap=await fb.getDoc(fb.doc(fb.db,'help_content','bot')); cur=(snap.exists() && snap.data()) || {}; } catch(e){}
+  var when=cur.updatedAt ? new Date(cur.updatedAt).toLocaleString() : '';
+  box.innerHTML='<div style="font-size:14px;font-weight:700;margin-bottom:4px;">🤖 Help chat guide</div>'
+    +'<div style="font-size:12.5px;color:var(--text3);line-height:1.5;margin-bottom:10px;">The help chat answers from this guide plus every help topic below. Fix anything wrong here and press Save. Help topics update the chat on their own when you save them.</div>'
+    +'<textarea id="hb-guide" rows="16" style="width:100%;box-sizing:border-box;font-family:inherit;font-size:12.5px;line-height:1.5;"></textarea>'
+    +'<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px;">'
+      +'<button class="btn btn-g" onclick="helpBotSave()">Save and update the help chat</button>'
+      +'<button class="btn btn-sm" onclick="helpBotReset()">Start over from the built-in guide</button>'
+      +'<span id="hb-status" style="font-size:12px;color:var(--text3);">'+(when?'Help chat last updated '+partnerEsc(when):'Not saved yet: the help chat has nothing to answer from until you press Save.')+'</span>'
+    +'</div>';
+  document.getElementById('hb-guide').value = cur.guide || HELP_GUIDE_DEFAULT;
+}
+window.renderHelpBotAdmin=renderHelpBotAdmin;
+async function helpBotSave(){
+  var st=document.getElementById('hb-status'); if(st) st.textContent='Saving…';
+  try { await helpBotPublish((document.getElementById('hb-guide')||{}).value||'', false); }
+  catch(e){ if(st) st.textContent='Could not save: '+((e&&e.message)||''); }
+}
+function helpBotReset(){ var t=document.getElementById('hb-guide'); if(t) t.value=HELP_GUIDE_DEFAULT; var st=document.getElementById('hb-status'); if(st) st.textContent='Built-in guide loaded. Press Save to use it.'; }
+window.helpBotSave=helpBotSave; window.helpBotReset=helpBotReset;
+async function renderHelpQuestions(){
+  var box=document.getElementById('admin-helpq'); if(!box) return;
+  var list=[];
+  try { list=(await _socialApi('/api/v1/help/log?limit=150','GET')).questions||[]; }
+  catch(e){ box.innerHTML='<div style="font-size:14px;font-weight:700;">💬 What people are asking</div><div style="font-size:12.5px;color:var(--text3);margin-top:6px;">Could not load: '+partnerEsc((e&&e.message)||'')+'</div>'; return; }
+  var dayStart=new Date(); dayStart.setHours(0,0,0,0);
+  var today=list.filter(function(x){ return x.at>=dayStart.getTime(); }).length;
+  var tin=0,tout=0; list.forEach(function(x){ tin+=x.tokensIn; tout+=x.tokensOut; });
+  var cost=(tin*0.10+tout*0.50)/1e6;
+  var rows=list.map(function(x){
+    return '<details style="border-top:1px solid var(--border);padding:9px 0;"><summary style="cursor:pointer;font-size:13px;line-height:1.45;">'
+      +'<b>'+partnerEsc(x.q)+'</b><div style="font-size:11.5px;color:var(--text3);margin-top:2px;">'+partnerEsc(x.name||x.agentId)+(x.email?' · '+partnerEsc(x.email):'')+' · '+partnerEsc(new Date(x.at).toLocaleString())+(x.page?' · on '+partnerEsc(x.page):'')+(x.limited?' · <span style="color:#B45309;">over daily limit</span>':'')+'</div></summary>'
+      +'<div style="font-size:12.5px;color:var(--text2);white-space:pre-wrap;background:var(--surface2);border-radius:8px;padding:9px 11px;margin-top:6px;">'+partnerEsc(x.a)+'</div></details>';
+  }).join('');
+  box.innerHTML='<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">'
+      +'<div style="font-size:14px;font-weight:700;">💬 What people are asking</div>'
+      +'<button class="btn btn-sm" onclick="renderHelpQuestions()">Refresh</button></div>'
+    +'<div style="font-size:12px;color:var(--text3);margin:4px 0 8px;">'+today+' today · '+list.length+' shown · these cost at most about $'+cost.toFixed(2)+' in AI usage</div>'
+    +(rows || '<div style="font-size:12.5px;color:var(--text3);">No questions yet.</div>');
+}
+window.renderHelpQuestions=renderHelpQuestions;
+
+// ── The panel ──
+var _hp = { msgs:[], hist:[], busy:false, left:null, errs:[], tab:'' };
+var HP_PAGES = { 'agent-dash':'Agent Dashboard', messages:'Messages', 'agent-todo':'To-Do List', agent:'My Hub', onboarding:'My Onboarding', marketing:'Marketing', website:'Website', newsletter:'Email', cma:'CMA Report', netsheet:'Net Sheet', mortgage:'Mortgage Calc', 'agent-preapproval':'Send Pre-Approval', 'doc-templates':'Doc Templates', social:'Social' };
+var HP_TABS = { buyers:'Clients', deals:'Deals', offers:'Offers', showings:'Appts', reports:'Seller Reports', partners:'Partners', finances:'Finances', teamstats:'Team', profile:'Profile' };
+var HP_TOPICS = { website:['website','site_connect','site_domain','site_found','site_idx'], social:['social','soc_connect','soc_planner','soc_editclaude'], cma:['cma'], marketing:['marketing','landingpages','businesscard','smartplans','nesttracker'], newsletter:['email','campaigns'], netsheet:['netsheet'], 'agent-todo':['todos'], onboarding:['onboarding'], 'doc-templates':['doctemplates'],
+  'agent.buyers':['clients','referrals'], 'agent.deals':['deals','dealtabs'], 'agent.offers':['offers'], 'agent.showings':['showings','showingtime'], 'agent.reports':['reports'], 'agent.partners':['partners','referrals'], 'agent.teamstats':['leaderboard'], 'agent.profile':['profile','signature','booking','videos','schedule'] };
+var HP_GO = { 'agent-dash':['agent-dash'], messages:['messages'], 'agent-todo':['agent-todo'], clients:['agent','buyers'], deals:['agent','deals'], offers:['agent','offers'], showings:['agent','showings'], reports:['agent','reports'], partners:['agent','partners'], finances:['agent','finances'], marketing:['marketing'], website:['website'], social:['social'], newsletter:['newsletter'], cma:['cma'], netsheet:['netsheet'], mortgage:['mortgage'], 'doc-templates':['doc-templates'], onboarding:['onboarding'], profile:['agent','profile','profile'], settings:['agent','profile','settings'] };
+
+// The last few pop-up messages, so "it just said…" questions can be answered.
+function _hpNote(m){ m=String(m==null?'':m).trim(); if(!m) return; _hp.errs.push(m.slice(0,300)); if(_hp.errs.length>5) _hp.errs.shift(); }
+(function(){
+  try { var oa=window.alert; window.alert=function(m){ _hpNote(m); return oa.apply(window, arguments); }; } catch(e){}
+  try { var ot=window.spToast; if(typeof ot==='function') window.spToast=function(m){ _hpNote(m); return ot.apply(this, arguments); }; } catch(e){}
+  try { var os=window.switchAgentTab; if(typeof os==='function') window.switchAgentTab=function(t){ _hp.tab=t; return os.apply(this, arguments); }; } catch(e){}
+})();
+
+function _hpWhere(){
+  var p=document.querySelector('.page.active'), id=p ? p.id.replace(/^page-/,'') : '';
+  var key=id, lbl=HP_PAGES[id]||id||'unknown';
+  if(id==='agent' && _hp.tab){ key='agent.'+_hp.tab; lbl+=' > '+(HP_TABS[_hp.tab]||_hp.tab); }
+  try { if(id==='website'){ var t=document.querySelector('#sb-tabs button.on'); if(t) lbl+=' > '+t.textContent.replace(/^\d+\.\s*/,''); } } catch(e){}
+  try { if(id==='social' && typeof _soc!=='undefined' && _soc.tab) lbl+=' > '+_soc.tab; } catch(e){}
+  try { var mo=[].slice.call(document.querySelectorAll('.mo')).filter(function(m){ return m.offsetParent!==null && m.id!=='hp-wrap'; }).pop(); var mt=mo && mo.querySelector('.mtitle'); if(mt) lbl+=' (popup open: '+mt.textContent.trim().slice(0,60)+')'; } catch(e){}
+  return { key:key, lbl:lbl };
+}
+// What the chat may know about their own account: connections and recent failures. Nothing private.
+function _hpAccount(){
+  var L=[], p=(typeof userProfile!=='undefined' && userProfile) || {};
+  L.push('Role: '+(p.role||'agent')+(p.teamRole?' (team '+p.teamRole+')':''));
+  try { var a=(typeof currentAgent==='function' && currentAgent()) || {}; if(a.billingTier) L.push('Plan: '+a.billingTier); } catch(e){}
+  try {
+    if(typeof _site!=='undefined' && _site.data){ var s=_site.data.site; L.push('Website: '+(_site.data.connected?'Netlify connected':'Netlify not connected')+(s&&s.url?', published at '+s.url:', not published yet')+(s&&s.customDomain?', own domain '+s.customDomain:'')); }
+  } catch(e){}
+  try {
+    if(typeof _soc!=='undefined' && _soc.status && typeof _socChannels==='function'){
+      var ch=_socChannels();
+      L.push('Social accounts connected: '+(ch.length ? ch.map(function(c){ return (c.name||'')+' ('+(typeof _socTypeName==='function'?_socTypeName(c.type):c.type)+(c.needsReconnect?', needs adding again':'')+(c.canPost===false?', cannot post':'')+')'; }).join('; ') : 'none'));
+      (_soc.posts||[]).filter(function(x){ return (x.channels||[]).some(function(c){ return c.state==='failed'; }); }).slice(0,5).forEach(function(x){
+        (x.channels||[]).filter(function(c){ return c.state==='failed'; }).forEach(function(c){ L.push('Failed post "'+String(x.caption||'').slice(0,60)+'" on '+(c.name||c.type)+': '+(c.error||'no reason given')); });
+      });
+    }
+  } catch(e){}
+  return L.join('\n').slice(0,3000);
+}
+function _hpFmt(t){
+  return partnerEsc(String(t||'')).replace(/\*\*([^*\n]+)\*\*/g,'<b>$1</b>').replace(/\n/g,'<br>');
+}
+function _hpTopicTitle(k){
+  var c=(window._helpContent||{})[k]||{}, d=(HELP_DEFAULTS||{})[k]||{};
+  return _helpPlain(c.title||d.title||k);
+}
+function _hpDraw(){
+  var w=document.getElementById('hp-wrap'); if(!w) return;
+  var where=_hpWhere();
+  var chip=document.getElementById('hp-where'); if(chip) chip.textContent='On: '+where.lbl.replace(/ \(popup open.*$/,'');
+  var keys=HP_TOPICS[where.key] || HP_TOPICS[where.key.split('.')[0]] || [];
+  var msgs=_hp.msgs.map(function(m){
+    if(m.me) return '<div class="hp-me">'+partnerEsc(m.t)+'</div>';
+    return '<div class="hp-bot'+(m.err?' err':'')+'">'+_hpFmt(m.t)+(m.go&&HP_GO[m.go]?'<div><button type="button" class="hp-go" onclick="helpGo(\''+m.go+'\')">Take me there</button></div>':'')+'</div>';
+  }).join('') + (_hp.busy ? '<div class="hp-bot hp-dots" aria-label="Thinking">•••</div>' : '');
+  var intro = _hp.msgs.length ? '' : '<div class="hp-intro">Ask how to do anything in NestTrack, like <i>"How do I send a client their offers?"</i> I can see which page you\'re on.</div>';
+  var topics = keys.length ? '<div class="hp-tl">Help topics for this page</div>'+keys.map(function(k){ return '<button type="button" class="hp-topic" onclick="showHelp(\''+k+'\')"><span>?</span>'+partnerEsc(_hpTopicTitle(k))+'</button>'; }).join('') : '';
+  document.getElementById('hp-body').innerHTML = intro + msgs + topics;
+  var b=document.getElementById('hp-body'); if(_hp.msgs.length) b.scrollTop=b.scrollHeight;
+  var left=document.getElementById('hp-left'); if(left) left.textContent = _hp.left!=null && _hp.left<=5 ? _hp.left+' questions left today' : '';
+  var mail=document.getElementById('hp-mail'); if(mail) mail.href=_hpMailto();
+  var btn=document.getElementById('hp-send'); if(btn) btn.disabled=_hp.busy;
+}
+function _hpMailto(){
+  var where=_hpWhere(), last=_hp.hist[_hp.hist.length-1];
+  var body='Hi,\n\n(What do you need help with?)\n\n'+(last?'I asked the help chat: '+last.q+'\nIt said: '+last.a+'\n\n':'')+'Page I was on: '+where.lbl+'\n\nThanks!';
+  return 'mailto:'+HELP_SUPPORT_EMAIL+'?subject='+encodeURIComponent('NestTrack help'+(last?': '+last.q.slice(0,60):''))+'&body='+encodeURIComponent(body);
+}
+function helpOpen(){
+  var w=document.getElementById('hp-wrap');
+  if(!w){
+    w=document.createElement('div'); w.id='hp-wrap';
+    w.innerHTML='<style>'
+      +'#hp-wrap{position:fixed;inset:0;z-index:9000;display:flex;justify-content:flex-end;background:rgba(20,20,18,.28);}'
+      +'#hp-wrap .hp{width:420px;max-width:100%;height:100%;background:var(--surface,#fff);color:var(--text);display:flex;flex-direction:column;box-shadow:-12px 0 40px rgba(0,0,0,.14);padding-top:env(safe-area-inset-top,0px);box-sizing:border-box;}'
+      +'#hp-wrap .hp-h{display:flex;align-items:center;gap:10px;padding:14px 16px;border-bottom:1px solid var(--border);}'
+      +'#hp-wrap .hp-h b{font-family:Fraunces,Georgia,serif;font-size:20px;font-weight:600;flex:1;}'
+      +'#hp-where{font-size:11.5px;padding:4px 9px;border-radius:99px;background:#E3F3EC;color:#0F6E56;font-weight:600;max-width:190px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}'
+      +'#hp-wrap .hp-x{width:40px;height:40px;border:none;border-radius:10px;background:var(--surface2);color:var(--text);font-size:16px;cursor:pointer;flex-shrink:0;}'
+      +'#hp-body{flex:1;overflow-y:auto;padding:14px 16px;display:flex;flex-direction:column;gap:10px;}'
+      +'#hp-wrap .hp-intro{font-size:13.5px;color:var(--text2);line-height:1.5;background:var(--surface2);border-radius:12px;padding:12px 14px;}'
+      +'#hp-wrap .hp-me{align-self:flex-end;max-width:82%;background:#0F6E56;color:#fff;padding:10px 13px;border-radius:14px 14px 4px 14px;font-size:14px;line-height:1.45;white-space:pre-wrap;}'
+      +'#hp-wrap .hp-bot{max-width:92%;background:var(--surface2);padding:11px 14px;border-radius:14px 14px 14px 4px;font-size:14px;line-height:1.5;}'
+      +'#hp-wrap .hp-bot.err{background:#FEF3C7;color:#92400E;}'
+      +'#hp-wrap .hp-dots{letter-spacing:3px;color:var(--text3);}'
+      +'#hp-wrap .hp-go{margin-top:9px;font:inherit;font-size:13px;font-weight:600;padding:8px 12px;border-radius:9px;background:var(--surface,#fff);border:1px solid var(--border);color:var(--text);cursor:pointer;}'
+      +'#hp-wrap .hp-tl{font-size:12px;color:var(--text3);font-weight:600;margin-top:6px;}'
+      +'#hp-wrap .hp-topic{display:flex;align-items:center;gap:9px;padding:10px 12px;border:1px solid var(--border);border-radius:10px;background:var(--surface,#fff);color:var(--text);font:inherit;font-size:13.5px;text-align:left;cursor:pointer;}'
+      +'#hp-wrap .hp-topic span{width:18px;height:18px;border-radius:50%;background:var(--surface2);display:inline-flex;align-items:center;justify-content:center;font-size:11px;color:var(--text3);flex-shrink:0;}'
+      +'#hp-wrap .hp-f{padding:12px 16px calc(14px + env(safe-area-inset-bottom,0px));border-top:1px solid var(--border);display:flex;flex-direction:column;gap:8px;}'
+      +'#hp-wrap .hp-row{display:flex;gap:8px;}'
+      +'#hp-in{flex:1;min-width:0;min-height:44px;max-height:120px;border:1px solid var(--border);border-radius:10px;padding:11px 12px;font:inherit;font-size:15px;resize:none;background:var(--surface,#fff);color:var(--text);box-sizing:border-box;}'
+      +'#hp-send{height:44px;padding:0 16px;border:none;border-radius:10px;background:#0F6E56;color:#fff;font:inherit;font-weight:600;cursor:pointer;align-self:flex-end;}'
+      +'#hp-send:disabled{opacity:.5;}'
+      +'#hp-wrap .hp-sup{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--text2);}'
+      +'#hp-wrap .hp-sup a{font-weight:600;color:#0F6E56;}'
+      +'#hp-left{margin-left:auto;font-size:11.5px;color:var(--text3);}'
+      +'@media (max-width:600px){#hp-wrap{background:none;}#hp-wrap .hp{width:100%;box-shadow:none;}}'
+      +'</style>'
+      +'<div class="hp" role="dialog" aria-label="Help">'
+        +'<div class="hp-h"><b>Help</b><span id="hp-where"></span><button type="button" class="hp-x" aria-label="Close help" onclick="helpClose()">✕</button></div>'
+        +'<div id="hp-body"></div>'
+        +'<div class="hp-f">'
+          +'<div class="hp-row"><label for="hp-in" style="position:absolute;left:-9999px;">Ask a question</label><textarea id="hp-in" rows="1" maxlength="1500" placeholder="How do I…"></textarea><button type="button" id="hp-send" onclick="helpAsk()">Ask</button></div>'
+          +'<div class="hp-sup"><span>Still stuck?</span><a id="hp-mail" href="#">Email support</a><span id="hp-left"></span></div>'
+        +'</div>'
+      +'</div>';
+    w.addEventListener('click', function(e){ if(e.target===w) helpClose(); });
+    document.body.appendChild(w);
+    var inp=document.getElementById('hp-in');
+    inp.addEventListener('keydown', function(e){ if(e.key==='Enter' && !e.shiftKey){ e.preventDefault(); helpAsk(); } });
+    inp.addEventListener('input', function(){ inp.style.height='auto'; inp.style.height=Math.min(120, inp.scrollHeight)+'px'; });
+  }
+  w.style.display='flex';
+  _loadHelpContent().then(_hpDraw, _hpDraw);
+  _hpDraw();
+  setTimeout(function(){ var i=document.getElementById('hp-in'); if(i && window.innerWidth>600) i.focus(); }, 50);
+}
+function helpClose(){ var w=document.getElementById('hp-wrap'); if(w) w.style.display='none'; }
+async function helpAsk(){
+  var inp=document.getElementById('hp-in'); if(!inp || _hp.busy) return;
+  var q=inp.value.trim(); if(!q) return;
+  inp.value=''; inp.style.height='auto';
+  _hp.msgs.push({ me:1, t:q }); _hp.busy=true; _hpDraw();
+  try {
+    var r=await _socialApi('/api/v1/help/ask', 'POST', { q:q, page:_hpWhere().lbl, history:_hp.hist.slice(-6), account:_hpAccount(), errors:_hp.errs.slice() });
+    _hp.msgs.push({ t:r.answer, go:r.go||'' }); _hp.hist.push({ q:q, a:r.answer }); _hp.left=(typeof r.left==='number') ? r.left : _hp.left;
+  } catch(e){
+    _hp.msgs.push({ t:(e&&e.message) || 'The help chat could not answer just now. Try again, or tap Email support.', err:1 });
+  }
+  _hp.busy=false; _hpDraw();
+}
+function helpGo(k){
+  var g=HP_GO[k]; if(!g) return;
+  helpClose();
+  go(g[0], document.querySelector('[data-pg="'+g[0]+'"]'));
+  if(g[1]) setTimeout(function(){ try { switchAgentTab(g[1]); if(g[2] && typeof profTab==='function') profTab(g[2]); } catch(e){} }, 150);
+}
+window.helpOpen=helpOpen; window.helpClose=helpClose; window.helpAsk=helpAsk; window.helpGo=helpGo;
+</script>
 </body>
 </html>
