@@ -46021,8 +46021,13 @@ async function renderHelpQuestions(){
   var today=list.filter(function(x){ return x.at>=dayStart.getTime(); }).length;
   var tin=0,tout=0; list.forEach(function(x){ tin+=x.tokensIn; tout+=x.tokensOut; });
   var cost=(tin*0.10+tout*0.50)/1e6;
+  // What Refresh found: how many came in since the list was last drawn.
+  var prevAt=window._hqTopAt, topAt=list.length ? list[0].at : 0;
+  var fresh = prevAt==null ? '' : (topAt>prevAt ? list.filter(function(x){ return x.at>prevAt; }).length+' new' : 'No new questions');
+  window._hqTopAt=topAt;
   var rows=list.map(function(x){
-    return '<details style="border-top:1px solid var(--border);padding:9px 0;"><summary style="cursor:pointer;font-size:13px;line-height:1.45;">'
+    return '<details style="border-top:1px solid var(--border);padding:9px 0;position:relative;"><summary style="cursor:pointer;font-size:13px;line-height:1.45;padding-right:34px;">'
+      +'<button type="button" title="Remove this question" aria-label="Remove this question" onclick="event.preventDefault();event.stopPropagation();helpQClear([\''+partnerEsc(x.id)+'\'])" style="position:absolute;right:0;top:7px;width:28px;height:28px;border:none;background:none;cursor:pointer;color:var(--text3);font-size:14px;">🗑</button>'
       +'<b>'+partnerEsc(x.q)+'</b><div style="font-size:11.5px;color:var(--text3);margin-top:2px;">'+partnerEsc(x.name||x.agentId)+(x.email?' · '+partnerEsc(x.email):'')+' · '+partnerEsc(new Date(x.at).toLocaleString())+(x.page?' · on '+partnerEsc(x.page):'')+(x.limited?' · <span style="color:#B45309;">over daily limit</span>':'')+'</div></summary>'
       +'<div style="font-size:12.5px;color:var(--text2);white-space:pre-wrap;background:var(--surface2);border-radius:8px;padding:9px 11px;margin-top:6px;">'+partnerEsc(x.a)+'</div></details>';
   }).join('');
@@ -46032,12 +46037,22 @@ async function renderHelpQuestions(){
       +'<span style="font-size:14px;font-weight:700;">💬 What people are asking</span>'
       +'<span style="font-size:12px;color:var(--text3);">'+today+' today · '+list.length+' in the list ▾</span></summary>'
     +'<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin:8px 0;">'
-      +'<span style="font-size:12px;color:var(--text3);">Newest first, last 150. These cost at most about $'+cost.toFixed(2)+' in AI usage. Updated '+partnerEsc(new Date().toLocaleTimeString([], {hour:'numeric', minute:'2-digit'}))+'.</span>'
-      +'<button class="btn btn-sm" id="hq-refresh" onclick="this.disabled=true;this.textContent=\'Checking…\';renderHelpQuestions()">Refresh</button></div>'
+      +'<span style="font-size:12px;color:var(--text3);">Newest first. Questions clear out on their own after 90 days. These cost at most about $'+cost.toFixed(2)+' in AI usage.'+(fresh?' <b style="color:var(--text2);">'+fresh+'</b> ('+partnerEsc(new Date().toLocaleTimeString([], {hour:'numeric', minute:'2-digit'}))+').':'')+'</span>'
+      +'<span style="display:flex;gap:6px;"><button class="btn btn-sm" id="hq-refresh" title="Check for questions asked since you opened this" onclick="this.disabled=true;this.textContent=\'Checking…\';renderHelpQuestions()">Check for new</button>'
+      +(list.length?'<button class="btn btn-sm" id="hq-clearall" onclick="helpQClearAsk()">Clear all</button>':'')+'</span></div>'
+    +'<div id="hq-confirm" style="display:none;background:#FEF3C7;color:#92400E;border-radius:8px;padding:9px 11px;font-size:12.5px;margin-bottom:8px;">Remove all '+list.length+' questions? This can\'t be undone. <button class="btn btn-sm" onclick="helpQClear(null)" style="margin-left:6px;">Yes, clear all</button> <button class="btn btn-sm" onclick="document.getElementById(\'hq-confirm\').style.display=\'none\'">Cancel</button></div>'
     +'<div style="max-height:520px;overflow-y:auto;">'+(rows || '<div style="font-size:12.5px;color:var(--text3);">No questions yet.</div>')+'</div>'
     +'</details>';
 }
 window.renderHelpQuestions=renderHelpQuestions;
+function helpQClearAsk(){ var c=document.getElementById('hq-confirm'); if(c) c.style.display='block'; }
+// ids: the questions to remove; null clears the whole list.
+async function helpQClear(ids){
+  try { await _socialApi('/api/v1/help/clear', 'POST', ids ? { ids:ids } : { all:true }); }
+  catch(e){ if(typeof showToast==='function') showToast('Could not remove: '+((e&&e.message)||'')); }
+  renderHelpQuestions();
+}
+window.helpQClearAsk=helpQClearAsk; window.helpQClear=helpQClear;
 
 // ── The panel ──
 var _hp = { msgs:[], hist:[], busy:false, left:null, errs:[], tab:'' };
