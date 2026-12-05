@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
-<title>Connect Claude — NestTrack</title>
+<title>Connect your AI assistant — NestTrack</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"/>
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,300;9..144,400&family=DM+Sans:opsz,wght@9..40,300;9..40,400;9..40,500;9..40,600&display=swap" rel="stylesheet"/>
@@ -62,19 +62,20 @@
     <div class="center" id="loading">Checking your sign-in…</div>
 
     <div id="main" style="display:none;">
-      <h1>Connect Claude to NestTrack</h1>
-      <p class="sub">Claude will be able to see your work so it can help you plan your day.</p>
+      <h1>Connect your AI assistant to NestTrack</h1>
+      <p class="sub">Your AI assistant (like ChatGPT or Claude) will be able to see your work so it can help you plan your day.</p>
 
       <div class="who">
         <div class="av" id="av">—</div>
         <div>
           <div class="nm" id="nm">—</div>
           <div class="em" id="em">—</div>
+          <a href="#" id="switch" style="font-size:12.5px;color:var(--green-dk);font-weight:600;">Not you? Use a different account</a>
         </div>
       </div>
 
       <div class="perm">
-        <h2>Claude will be able to read</h2>
+        <h2>It will be able to read</h2>
         <ul>
           <li>Your clients and their status</li>
           <li>Your deals, stages and closing dates</li>
@@ -87,13 +88,16 @@
       <div class="perm write">
         <h2>And will be able to</h2>
         <ul>
-          <li>Add items to your to-do list</li>
+          <li>Add, change, complete or remove to-dos</li>
+          <li>Add contacts, update a client's details and add notes</li>
+          <li>Create, change or cancel appointments</li>
+          <li>Save your daily briefing and your video plan</li>
         </ul>
       </div>
 
-      <p class="note">Claude cannot move your deals, message your clients, or send anything on
-        your behalf. You can disconnect at any time from your profile, and access stops
-        immediately.</p>
+      <p class="note">It cannot move your deals, delete clients, message your clients, or send
+        anything on your behalf. You can disconnect at any time from your profile, and access
+        stops immediately.</p>
 
       <button class="btn" id="allow">Allow access</button>
       <button class="btn sec" id="deny">Cancel</button>
@@ -104,7 +108,7 @@
 
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
-import { getAuth, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js";
+import { getAuth, onAuthStateChanged, signOut, signInWithEmailAndPassword } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js";
 
 const firebaseConfig = {
   apiKey: "AIzaSyCy5ZkbPcGtk7I_88dVbNsX40LY-M4R_sY",
@@ -123,15 +127,29 @@ const $ = (id) => document.getElementById(id);
 function fail(text){ $('msg').className = 'msg err'; $('msg').textContent = text; }
 
 if (!REQ) {
-  $('loading').textContent = 'This link is missing its request id. Start again from Claude.';
+  $('loading').textContent = 'This link is missing its request id. Start again from your AI assistant.';
 } else {
   // The whole point of doing consent here rather than on the worker: they are already signed
   // in, so there is no second password, and the page they approve on is the one they know.
   onAuthStateChanged(auth, (user) => {
     if (!user) {
-      $('loading').innerHTML = 'You need to sign in first.<br><br>'
-        + '<a href="/?returnTo=' + encodeURIComponent(location.pathname + location.search)
-        + '" style="color:var(--green-dk);font-weight:600;">Sign in to NestTrack</a>';
+      // Sign in right here, so the page stays on this connection request.
+      $('loading').innerHTML = '<div style="text-align:left;">'
+        + '<div style="font-weight:700;font-size:16px;margin-bottom:4px;">Sign in to NestTrack</div>'
+        + '<div style="font-size:13px;color:#666;margin-bottom:12px;">Use the NestTrack account you want to connect.</div>'
+        + '<label for="si-em" style="font-size:12.5px;font-weight:600;">Email</label>'
+        + '<input id="si-em" type="email" autocomplete="username" style="width:100%;box-sizing:border-box;padding:10px 12px;margin:4px 0 10px;border:1px solid #ccc;border-radius:8px;font:inherit;">'
+        + '<label for="si-pw" style="font-size:12.5px;font-weight:600;">Password</label>'
+        + '<input id="si-pw" type="password" autocomplete="current-password" style="width:100%;box-sizing:border-box;padding:10px 12px;margin:4px 0 0;border:1px solid #ccc;border-radius:8px;font:inherit;">'
+        + '<button class="btn" id="si-go">Sign in</button>'
+        + '<div class="msg" id="si-msg"></div></div>';
+      const go = async () => {
+        const b = $('si-go'); b.disabled = true; b.textContent = 'Signing in…';
+        try { await signInWithEmailAndPassword(auth, $('si-em').value.trim(), $('si-pw').value); }
+        catch (err) { b.disabled = false; b.textContent = 'Sign in'; $('si-msg').className = 'msg err'; $('si-msg').textContent = 'That email and password did not match. Try again.'; }
+      };
+      $('si-go').onclick = go;
+      $('si-pw').onkeydown = (e) => { if (e.key === 'Enter') go(); };
       return;
     }
     const name = user.displayName || user.email || 'Your account';
@@ -141,6 +159,15 @@ if (!REQ) {
     $('loading').style.display = 'none';
     $('main').style.display = 'block';
   });
+
+  // Signed in as someone else (say, your own account while connecting a demo one): sign out here,
+  // and the sign-in form above takes over on this same request.
+  $('switch').onclick = async (e) => {
+    e.preventDefault();
+    try { await signOut(auth); } catch (err) {}
+    $('main').style.display = 'none';
+    $('loading').style.display = 'block';
+  };
 
   $('deny').onclick = () => { window.close(); location.href = '/'; };
 
@@ -157,12 +184,12 @@ if (!REQ) {
       const d = await r.json();
       if (!r.ok || !d.redirect) throw new Error(d.error_description || d.error || 'Could not complete the connection.');
       $('msg').className = 'msg ok';
-      $('msg').textContent = 'Connected. Taking you back to Claude…';
+      $('msg').textContent = 'Connected. Taking you back to your AI assistant…';
       // The worker hands back where to go; Claude finishes the exchange from there.
       location.href = d.redirect;
     } catch (e) {
       btn.disabled = false; btn.textContent = 'Allow access';
-      fail(e.message || 'Something went wrong. Try again from Claude.');
+      fail(e.message || 'Something went wrong. Try again from your AI assistant.');
     }
   };
 }
