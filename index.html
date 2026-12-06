@@ -3496,9 +3496,14 @@ textarea.pln-in.short{min-height:140px;}
           <label class="flabel">Notes <span style="font-weight:400;color:var(--text3);">(optional)</span></label>
           <input type="text" id="appt-notes" placeholder="Any details..." style="width:100%;box-sizing:border-box;"/>
         </div>
+        <div>
+          <label class="flabel">CC <span style="font-weight:400;color:var(--text3);">(optional, separate with commas)</span></label>
+          <input type="text" id="appt-cc" placeholder="agent1@email.com, agent2@email.com" autocomplete="off" style="width:100%;box-sizing:border-box;"/>
+          <div style="font-size:11px;color:var(--text3);margin-top:3px;">No client picked? Each person here gets their own email.</div>
+        </div>
         <div style="display:flex;align-items:center;gap:8px;">
           <input type="checkbox" id="appt-send-email" checked style="width:16px;height:16px;cursor:pointer;"/>
-          <label for="appt-send-email" style="font-size:13px;cursor:pointer;">Send confirmation email to client</label>
+          <label for="appt-send-email" style="font-size:13px;cursor:pointer;">Send confirmation email</label>
         </div>
         <div id="appt-error" style="display:none;font-size:12px;color:#E24B4A;font-weight:500;"></div>
         <div style="display:flex;gap:8px;padding-top:4px;">
@@ -27643,6 +27648,8 @@ function openApptModal() {
   if (search) { search.value = ''; }
   var hidden = document.getElementById('appt-client');
   if (hidden) hidden.value = '';
+  var ccInput = document.getElementById('appt-cc');
+  if (ccInput) ccInput.value = '';
   var results = document.getElementById('appt-client-results');
   if (results) results.style.display = 'none';
   var dateEl = document.getElementById('appt-date');
@@ -27731,7 +27738,11 @@ window.dismissApptModal = dismissApptModal;
 
 async function saveAppt() {
   var clientUid  = (document.getElementById('appt-client')||{}).value;
-  var typeRaw    = (document.getElementById('appt-type')||{}).value || 'Meeting';
+  // Name box cleared after picking someone: the hidden id lingers, so the box wins.
+  var _clientBox = document.getElementById('appt-client-search');
+  if (_clientBox && !_clientBox.value.trim()) clientUid = '';
+  var ccRaw      = ((document.getElementById('appt-cc')||{}).value||'').trim();
+  var typeRaw   = (document.getElementById('appt-type')||{}).value || 'Meeting';
   var apptType   = typeRaw === 'Other' ? (((document.getElementById('appt-type-custom')||{}).value||'').trim() || 'Other') : typeRaw;
   var dateVal    = (document.getElementById('appt-date')||{}).value;
   var timeVal    = (document.getElementById('appt-time')||{}).value || '10:00';
@@ -27742,6 +27753,9 @@ async function saveAppt() {
 
   if (!dateVal)   { if(errEl){errEl.textContent='Please select a date.';errEl.style.display='block';} return; }
   if (!timeVal)   { if(errEl){errEl.textContent='Please select a time.';errEl.style.display='block';} return; }
+  var ccList = ccRaw ? ccRaw.split(/[,;\s]+/).map(function(e){ return e.trim(); }).filter(Boolean) : [];
+  var badCc = ccList.filter(function(e){ return !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e); });
+  if (badCc.length) { if(errEl){errEl.textContent='Check this email: '+badCc[0];errEl.style.display='block';} return; }
   if (errEl) errEl.style.display = 'none';
 
   var buyer = (allBuyers||myBuyers||[]).find(function(b){ return b.uid===clientUid; });
@@ -27771,6 +27785,7 @@ async function saveAppt() {
     timeStr:     timeStr,
     address:     address,
     notes:       notes,
+    ccEmails:    ccList,
     agentId:     agentId,
     agentName:   agentName.trim(),
     agentEmail:  agentEmail,
@@ -27804,15 +27819,19 @@ async function saveAppt() {
   apptRecord._emailHtml = emailHtml;
   apptRecord._emailSubject = emoji+' '+(_editId?'Updated: ':'')+apptType+' — '+dateStr+' at '+timeStr;
 
-  if (sendEmail && clientEmail) {
-    // Show email preview for agent approval
+  if (sendEmail && (clientEmail || ccList.length)) {
+    // Show email preview for agent approval.
+    // With a client: client is To, the CC box rides along as real CC.
+    // No client: nobody is To - each CC address gets its own copy (shown in the To line).
     _pendingApptData = apptRecord;
     closeApptModal();
-    showEmailPreview(apptRecord.clientEmail || apptRecord.clientName, apptRecord._emailSubject, emailHtml, async function(finalHtml, ccValue) {
+    var _toLabel = clientEmail ? (apptRecord.clientEmail || apptRecord.clientName)
+                               : ccList.join(', ') + ' (each gets their own email)';
+    showEmailPreview(_toLabel, apptRecord._emailSubject, emailHtml, async function(finalHtml, ccValue) {
       if (finalHtml) apptRecord._emailHtml = finalHtml;
       apptRecord._ccValue = ccValue || '';
       await sendApptEmail(true);
-    });
+    }, null, null, clientEmail ? ccList.join(', ') : '');
     // Canceling the email must NOT cancel the appointment — save it without sending.
     _epoOnCancel = async function(){ await sendApptEmail(false); };
     var _cbtn = document.getElementById('epo-cancel-btn');
@@ -27965,6 +27984,7 @@ async function _commitAppt(appt, sendEmail) {
         timeStr:     appt.timeStr,
         address:     appt.address||'',
         notes:       appt.notes||'',
+        ccEmails:    appt.ccEmails||[],
         emailSent:   sendEmail,
         updatedAt:   fb.serverTimestamp(),
       }, { merge:true });
@@ -27981,6 +28001,7 @@ async function _commitAppt(appt, sendEmail) {
         timeStr:     appt.timeStr,
         address:     appt.address||'',
         notes:       appt.notes||'',
+        ccEmails:    appt.ccEmails||[],
         agentName:   appt.agentName||'',
         agentEmail:  appt.agentEmail||'',
         emailSent:   sendEmail,
@@ -28053,6 +28074,29 @@ async function _commitAppt(appt, sendEmail) {
         body:JSON.stringify(payload)
       });
     } catch(e) { console.log('Email send err:', e.message); }
+  } else if (sendEmail) {
+    // No client: send each CC address its own copy, so nobody sees the others' addresses
+    // or can reply-all the group. Agent is copied once, on the first email only.
+    var _solo = [];
+    (appt.ccEmails||[]).forEach(function(e){ _solo.push(e); });
+    if (appt._ccValue) appt._ccValue.split(/[,;\s]+/).forEach(function(e){ e=e.trim(); if(e) _solo.push(e); });
+    var _seenSolo = {}, _agentLc = String(appt.agentEmail||'').toLowerCase();
+    _solo = _solo.filter(function(e){ var k=e.toLowerCase(); if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e) || k===_agentLc || _seenSolo[k]) return false; _seenSolo[k]=1; return true; });
+    var _icsSolo = null;
+    try { _icsSolo = _apptIcs(appt); } catch(e) { console.log('ics attach:', e && e.message); }
+    var _sentSolo = 0;
+    for (var _si = 0; _si < _solo.length; _si++) {
+      try {
+        var _p = { to: _solo[_si], subject: appt._emailSubject, html: appt._emailHtml, from: agentFromField(), reply_to: agentReplyTo(), signature: agentSignatureHtml() };
+        if (_si === 0 && appt.agentEmail) _p.cc = [appt.agentEmail];
+        if (_icsSolo) _p.attachments = [_icsSolo];
+        var _r = await fetch(PROXY_URL, { method:'POST', headers:{'Content-Type':'application/json','X-Action':'email'}, body:JSON.stringify(_p) });
+        if (_r && _r.ok) _sentSolo++;
+      } catch(e) { console.log('Email send err ('+_solo[_si]+'):', e.message); }
+    }
+    if (_solo.length) {
+      try { spToast(_sentSolo === _solo.length ? ('Sent to ' + _sentSolo + ' ' + (_sentSolo===1?'person':'people')) : ('Sent ' + _sentSolo + ' of ' + _solo.length + ' — check the addresses')); } catch(e) {}
+    }
   }
 
   // 5. Refresh list — no alert, just refresh smoothly
@@ -28191,6 +28235,8 @@ function editAppt(id){
     if (addrEl) addrEl.value = a.address || '';
     var notesEl = document.getElementById('appt-notes');
     if (notesEl) notesEl.value = a.notes || '';
+    var ccEl2 = document.getElementById('appt-cc');
+    if (ccEl2) ccEl2.value = (a.ccEmails || []).join(', ');
   }, 60);
 }
 window.editAppt = editAppt;
