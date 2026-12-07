@@ -40180,7 +40180,8 @@ function lpShowTemplateList(){
     + '<div style="font-size:12px;color:var(--text3);margin-bottom:12px;">Branded lead-capture pages. Share the link anywhere \u2014 ads, texts, yard signs, QR codes \u2014 and leads drop straight into your pipeline with a push + email.</div>'
     + Object.keys(LP_TEMPLATES).map(function(t){
         var tpl=LP_TEMPLATES[t];
-        return '<button onclick="lpEditTemplate(\''+t+'\')" style="width:100%;text-align:left;background:var(--surface);border:1px solid var(--border);border-radius:var(--r);padding:16px;margin-bottom:10px;cursor:pointer;font-family:inherit;display:flex;align-items:center;gap:14px;">'
+        // Sign-up pages can be many (one per campaign), so that tile opens a list like widgets do.
+        return '<button onclick="'+(t==='signup'?'lpSignupList()':'lpEditTemplate(\''+t+'\')')+'" style="width:100%;text-align:left;background:var(--surface);border:1px solid var(--border);border-radius:var(--r);padding:16px;margin-bottom:10px;cursor:pointer;font-family:inherit;display:flex;align-items:center;gap:14px;">'
           +'<span style="font-size:30px;">'+tpl.icon+'</span>'
           +'<div style="flex:1;"><div style="font-size:15px;font-weight:600;color:var(--text);">'+tpl.name+'</div><div style="font-size:12px;color:var(--text3);">'+tpl.tag+'</div></div>'
           +'<span style="color:var(--text3);font-size:18px;">\u203A</span>'
@@ -40200,12 +40201,28 @@ function _lpField(label,id,val,multiline){
   return '<label style="display:block;font-size:12px;font-weight:700;color:var(--text3);margin:12px 0 5px;">'+label+'</label>'+input;
 }
 
-async function lpEditTemplate(t){
+// Which sign-up page the editor is on. '' is the original (record agentId_signup, link with no
+// &p=) so every link already shared keeps working. '__new__' is a blank one not saved yet.
+var _lpSignupSlug = '';
+function _lpDocId(agentId, t){
+  if (t === 'signup' && _lpSignupSlug && _lpSignupSlug !== '__new__') return agentId + '_signup_' + _lpSignupSlug;
+  return agentId + '_' + t;
+}
+function _lpPageUrl(agentId, t){
+  var u = _lpFileUrl(t) + '?a=' + agentId + '&t=' + t;
+  if (t === 'signup' && _lpSignupSlug) u += '&p=' + (_lpSignupSlug === '__new__' ? 'unsaved' : _lpSignupSlug);
+  return u;
+}
+
+async function lpEditTemplate(t, slug){
   var tpl=LP_TEMPLATES[t]; if(!tpl) return;
   var agentId=_lpAgentId();
+  if (t === 'signup') _lpSignupSlug = (slug === undefined || slug === null) ? '' : String(slug);
+  var _isNewSignup = (t === 'signup' && _lpSignupSlug === '__new__');
   var cfg=Object.assign({}, tpl.defaults);
-  try{
-    var snap=await fb.getDoc(fb.doc(fb.db,'landing_pages',agentId+'_'+t));
+  if (_isNewSignup) { cfg.source = ''; }
+  if (!_isNewSignup) try{
+    var snap=await fb.getDoc(fb.doc(fb.db,'landing_pages',_lpDocId(agentId,t)));
     if(snap.exists()){ cfg=Object.assign(cfg, snap.data()); }
   }catch(e){}
   var aPhone=cfg.agentPhone||(userProfile&&userProfile.phone)||'';
@@ -40216,7 +40233,9 @@ async function lpEditTemplate(t){
   var b=document.getElementById('lp-body'); if(!b) return;
   b.scrollTop=0;
   b.innerHTML=
-    '<button class="btn btn-sm" onclick="lpShowTemplateList()" style="margin-bottom:14px;">\u2190 Templates</button>'
+    (t==='signup'
+      ? '<button class="btn btn-sm" onclick="lpSignupList()" style="margin-bottom:14px;">\u2190 All sign-up pages</button>'
+      : '<button class="btn btn-sm" onclick="lpShowTemplateList()" style="margin-bottom:14px;">\u2190 Templates</button>')
     +'<div style="font-size:17px;font-weight:700;margin-bottom:2px;">'+tpl.icon+' '+tpl.name+'</div>'
     +'<div style="font-size:12px;color:var(--text3);margin-bottom:16px;">Your name, photo, email &amp; brokerage are pulled from your profile automatically.</div>'
     +'<div style="background:#EAF2FF;border:1px solid #B9D2FF;border-radius:var(--r);padding:14px;margin-bottom:20px;">'
@@ -40236,8 +40255,17 @@ async function lpEditTemplate(t){
       +'</select>'
       +'<div style="font-size:11px;color:#1D4ED8;opacity:0.8;margin-top:6px;">Enrolled leads start getting this plan\u2019s emails/texts automatically.</div>'
     +'</div>'
+    +(t==='signup'?(
+        _lpField('Page name (only you see this)','lp-pagename',cfg.pageName||'')
+        +'<div style="font-size:11px;color:var(--text3);margin-top:-2px;">e.g. “Neighborhood updates” or “Zoom demo 12/7” — how this page shows in your list.</div>'
+      ):'')
     +_lpField('Headline','lp-headline',cfg.headline)
     +_lpField('Subheadline','lp-subhead',cfg.subhead,true)
+    // Bullets sit with the rest of the page's wording, since they show right under the subheadline.
+    +((t==='signup'||t==='sellerquiz')?(
+        _lpField('Bullet points — one per line (optional)','lp-bullets',cfg.bullets||'',true)
+        +'<div style="font-size:11px;color:var(--text3);margin-top:-2px;">Each line shows with a ✓ under the subheadline.'+(t==='sellerquiz'?' Leave blank for the standard three.':' Leave blank for none.')+'</div>'
+      ):'')
     +_lpField('Intro video URL \u2014 optional (YouTube, Vimeo, or .mp4)','lp-video',cfg.videoUrl)
     +'<div style="font-size:11px;color:var(--text3);margin-top:-2px;">A 30-sec \u201Chi, I\u2019m [you]\u201D video lifts conversion \u2014 it plays right on the page.</div>'
     +(t==='marketreport'?(
@@ -40308,14 +40336,18 @@ async function lpEditTemplate(t){
           + '<div style="font-size:11px;color:var(--text3);margin-top:6px;line-height:1.5;">Keep email or phone on, or a lead arrives with no way to reach them.</div>';
       })():'')
     +_lpField('Button text','lp-cta',cfg.ctaText)
-    +_lpField('Your phone (shown on the page)','lp-phone',aPhone)
+    +(t!=='signup'?_lpField('Your phone (shown on the page)','lp-phone',aPhone):'')
     +_lpField('Lead source tag','lp-source',cfg.source)
+    +(t==='signup'?'<div style="font-size:11px;color:var(--text3);margin-top:-2px;">Shows on each lead so you know which page they came from. Blank uses the page name.</div>':'')
     +_lpField('Thank-you message','lp-thanks',cfg.thanksMsg,true)
-    +_lpField('Bullet points \u2014 one per line','lp-bullets',cfg.bullets||'',true)
-    +_lpField('Your state (2 letters) \u2014 sellers outside it become referral leads','lp-agentstate',cfg.agentState||'')
-    +_lpField('Meta Pixel (optional) \u2014 paste the ID or the whole code block Meta gave you','lp-pixelid',cfg.pixelId||'',true)
+    // Only the seller quiz screens by location and splits leads into ready / not ready.
+    +(t==='sellerquiz'?_lpField('Your state (2 letters) \u2014 sellers outside it become referral leads','lp-agentstate',cfg.agentState||''):'')
+    +((t==='signup'||t==='sellerquiz')?(
+    _lpField('Meta Pixel (optional) \u2014 paste the ID or the whole code block Meta gave you','lp-pixelid',cfg.pixelId||'',true)
     +'<div style="font-size:11px;color:var(--text3);margin-top:-6px;margin-bottom:10px;">To report leads to Meta from the server as well as the browser, add this pixel\u2019s access token under Profile \u2192 Meta Pixels. Server reporting catches the leads ad blockers hide.</div>'
-    +'<div style="background:#FFF7ED;border:1px solid #FED7AA;border-radius:var(--r);padding:14px;margin:14px 0 4px;">'
+    ):'')
+    +(t!=='sellerquiz'?'':
+    '<div style="background:#FFF7ED;border:1px solid #FED7AA;border-radius:var(--r);padding:14px;margin:14px 0 4px;">'
       +'<div style="font-size:13px;font-weight:800;color:#9A3412;margin-bottom:2px;">\uD83C\uDF31 Leads who don\u2019t qualify yet</div>'
       +'<div style="font-size:11px;color:#9A3412;opacity:0.85;margin-bottom:10px;">They still become contacts \u2014 a seller who is six months out is a seller. Route them somewhere separate so your call list stays the people who are ready.</div>'
       +'<label style="display:block;font-size:12px;font-weight:700;color:#9A3412;margin:8px 0 5px;">Their segment / tag</label>'
@@ -40325,12 +40357,12 @@ async function lpEditTemplate(t){
         +'<option value="">\u2014 None \u2014</option>'
         +_smartPlans.map(function(p){ return '<option value="'+p.id+'"'+(cfg.nurtureSmartPlanId===p.id?' selected':'')+'>'+partnerEsc(p.name||'Untitled')+'</option>'; }).join('')
       +'</select>'
-    +'</div>'
+    +'</div>')
     +'<label style="display:block;font-size:12px;font-weight:700;color:var(--text3);margin:12px 0 5px;">Accent color</label>'
     +'<input type="color" id="lp-accent" value="'+(cfg.accent||'#2A6EF4')+'" style="width:54px;height:38px;border:1px solid var(--border);border-radius:8px;padding:2px;cursor:pointer;"/>'
     +'<div style="display:flex;gap:8px;margin-top:18px;">'
       +'<button class="btn btn-g" style="flex:1;" onclick="lpSaveTemplate(\''+t+'\')">Save &amp; Get Link</button>'
-      +'<button class="btn" style="flex:1;" onclick="openPreviewOverlay(\''+_lpFileUrl(t)+'?a='+agentId+'&t='+t+'\',\'Landing Page Preview\')">Preview</button>'
+      +'<button class="btn" style="flex:1;" onclick="openPreviewOverlay(\''+_lpPageUrl(agentId,t)+'\',\'Landing Page Preview\')">Preview</button>'
     +'</div>'
     +'<div id="lp-share" style="display:none;margin-top:18px;padding:14px;background:#EAF2FF;border:1px solid #B9D2FF;border-radius:var(--r);"></div>';
   if(t==='buyer'){
@@ -40343,6 +40375,55 @@ async function lpEditTemplate(t){
   }
 }
 window.lpEditTemplate = lpEditTemplate;
+
+// All of this agent's sign-up pages. Same approach as the widget list: one query on agentId,
+// template filtered in code (two equality filters would need a composite index).
+async function lpSignupList(){
+  var agentId=_lpAgentId();
+  var b=document.getElementById('lp-body'); if(!b) return; b.scrollTop=0;
+  b.innerHTML='<div style="font-size:13px;color:var(--text3);padding:20px 0;">Loading your sign-up pages…</div>';
+  var rows=[];
+  try{
+    var snap=await fb.getDocs(fb.query(fb.collection(fb.db,'landing_pages'), fb.where('agentId','==',agentId)));
+    snap.forEach(function(d){
+      var x=d.data()||{};
+      if(x.template!=='signup') return;
+      var id=d.id, slug='', pfx=agentId+'_signup_';
+      if(id.indexOf(pfx)===0) slug=id.slice(pfx.length);
+      else if(id!==agentId+'_signup') return;
+      rows.push({ slug:slug, name:x.pageName||x.headline||'Sign-up page', source:x.source||'Sign-Up Page' });
+    });
+  }catch(e){ console.log('lpSignupList:', e && e.message); }
+  rows.sort(function(a,c){ return (a.slug?1:0)-(c.slug?1:0) || a.name.localeCompare(c.name); });
+
+  var html='<button class="btn btn-sm" onclick="lpShowTemplateList()" style="margin-bottom:14px;">← Templates</button>'
+    +'<div style="font-size:17px;font-weight:700;margin-bottom:2px;">✍️ Simple Sign-Up Pages</div>'
+    +'<div style="font-size:12px;color:var(--text3);margin-bottom:16px;">One per campaign or event, each with its own link, wording, fields and lead tag — editing one never changes another.</div>';
+  if(!rows.length) html+='<div style="font-size:13px;color:var(--text3);margin-bottom:14px;">You haven’t made one yet.</div>';
+  rows.forEach(function(r){
+    html+='<div style="display:flex;align-items:center;gap:10px;background:#fff;border:1px solid var(--border);border-radius:var(--r);padding:13px 14px;margin-bottom:9px;">'
+      +'<div style="flex:1;min-width:0;cursor:pointer;" onclick="lpEditTemplate(\'signup\',\''+r.slug+'\')">'
+        +'<div style="font-size:14px;font-weight:600;">'+partnerEsc(r.name)+(r.slug?'':' <span style="font-size:11px;font-weight:400;color:var(--text3);">(your original)</span>')+'</div>'
+        +'<div style="font-size:11.5px;color:var(--text3);margin-top:2px;">Leads tagged “'+partnerEsc(r.source)+'”</div>'
+      +'</div>'
+      +'<button class="btn btn-sm" onclick="lpEditTemplate(\'signup\',\''+r.slug+'\')">Edit</button>'
+      +(r.slug?'<button title="Delete" onclick="lpDeleteSignup(\''+r.slug+'\')" style="background:none;border:none;color:var(--text3);cursor:pointer;font-size:16px;padding:4px;">🗑</button>':'')
+    +'</div>';
+  });
+  html+='<button class="btn btn-g" style="width:100%;margin-top:10px;" onclick="lpEditTemplate(\'signup\',\'__new__\')">+ New sign-up page</button>';
+  b.innerHTML=html;
+}
+window.lpSignupList = lpSignupList;
+
+// Removes only the settings; a shared link to it then shows a blank default form.
+async function lpDeleteSignup(slug){
+  if(!slug) return;   // the original is never removable here: its link may be out in the world
+  if(!confirm('Delete this sign-up page?\n\nAnyone using its link will see a blank form instead. This cannot be undone.')) return;
+  try{ await fb.deleteDoc(fb.doc(fb.db,'landing_pages',_lpAgentId()+'_signup_'+slug)); }
+  catch(e){ alert('Could not delete that page: ' + (e && e.message ? e.message : 'unknown error')); return; }
+  lpSignupList();
+}
+window.lpDeleteSignup = lpDeleteSignup;
 
 // Reads the show/require checkboxes into the two comma-separated lists signup.html expects.
 // Returns '' when the editor has no such checkboxes on screen, so every other template saves
@@ -40394,7 +40475,10 @@ async function lpSaveTemplate(t){
     fields:_lpFieldCsv('show'), required:_lpFieldCsv('req'),
     applyLink:v('lp-applylink'), applyHead:v('lp-applyhead'), applyText:v('lp-applytext'), applyBtn:v('lp-applybtn'),
     whyKicker:v('lp-whykicker'), whyHead:v('lp-whyhead'), whyP1:v('lp-whyp1'), whyP2:v('lp-whyp2'),
-    ctaText:v('lp-cta'), source:v('lp-source')||'Home Valuation', thanksMsg:v('lp-thanks'),
+    ctaText:v('lp-cta'),
+    source:v('lp-source')||(t==='signup'?(v('lp-pagename')||'Sign-Up Page'):((LP_TEMPLATES[t]&&LP_TEMPLATES[t].defaults.source)||'Landing Page')),
+    thanksMsg:v('lp-thanks'),
+    pageName:v('lp-pagename'),
     // Public by nature: the pixel id appears in the page source of anything that uses it.
     // The access token is NOT here \u2014 landing_pages is served to browsers through a public
     // API key, so a token in it would be readable by anyone who opens a landing page.
@@ -40418,8 +40502,20 @@ async function lpSaveTemplate(t){
     updatedAt:Date.now()
   };
   try{
-    await fb.setDoc(fb.doc(fb.db,'landing_pages',agentId+'_'+t), docData);
-    var url=_lpFileUrl(t)+'?a='+agentId+'&t='+t;
+    // A new sign-up page gets its own record and link, named from what the agent called it.
+    if (t === 'signup' && _lpSignupSlug === '__new__') {
+      var _base = _lpSlugify(v('lp-pagename') || v('lp-headline')) || 'page';
+      if (_base === 'unsaved' || _base === 'new') _base += '-page';
+      var _slug = _base, _n = 2;
+      while (true) {
+        var _ex = await fb.getDoc(fb.doc(fb.db,'landing_pages',agentId+'_signup_'+_slug));
+        if (!_ex.exists()) break;
+        _slug = _base + '-' + (_n++);
+      }
+      _lpSignupSlug = _slug;
+    }
+    await fb.setDoc(fb.doc(fb.db,'landing_pages',_lpDocId(agentId,t)), docData);
+    var url=_lpPageUrl(agentId,t);
     var share=document.getElementById('lp-share');
     share.style.display='block';
     share.innerHTML='<div style="font-size:12px;font-weight:700;color:#1D4ED8;margin-bottom:6px;">\u2705 Saved! Your shareable link:</div>'
