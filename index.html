@@ -5720,7 +5720,7 @@ async function signUp() {
       'mlsFeedToken','mlsFeedActive','mlsFeedActivateUrl','lenderId',
       // Everything the agent typed on the client card before the invite was accepted.
       // Omitted here, these were silently wiped on signup.
-      'phone','email2','name2','mailingAddress','propertyAddress','listingAddress',
+      'phone','email2','name2','phone2','mailingAddress','mailingStreet','mailingCity','mailingState','mailingZip','propertyAddress','listingAddress',
       'segment','tags','birthday','anniversary','preApprovalLink',
       'soldFeedToken','soldFeedActivateUrl','ntEnrolled','ntToken','ntValue',
       'textUpdates','fubId','importedFrom'];
@@ -6087,7 +6087,7 @@ async function _mergeOrphanContactInBackground(){
         'mlsFeedToken','mlsFeedActive','mlsFeedActivateUrl','lenderId',
         // Everything the agent typed on the client card before the invite was accepted.
         // Omitted here, these were silently wiped on signup.
-        'phone','email2','name2','mailingAddress','propertyAddress','listingAddress',
+        'phone','email2','name2','phone2','mailingAddress','mailingStreet','mailingCity','mailingState','mailingZip','propertyAddress','listingAddress',
         'segment','tags','birthday','anniversary','preApprovalLink',
         'soldFeedToken','soldFeedActivateUrl','ntEnrolled','ntToken','ntValue',
         'textUpdates','fubId','importedFrom'];
@@ -14231,6 +14231,7 @@ async function partnerAiRun(){
   _pai.results=(r.results||[]).map(function(x,i){ x._k='r'+i; return x; });
   _pai.left=r.left;
   _pai.searched=r.searched||[];
+  _pai.debug=r.debug||null;   // platform owner only: why a search came back empty
   _paiReview();
 }
 window.partnerAiRun = partnerAiRun;
@@ -14243,6 +14244,7 @@ function _paiReview(){
   if (!res.length) {
     html='<div style="font-size:13.5px;line-height:1.55;padding:6px 0 4px;">No new businesses to add — it either found nothing it could confirm, or only ones already on your list.'
       +' <b>This didn’t use up your fill.</b> Try a wider area or fewer criteria.</div>'
+      +(_pai.debug?'<details style="margin-top:10px;font-size:11.5px;"><summary style="cursor:pointer;color:var(--text3);">Owner details</summary><pre style="white-space:pre-wrap;word-break:break-word;font-size:11px;background:var(--surface2);padding:8px;border-radius:6px;max-height:240px;overflow:auto;">'+partnerEsc(JSON.stringify(_pai.debug,null,1))+'</pre></details>':'')
       +'<button class="btn" onclick="partnerAiOpen()" style="width:100%;margin-top:12px;">Try again</button>';
     body.innerHTML=html; return;
   }
@@ -20373,7 +20375,8 @@ async function openBuyerDetail(uid, scrollTo) {
         <div>
           <div style="display:flex;align-items:center;gap:8px;"><div class="mtitle">${escapeHtml((b.firstName||'')+' '+(b.lastName||''))}</div><button onclick="editClientInfo('${uid}')" style="background:none;border:none;color:var(--text3);cursor:pointer;font-size:13px;" title="Edit">✏</button></div>
           <div style="font-size:12px;color:var(--text2);">${b.email ? '<a href="mailto:'+escapeHtml(b.email)+'" style="color:var(--text2);text-decoration:none;">'+escapeHtml(b.email)+'</a>' : ''}${b.phone?' · <a href="tel:'+b.phone.replace(/[^0-9+]/g,'')+'" style="color:var(--text2);text-decoration:none;font-weight:600;">'+escapeHtml(b.phone)+'</a>':''}</div>
-          ${b.email2 ? '<div style="font-size:12px;color:var(--text2);margin-top:1px;">+ <a href="mailto:'+escapeHtml(b.email2)+'" style="color:var(--text2);text-decoration:none;">'+escapeHtml(b.email2)+'</a></div>' : ''}
+          ${(b.name2 || b.email2 || b.phone2) ? '<div style="font-size:12px;color:var(--text2);margin-top:1px;">+ ' + [b.name2 ? '<span style="font-weight:600;">'+escapeHtml(b.name2)+'</span>' : '', b.email2 ? '<a href="mailto:'+escapeHtml(b.email2)+'" style="color:var(--text2);text-decoration:none;">'+escapeHtml(b.email2)+'</a>' : '', b.phone2 ? '<a href="tel:'+String(b.phone2).replace(/[^0-9+]/g,'')+'" style="color:var(--text2);text-decoration:none;font-weight:600;">'+escapeHtml(b.phone2)+'</a>' : ''].filter(Boolean).join(' · ') + '</div>' : ''}
+          ${(_ntDateShow(b.birthday) || _ntDateShow(b.anniversary)) ? '<div style="font-size:12px;color:var(--text2);margin-top:1px;">' + [_ntDateShow(b.birthday) ? '🎂 ' + _ntDateShow(b.birthday) : '', _ntDateShow(b.anniversary) ? '💍 ' + _ntDateShow(b.anniversary) : ''].filter(Boolean).join(' · ') + '</div>' : ''}
           ${_clientTextRow(b)}
           <div style="display:flex;align-items:center;gap:6px;margin-top:4px;">
             <span style="font-size:12px;color:var(--text2);">📍</span>
@@ -36187,6 +36190,25 @@ window.showDealToast = showDealToast;
 
 window.showTaskEmailPrompt = showTaskEmailPrompt;
 
+// Birthdays and anniversaries: the year is often unknown, so a date is kept as "YYYY-MM-DD" or,
+// without a year, "--MM-DD". Accepts 4/12, 04/12/1985, 1985-04-12, April 12, Apr 12 1985.
+var _NT_MONS = ['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'];
+function _ntDateNorm(s){
+  s = String(s||'').trim(); if (!s) return '';
+  var m, y = '', mo = 0, d = 0;
+  if ((m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/))) { y = m[1]; mo = +m[2]; d = +m[3]; }
+  else if ((m = s.match(/^--(\d{1,2})-(\d{1,2})$/))) { mo = +m[1]; d = +m[2]; }
+  else if ((m = s.match(/^(\d{1,2})[\/\-.](\d{1,2})(?:[\/\-.](\d{2,4}))?$/))) { mo = +m[1]; d = +m[2]; y = m[3] || ''; if (y.length === 2) y = (+y > 30 ? '19' : '20') + y; }
+  else if ((m = s.toLowerCase().match(/^([a-z]{3})[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?(?:\s+(\d{4}))?$/)) && _NT_MONS.indexOf(m[1]) > -1) { mo = _NT_MONS.indexOf(m[1]) + 1; d = +m[2]; y = m[3] || ''; }
+  else return '';
+  if (mo < 1 || mo > 12 || d < 1 || d > 31) return '';
+  if (y && (+y < 1900 || +y > 2100)) y = '';
+  return (y || '-') + '-' + ('0' + mo).slice(-2) + '-' + ('0' + d).slice(-2);
+}
+function _ntDateEdit(v){ var m = String(v||'').match(/^(\d{4}|-)-(\d{2})-(\d{2})$/); return m ? m[2] + '/' + m[3] + (m[1] !== '-' ? '/' + m[1] : '') : String(v||''); }
+function _ntDateShow(v){ var m = String(v||'').match(/^(\d{4}|-)-(\d{2})-(\d{2})$/); if (!m) return ''; var mon = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][+m[2]-1]; return mon + ' ' + (+m[3]) + (m[1] !== '-' ? ', ' + m[1] : ''); }
+window._ntDateNorm = _ntDateNorm; window._ntDateShow = _ntDateShow;
+
 function editClientInfo(uid) {
   var b = allBuyers.find(function(x){ return x.uid===uid; });
   if (!b) return;
@@ -36206,10 +36228,19 @@ function editClientInfo(uid) {
     + '<div style="flex:1;"><label class="flabel">First Name</label><input type="text" id="ec-first" value="'+partnerEsc(b.firstName||'')+'" style="width:100%;box-sizing:border-box;"/></div>'
     + '<div style="flex:1;"><label class="flabel">Last Name</label><input type="text" id="ec-last" value="'+partnerEsc(b.lastName||'')+'" style="width:100%;box-sizing:border-box;"/></div>'
     + '</div>'
+    + '<div style="font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:var(--text3);margin-top:2px;">Primary contact</div>'
     + '<div><label class="flabel">Email</label><input type="email" id="ec-email" value="'+partnerEsc(b.email||'')+'" style="width:100%;box-sizing:border-box;"/></div>'
-    + '<div><label class="flabel">Email 2 <span style="font-weight:400;color:var(--text3);">(spouse / co-seller — gets all emails)</span></label><input type="email" id="ec-email2" value="'+partnerEsc(b.email2||'')+'" style="width:100%;box-sizing:border-box;"/></div>'
-    + '<div><label class="flabel">Co-buyer / Co-seller name <span style="font-weight:400;color:var(--text3);">(2nd person on documents — optional)</span></label><input type="text" id="ec-name2" value="'+partnerEsc(b.name2||'')+'" style="width:100%;box-sizing:border-box;"/></div>'
     + '<div><label class="flabel">Phone</label><input type="tel" id="ec-phone" value="'+partnerEsc(b.phone||'')+'" style="width:100%;box-sizing:border-box;"/></div>'
+    + '<div style="font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:var(--text3);margin-top:4px;">Secondary contact <span style="font-weight:400;text-transform:none;letter-spacing:0;">(spouse, co-buyer, family — optional)</span></div>'
+    + '<div><label class="flabel">Name <span style="font-weight:400;color:var(--text3);">(2nd person on documents)</span></label><input type="text" id="ec-name2" value="'+partnerEsc(b.name2||'')+'" style="width:100%;box-sizing:border-box;"/></div>'
+    + '<div><label class="flabel">Email <span style="font-weight:400;color:var(--text3);">(gets all emails too)</span></label><input type="email" id="ec-email2" value="'+partnerEsc(b.email2||'')+'" style="width:100%;box-sizing:border-box;"/></div>'
+    + '<div><label class="flabel">Phone</label><input type="tel" id="ec-phone2" value="'+partnerEsc(b.phone2||'')+'" style="width:100%;box-sizing:border-box;"/></div>'
+    + '<div style="font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:var(--text3);margin-top:4px;">Dates to remember</div>'
+    + '<div style="display:flex;gap:8px;">'
+    + '<div style="flex:1;"><label class="flabel">Birthday</label><input type="text" id="ec-bday" inputmode="numeric" placeholder="MM/DD or MM/DD/YYYY" value="'+partnerEsc(_ntDateEdit(b.birthday))+'" style="width:100%;box-sizing:border-box;"/></div>'
+    + '<div style="flex:1;"><label class="flabel">Anniversary</label><input type="text" id="ec-anniv" inputmode="numeric" placeholder="MM/DD or MM/DD/YYYY" value="'+partnerEsc(_ntDateEdit(b.anniversary))+'" style="width:100%;box-sizing:border-box;"/></div>'
+    + '</div>'
+    + '<div style="font-size:11px;color:var(--text3);margin-top:-6px;">The year is optional. Home anniversaries come from the closing date on their own.</div>'
     + '<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:4px;">'
     + '<button class="btn" id="ec-cancel">Cancel</button>'
     + '<button class="btn btn-g" id="ec-save">Save Changes</button>'
@@ -36228,10 +36259,15 @@ function editClientInfo(uid) {
     var email2 = document.getElementById('ec-email2').value.trim().toLowerCase();
     var name2 = document.getElementById('ec-name2').value.trim();
     var phone = document.getElementById('ec-phone').value.trim();
+    var phone2 = document.getElementById('ec-phone2').value.trim();
+    var bdRaw = document.getElementById('ec-bday').value.trim(), anRaw = document.getElementById('ec-anniv').value.trim();
+    var birthday = _ntDateNorm(bdRaw), anniversary = _ntDateNorm(anRaw);
     if (!first) { alert('First name is required.'); return; }
+    if (bdRaw && !birthday) { alert('Birthday: type it like 04/12 or 04/12/1985.'); return; }
+    if (anRaw && !anniversary) { alert('Anniversary: type it like 06/03 or 06/03/2010.'); return; }
     try {
-      await fb.updateDoc(fb.doc(fb.db,'users',uid), {firstName:first, lastName:last, email:email, email2:email2, name2:name2, phone:phone});
-      if (b) { b.firstName=first; b.lastName=last; b.email=email; b.email2=email2; b.name2=name2; b.phone=phone; }
+      await fb.updateDoc(fb.doc(fb.db,'users',uid), {firstName:first, lastName:last, email:email, email2:email2, name2:name2, phone:phone, phone2:phone2, birthday:birthday, anniversary:anniversary});
+      if (b) { b.firstName=first; b.lastName=last; b.email=email; b.email2=email2; b.name2=name2; b.phone=phone; b.phone2=phone2; b.birthday=birthday; b.anniversary=anniversary; }
       // Fire Zapier webhook for CRM sync (non-blocking)
       fireZapierWebhook(b ? (b.agentId||userProfile.agentId|| '') : (userProfile.agentId|| ''), {firstName:first,lastName:last,email:email,phone:phone,journeyType:(b&&b.journeyType)||'buyer'}).catch(function(){});
       // Update deal name if linked
@@ -45463,19 +45499,55 @@ function _parseCsvLine(line){
   return out.map(function(s){ return s.trim(); });
 }
 
+// hints: whole header names (after lower-casing and dropping spaces/punctuation).
+// subs:  pieces a header can contain, for exports like Lofty's "Street Address(Mailing Address)".
+// avoid: pieces that mean the column is about someone or something else (an agent, a family
+//        member, a home they want to buy) — those never auto-match the main contact's fields.
+var _IMP_OTHERS = ['family','spouse','cobuyer','coseller','partner','agent','assistant','lender','owner2','secondary','second','contact2'];
+var _IMP_NOTHOME = ['buying','preference','selling','listing','property1','property2','property3','agent','office'];
 var IMPORT_FIELDS = [
-  { key:'firstName', label:'First Name', hints:['first','fname','firstname','owner','ownerfirst'] },
-  { key:'lastName',  label:'Last Name',  hints:['last','lname','lastname','surname','ownerlast'] },
-  { key:'email',     label:'Email',      hints:['email','emailaddress','email1','primaryemail'] },
-  { key:'email2',    label:'Email 2',    hints:['email2','secondaryemail','altemail','otheremail'] },
-  { key:'phone',     label:'Phone',      hints:['phone','mobile','cell','phonenumber','primaryphone','tel','phone1'] },
-  { key:'phone2',    label:'Phone 2',    hints:['phone2','secondaryphone','altphone','otherphone','homephone'] },
-  { key:'address',   label:'Street Address', hints:['address','propertyaddress','street','addr','propaddress','streetaddress','address1'] },
-  { key:'city',      label:'City',       hints:['city','town'] },
-  { key:'state',     label:'State',      hints:['state','province','st'] },
-  { key:'zip',       label:'Zip / Postal', hints:['zip','zipcode','postal','postalcode','postcode'] },
-  { key:'notes',     label:'Notes',      hints:['notes','note','comment','comments','remarks'] }
+  { key:'firstName', label:'First Name', hints:['first','fname','firstname','ownerfirst','ownerfirstname'], subs:['firstname'], avoid:_IMP_OTHERS },
+  { key:'lastName',  label:'Last Name',  hints:['last','lname','lastname','surname','ownerlast','ownerlastname'], subs:['lastname','surname'], avoid:_IMP_OTHERS },
+  { key:'email',     label:'Email',      hints:['email','emailaddress','email1','primaryemail'], subs:['email'], avoid:_IMP_OTHERS.concat(['other','alt','2']) },
+  { key:'email2',    label:'Email 2',    hints:['email2','secondaryemail','altemail','otheremail'], subs:['otheremail','altemail','email2'], avoid:['family','agent','assistant','lender'] },
+  { key:'phone',     label:'Phone',      hints:['phone','mobile','cell','phonenumber','primaryphone','tel','phone1'], subs:['phone','mobile','cell'], avoid:_IMP_OTHERS.concat(['other','alt','home','work','countrycode','code','2','fax']) },
+  { key:'phone2',    label:'Phone 2',    hints:['phone2','secondaryphone','altphone','otherphone','homephone'], subs:['otherphone','altphone','homephone','phone2'], avoid:['family','agent','assistant','lender','countrycode','code'] },
+  { key:'address',   label:'Street Address', hints:['address','propertyaddress','street','addr','propaddress','streetaddress','address1','mailingaddress'], subs:['streetaddress','street','address1','mailingstreet'], avoid:_IMP_NOTHOME.concat(['email','city','zip','postal','state','province']) },
+  { key:'city',      label:'City',       hints:['city','town','mailingcity'], subs:['city'], avoid:_IMP_NOTHOME },
+  { key:'state',     label:'State',      hints:['state','province','st','mailingstate'], subs:['state','province'], avoid:_IMP_NOTHOME.concat(['status','estate']) },
+  { key:'zip',       label:'Zip / Postal', hints:['zip','zipcode','postal','postalcode','postcode','mailingzip'], subs:['zip','postal','postcode'], avoid:_IMP_NOTHOME },
+  { key:'notes',     label:'Notes',      hints:['notes','note','comment','comments','remarks'], subs:['note','comment','remark'], avoid:['agent'] },
+  { key:'journey',   label:'Buyer or seller', hints:['type','leadtype','clienttype','contacttype','buyerseller','journeytype','role'], subs:['leadtype','clienttype','contacttype','buyerorseller'], avoid:['property','phone','email'] },
+  { key:'segment',   label:'Segment / group', hints:['segment','group','list','category','tags','tag'], subs:['segment'], avoid:['agent'] },
+  { key:'birthday',  label:'Birthday',   hints:['birthday','birthdate','dob','dateofbirth','bday'], subs:['birthday','birthdate','dateofbirth'], avoid:_IMP_OTHERS },
+  { key:'anniversary', label:'Anniversary', hints:['anniversary','weddinganniversary','weddingdate'], subs:['anniversary','wedding'], avoid:_IMP_OTHERS.concat(['home','closing','purchase']) },
+  // The second person on the file (spouse, co-buyer, family member). Goes in as the contact's
+  // "Co-buyer / Co-seller" name, and their email and phone fill Email 2 / Phone 2.
+  { key:'p2first',   label:'2nd person first name', hints:['spousefirstname','cobuyerfirstname','partnerfirstname','secondaryfirstname','firstname2','spousefirst'], subs:['familymember1firstname','spousefirst','cobuyerfirst','cosellerfirst','partnerfirst','secondaryfirst','contact2first'], avoid:[] },
+  { key:'p2last',    label:'2nd person last name',  hints:['spouselastname','cobuyerlastname','partnerlastname','secondarylastname','lastname2','spouselast'], subs:['familymember1lastname','spouselast','cobuyerlast','cosellerlast','partnerlast','secondarylast','contact2last'], avoid:[] },
+  { key:'p2email',   label:'2nd person email',      hints:['spouseemail','cobuyeremail','partneremail','secondarycontactemail'], subs:['familymember1email','spouseemail','cobuyeremail','cosselleremail','partneremail','contact2email'], avoid:['other'] },
+  { key:'p2phone',   label:'2nd person phone',      hints:['spousephone','cobuyerphone','partnerphone','secondarycontactphone'], subs:['familymember1phone','spousephone','cobuyerphone','partnerphone','contact2phone'], avoid:['other','countrycode','code'] }
 ];
+// Best column for each field: an exact header name beats a partial one, a mailing address beats
+// any other address, and no column is used for two fields.
+function _importGuess(headers){
+  var norm = headers.map(function(h){ return String(h||'').toLowerCase().replace(/[^a-z0-9]/g,''); });
+  var used = {}, map = {};
+  IMPORT_FIELDS.forEach(function(f){
+    var best = -1, bestScore = 0;
+    norm.forEach(function(h, c){
+      if (used[c] || !h) return;
+      var score = f.hints.indexOf(h) !== -1 ? 100 : ((f.subs||[]).some(function(s){ return h.indexOf(s) !== -1; }) ? 50 : 0);
+      if (!score) return;
+      if (score < 100 && (f.avoid||[]).some(function(a){ return h.indexOf(a) !== -1; })) return;
+      if (h.indexOf('mailing') !== -1) score += 10;
+      if (score > bestScore) { best = c; bestScore = score; }
+    });
+    map[f.key] = best;
+    if (best >= 0) used[best] = 1;
+  });
+  return map;
+}
 var _csvHeaders = [];
 var _csvDataRows = [];
 var _importMapping = {};
@@ -45490,15 +45562,7 @@ function previewCSV(event) {
     _csvHeaders = _parseCsvLine(lines[0]);
     _csvDataRows = [];
     for (var i=1;i<lines.length;i++){ _csvDataRows.push(_parseCsvLine(lines[i])); }
-    _importMapping = {};
-    IMPORT_FIELDS.forEach(function(f){
-      var found = -1;
-      for (var c=0;c<_csvHeaders.length;c++){
-        var norm = _csvHeaders[c].toLowerCase().replace(/[^a-z0-9]/g,'');
-        if (f.hints.indexOf(norm)!==-1){ found=c; break; }
-      }
-      _importMapping[f.key] = found;
-    });
+    _importMapping = _importGuess(_csvHeaders);
     renderImportMapping();
     populateImportSegmentDropdown();
     document.getElementById('import-mapping').style.display='flex';
@@ -45550,12 +45614,21 @@ function rebuildImportRowsFromMapping(){
     // FSBO/expired lists often have just a phone + address and no name yet (skip-traced later),
     // so requiring a name/email wrongly dropped most of the list.
     if (!fn && !em && !ph && !addr) return;
+    // Second person: their name becomes the co-buyer/co-seller name; their email and phone take
+    // the Email 2 / Phone 2 slots (falling back to the contact's own other email/phone).
+    var p2name = (val(row,'p2first') + ' ' + val(row,'p2last')).trim();
+    // Buyer / seller / both from whatever the export calls it ("Seller", "Buyer & Seller", "Sell").
+    var jt = val(row,'journey').toLowerCase(), journey = 'buyer';
+    if (/sell|list/.test(jt) && /buy/.test(jt)) journey = 'both'; else if (/sell|list/.test(jt)) journey = 'seller';
     _importRows.push({
       firstName: fn, lastName: val(row,'lastName'),
-      email: em, email2: val(row,'email2'),
-      phone: ph, phone2: val(row,'phone2'),
-      address: addr, notes: val(row,'notes'),
-      crmStatus: 'pipeline', journeyType: 'buyer', segment: ''
+      email: em, email2: val(row,'p2email') || val(row,'email2'),
+      phone: ph, phone2: val(row,'p2phone') || val(row,'phone2'),
+      name2: p2name,
+      address: addr, street: street, city: city, state: state, zip: zip,
+      notes: val(row,'notes'),
+      birthday: _ntDateNorm(val(row,'birthday')), anniversary: _ntDateNorm(val(row,'anniversary')),
+      crmStatus: 'pipeline', journeyType: journey, segment: val(row,'segment').split(/[,;|]/)[0].trim()
     });
   });
   var existingEmails = (allBuyers||[]).map(function(b){ return (b.email||'').toLowerCase(); });
@@ -45644,6 +45717,12 @@ async function confirmImport() {
     try { await loadSmartPlans(); } catch(e){}
   }
   var autoPlans = (batchSegment && typeof _plansForSegment==='function') ? _plansForSegment(batchSegment) : [];
+  // No batch segment picked: each row keeps the segment from its own column, and those become
+  // segments in the agent's list so they can be filtered on.
+  if (!batchSegment && typeof _registerSegment==='function') {
+    var _rowSegs = {}; toImport.forEach(function(r){ if (r.segment) _rowSegs[r.segment] = 1; });
+    Object.keys(_rowSegs).slice(0, 50).forEach(function(sg){ try { _registerSegment(sg); } catch(e){} });
+  }
 
   var imported = 0, failed = 0, enrolled = 0;
   for (var i = 0; i < toImport.length; i++) {
@@ -45654,7 +45733,10 @@ async function confirmImport() {
         firstName: r.firstName, lastName: r.lastName,
         email: r.email, email2: r.email2||'',
         phone: r.phone, phone2: r.phone2||'',
+        name2: r.name2||'',
         address: r.address||'', mailingAddress: r.address||'', notes: r.notes||'', agentNotes: r.notes||'',
+        mailingStreet: r.street||'', mailingCity: r.city||'', mailingState: String(r.state||'').trim(), mailingZip: r.zip||'',
+        birthday: r.birthday||'', anniversary: r.anniversary||'',
         agentId: agentId, lenderId: 'none', role: 'buyer',
         journeyType: r.journeyType || 'buyer',
         crmStatus: batchStatus || 'pipeline',
