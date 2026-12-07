@@ -16855,7 +16855,26 @@ async function renderBuyers() {
     <div class="dstat"><div class="dnum">${closed}</div><div class="dlbl">Closed</div></div>
     <div class="dstat"><div class="dnum">${newThisMonth}</div><div class="dlbl">New (30d)</div></div>`;
 
-  document.getElementById('buyer-list').innerHTML = _displayBuyers.length ? _displayBuyers.map(b => {
+  // Paging: drawing thousands of cards at once is what makes the Clients page slow, so only the
+  // first CLIENT_PAGE_SIZE are drawn and "Show more" adds the next batch. Search, filters, stats,
+  // the banner count and select-all still run on the FULL filtered list (_displayBuyers).
+  // The shown count resets only when the filters change, so a data refresh (edit, save) keeps
+  // the agent where they were in the list.
+  var _pgSig = search + '|' + (window._crmFilter||'all') + '|' + (window._segmentFilter||'all') + '|' + (_adminShowAll?1:0);
+  if (window._clientPageSig !== _pgSig || !window._clientShowCount) { window._clientPageSig = _pgSig; window._clientShowCount = CLIENT_PAGE_SIZE; }
+  window._clientRowsAll = _displayBuyers;
+  window._clientRowTL = teamLeader;
+  document.getElementById('buyer-list').innerHTML = _displayBuyers.length
+    ? _displayBuyers.slice(0, window._clientShowCount).map(function(b){ return _buyerRowHTML(b, teamLeader); }).join('') + _clientMoreBtnHTML()
+    : '<div style="text-align:center;color:var(--text3);font-size:13px;padding:30px;">No buyers found. Use "+ Invite Buyer" to add one or share a signup link.</div>';
+  updateMassActionBar();
+}
+window.renderBuyers = renderBuyers;
+
+var CLIENT_PAGE_SIZE = 50;
+
+// One client card on the Clients page (moved out of renderBuyers unchanged so paging can reuse it).
+function _buyerRowHTML(b, teamLeader) {
     // Initials use letters only: a lead named "<test …" (Meta's test leads) put a raw "<" here and broke every card after it.
     const initials = (String(b.firstName||'').replace(/[^\p{L}\p{N}]/gu,'')[0]||'')+(String(b.lastName||'').replace(/[^\p{L}\p{N}]/gu,'')[0]||'');
     const step = TIMELINE_STEPS[(b.currentStep||1)-1];
@@ -16928,10 +16947,33 @@ async function renderBuyers() {
         <button class="btn btn-sm" onclick="event.stopPropagation(); deleteBuyer('${b.uid}')" style="color:var(--red-dk);border-color:#F7C1C1;">Delete</button>
       </div>
     </div>`;
-  }).join('') : '<div style="text-align:center;color:var(--text3);font-size:13px;padding:30px;">No buyers found. Use "+ Invite Buyer" to add one or share a signup link.</div>';
-  updateMassActionBar();
 }
-window.renderBuyers = renderBuyers;
+
+// "Show more" footer for the Clients list — only when there are rows not drawn yet.
+function _clientMoreBtnHTML() {
+  var all = window._clientRowsAll || [];
+  var shown = Math.min(window._clientShowCount || 0, all.length);
+  if (shown >= all.length) return '';
+  var next = Math.min(CLIENT_PAGE_SIZE, all.length - shown);
+  return '<div id="client-more-wrap" style="text-align:center;padding:10px 0 4px;">'
+    + '<button class="btn" onclick="showMoreClients()" style="min-width:220px;">Show '+next+' more</button>'
+    + '<div style="font-size:11.5px;color:var(--text3);margin-top:6px;">Showing '+shown.toLocaleString()+' of '+all.length.toLocaleString()+' · search finds anyone</div>'
+    + '</div>';
+}
+
+// Append the next batch without redrawing the cards already on screen.
+function showMoreClients() {
+  var all = window._clientRowsAll || [];
+  var from = window._clientShowCount || 0;
+  var to = Math.min(from + CLIENT_PAGE_SIZE, all.length);
+  var list = document.getElementById('buyer-list');
+  if (!list || from >= all.length) return;
+  var old = document.getElementById('client-more-wrap');
+  if (old) old.remove();
+  window._clientShowCount = to;
+  list.insertAdjacentHTML('beforeend', all.slice(from, to).map(function(b){ return _buyerRowHTML(b, window._clientRowTL); }).join('') + _clientMoreBtnHTML());
+}
+window.showMoreClients = showMoreClients;
 
 // ─── WATCH ALL AGENT CHAT ROOMS FOR UNREAD ───
 var agentUnreadListeners = [];
