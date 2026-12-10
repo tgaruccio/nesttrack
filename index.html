@@ -45560,7 +45560,9 @@ var IMPORT_FIELDS = [
   { key:'zip',       label:'Zip / Postal', hints:['zip','zipcode','postal','postalcode','postcode','mailingzip'], subs:['zip','postal','postcode'], avoid:_IMP_NOTHOME },
   { key:'notes',     label:'Notes',      hints:['notes','note','comment','comments','remarks'], subs:['note','comment','remark'], avoid:['agent'] },
   { key:'journey',   label:'Buyer or seller', hints:['type','leadtype','clienttype','contacttype','buyerseller','journeytype','role'], subs:['leadtype','clienttype','contacttype','buyerorseller'], avoid:['property','phone','email'] },
-  { key:'segment',   label:'Segment / group', hints:['segment','group','list','category','tags','tag'], subs:['segment'], avoid:['agent'] },
+  { key:'segment',   label:'Segment / group', hints:['segment','segments','group','list','category'], subs:['segment'], avoid:['agent'] },
+  // Lofty (and others) keep "tags" apart from segments; here they become segments too.
+  { key:'tag',       label:'Tags (become segments)', hints:['tag','tags','label','labels'], subs:['tag'], avoid:['agent'] },
   { key:'birthday',  label:'Birthday',   hints:['birthday','birthdate','dob','dateofbirth','bday'], subs:['birthday','birthdate','dateofbirth'], avoid:_IMP_OTHERS },
   { key:'anniversary', label:'Anniversary', hints:['anniversary','weddinganniversary','weddingdate'], subs:['anniversary','wedding'], avoid:_IMP_OTHERS.concat(['home','closing','purchase']) },
   // The second person on the file (spouse, co-buyer, family member). Goes in as the contact's
@@ -45639,7 +45641,18 @@ function onImportMapChange(sel){
 window.onImportMapChange = onImportMapChange;
 
 function rebuildImportRowsFromMapping(){
-  function val(row, key){ var idx=_importMapping[key]; return (idx>=0 && idx<row.length) ? (row[idx]||'') : ''; }
+  // Exports often pad every cell with a space ("jane@x.com "); trimmed so emails match and save clean.
+  function val(row, key){ var idx=_importMapping[key]; return (idx>=0 && idx<row.length) ? String(row[idx]||'').trim() : ''; }
+  function list(v){ return String(v||'').split(/[,;|]/).map(function(x){ return x.trim(); }).filter(Boolean); }
+  // Notes split across "Note 1", "Note 2" … "Note 10" columns all come in, joined.
+  var _noteIdx = _importMapping.notes, _noteCols = [];
+  if (_noteIdx >= 0 && /^notes?\s*\d+$/i.test(String(_csvHeaders[_noteIdx]||'').trim())) {
+    _csvHeaders.forEach(function(h, i){ if (/^notes?\s*\d+$/i.test(String(h||'').trim())) _noteCols.push(i); });
+  }
+  function notesOf(row){
+    if (!_noteCols.length) return val(row,'notes');
+    return _noteCols.map(function(i){ return String(row[i]||'').trim(); }).filter(Boolean).join('\n\n');
+  }
   _importRows = [];
   _csvDataRows.forEach(function(row){
     var fn = val(row,'firstName'), em = val(row,'email');
@@ -45668,12 +45681,16 @@ function rebuildImportRowsFromMapping(){
       phone: ph, phone2: val(row,'p2phone') || val(row,'phone2'),
       name2: p2name,
       address: addr, street: street, city: city, state: state, zip: zip,
-      notes: val(row,'notes'),
+      notes: notesOf(row),
       birthday: _ntDateNorm(val(row,'birthday')), anniversary: _ntDateNorm(val(row,'anniversary')),
-      crmStatus: 'pipeline', journeyType: journey, segment: val(row,'segment').split(/[,;|]/)[0].trim()
+      crmStatus: 'pipeline', journeyType: journey,
+      // NestTrack keeps one segment per contact: their first segment, or their first tag when
+      // they have none. Every segment and tag is also kept on the contact (tags) so none is lost.
+      segment: (list(val(row,'segment'))[0] || list(val(row,'tag'))[0] || ''),
+      tags: list(val(row,'segment')).concat(list(val(row,'tag'))).filter(function(x, i, a){ return a.indexOf(x) === i; }).slice(0, 30)
     });
   });
-  var existingEmails = (allBuyers||[]).map(function(b){ return (b.email||'').toLowerCase(); });
+  var existingEmails = (allBuyers||[]).map(function(b){ return String(b.email||'').trim().toLowerCase(); });
   _importConflicts = _importRows.filter(function(r){ return r.email && existingEmails.includes(r.email.toLowerCase()); });
 
   var previewEl = document.getElementById('import-preview');
@@ -45687,12 +45704,17 @@ function rebuildImportRowsFromMapping(){
 
   if (_importConflicts.length) {
     conflictsWrap.style.display = 'block';
-    conflictsList.innerHTML = _importConflicts.map(function(r){
-      return '<div style="display:flex;align-items:center;gap:8px;padding:6px 8px;background:var(--amber-lt);border-radius:6px;font-size:12px;">'
-        +'<input type="checkbox" class="conflict-skip" data-email="'+(r.email||'').replace(/"/g,'&quot;')+'" checked style="flex-shrink:0;"/>'
-        +'<span><strong>'+(r.firstName||'')+' '+(r.lastName||'')+'</strong> ('+(r.email||'')+') — already exists. <label style="cursor:pointer;">Check to skip.</label></span>'
+    // One choice for all of them. "Update" only fills in what's blank on the contact (segment,
+    // birthday, address, 2nd person…) and never changes anything already there.
+    conflictsList.innerHTML = '<div style="display:flex;flex-direction:column;gap:6px;padding:8px 10px;background:var(--amber-lt);border-radius:6px;font-size:12.5px;">'
+        +'<div><strong>'+_importConflicts.length+'</strong> of these are already in NestTrack (same email). For them:</div>'
+        +'<select id="import-dup-mode" style="font-size:12.5px;padding:6px;">'
+        +'<option value="update" selected>Update them \u2014 fill in anything blank (segment, birthday, address\u2026). Never overwrites.</option>'
+        +'<option value="skip">Skip them \u2014 leave them exactly as they are</option>'
+        +'<option value="copy">Add them again as new contacts (creates duplicates)</option>'
+        +'</select>'
+        +'<div style="max-height:90px;overflow-y:auto;color:var(--text2);">'+_importConflicts.slice(0,200).map(function(r){ return escapeHtml(((r.firstName||'')+' '+(r.lastName||'')).trim() || r.email)+' <span style="color:var(--text3);">('+escapeHtml(r.email)+')</span>'; }).join(' \u00B7 ')+(_importConflicts.length>200?' \u2026':'')+'</div>'
         +'</div>';
-    }).join('');
   } else {
     conflictsWrap.style.display = 'none';
   }
@@ -45742,12 +45764,17 @@ async function confirmImport() {
   var statusEl = document.getElementById('import-status');
   btn.disabled = true; btn.textContent = 'Importing...';
 
-  var skipEmails = [];
-  document.querySelectorAll('.conflict-skip:checked').forEach(function(cb){
-    skipEmails.push(cb.getAttribute('data-email').toLowerCase());
+  // Rows whose email is already a contact: update (fill blanks), skip, or add as a copy.
+  var dupMode = ((document.getElementById('import-dup-mode')||{}).value) || 'update';
+  var _byEmail = {};
+  (allBuyers||[]).forEach(function(b){ var k = String(b.email||'').trim().toLowerCase(); if (k && !_byEmail[k]) _byEmail[k] = b; });
+  var dupRows = [], skipEmails = [];
+  var toImport = _importRows.filter(function(r){
+    var k = String(r.email||'').trim().toLowerCase();
+    if (!k || !_byEmail[k] || dupMode === 'copy') return true;
+    if (dupMode === 'update') dupRows.push(r); else skipEmails.push(k);
+    return false;
   });
-
-  var toImport = _importRows.filter(function(r){ return !skipEmails.includes((r.email||'').toLowerCase()); });
   var agentId = userProfile.agentId || '';
   var batchSegment = ((document.getElementById('import-segment-sel')||{}).value||'').trim();
   var batchStatus = ((document.getElementById('import-status-sel')||{}).value||'pipeline').trim();
@@ -45762,7 +45789,7 @@ async function confirmImport() {
   // No batch segment picked: each row keeps the segment from its own column, and those become
   // segments in the agent's list so they can be filtered on.
   if (!batchSegment && typeof _registerSegment==='function') {
-    var _rowSegs = {}; toImport.forEach(function(r){ if (r.segment) _rowSegs[r.segment] = 1; });
+    var _rowSegs = {}; toImport.concat(dupRows).forEach(function(r){ if (r.segment) _rowSegs[r.segment] = 1; });
     Object.keys(_rowSegs).slice(0, 50).forEach(function(sg){ try { _registerSegment(sg); } catch(e){} });
   }
 
@@ -45779,6 +45806,7 @@ async function confirmImport() {
         address: r.address||'', mailingAddress: r.address||'', notes: r.notes||'', agentNotes: r.notes||'',
         mailingStreet: r.street||'', mailingCity: r.city||'', mailingState: String(r.state||'').trim(), mailingZip: r.zip||'',
         birthday: r.birthday||'', anniversary: r.anniversary||'',
+        tags: r.tags||[],
         agentId: agentId, lenderId: 'none', role: 'buyer',
         journeyType: r.journeyType || 'buyer',
         crmStatus: batchStatus || 'pipeline',
@@ -45804,11 +45832,36 @@ async function confirmImport() {
     } catch(e) { failed++; }
   }
 
+  // Already-there contacts: fill in only what's blank on them. Nothing they have is changed.
+  var updated = 0, unchanged = 0;
+  var _blank = function(v){ return v == null || String(v).trim() === ''; };
+  for (var d = 0; d < dupRows.length; d++) {
+    var r2 = dupRows[d], b = _byEmail[String(r2.email||'').trim().toLowerCase()];
+    if (!b || !b.uid) { unchanged++; continue; }
+    var patch = {};
+    var fill = function(field, v){ if (!_blank(v) && _blank(b[field])) patch[field] = v; };
+    fill('firstName', r2.firstName); fill('lastName', r2.lastName);
+    fill('phone', r2.phone); fill('email2', r2.email2); fill('phone2', r2.phone2); fill('name2', r2.name2);
+    fill('mailingAddress', r2.address); fill('address', r2.address);
+    fill('mailingStreet', r2.street); fill('mailingCity', r2.city); fill('mailingState', r2.state); fill('mailingZip', r2.zip);
+    fill('birthday', r2.birthday); fill('anniversary', r2.anniversary);
+    fill('agentNotes', r2.notes);
+    fill('segment', batchSegment || r2.segment);
+    var tagsNow = Array.isArray(b.tags) ? b.tags.slice() : [];
+    var tagsAdd = (r2.tags||[]).filter(function(t){ return tagsNow.indexOf(t) === -1; });
+    if (tagsAdd.length) patch.tags = tagsNow.concat(tagsAdd).slice(0, 40);
+    if (!Object.keys(patch).length) { unchanged++; continue; }
+    try { await fb.updateDoc(fb.doc(fb.db, 'users', b.uid), patch); Object.assign(b, patch); updated++; }
+    catch(e) { failed++; }
+  }
+
   await loadBuyersForAgent();
   renderBuyers();
   statusEl.style.display = 'block';
   statusEl.style.color = 'var(--green-dk)';
   statusEl.textContent = '✓ Imported ' + imported + ' contact' + (imported!==1?'s':'')
+    + (updated?' · '+updated+' existing contact'+(updated!==1?'s':'')+' filled in':'')
+    + (unchanged?' · '+unchanged+' already complete':'')
     + (enrolled?' · '+enrolled+' auto-enrolled in Smart Plan':'')
     + (failed?' · '+failed+' failed':'')
     + (skipEmails.length?' · '+skipEmails.length+' skipped':'') + '.';
