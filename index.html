@@ -16825,8 +16825,8 @@ async function renderBuyers() {
   if (window._segmentFilter && window._segmentFilter !== 'all') {
     _displayBuyers = _displayBuyers.filter(function(b){ return (b.segment||'') === window._segmentFilter; });
   }
-  // Journey filter: buyer / seller = has a buyer / seller deal (open or closed); both = has
-  // both; none = neither. Same rule as Email "Buyers only" / "Sellers only".
+  // Journey filter: buyer / seller = has a buyer / seller deal (open or closed) or is labeled
+  // that way on the card; both = both; none = neither. Same rule as Email Buyers/Sellers only.
   if (window._journeyFilter && window._journeyFilter !== 'all') {
     if (typeof _dealsLoaded !== 'undefined' && !_dealsLoaded && typeof loadDeals === 'function' && !window._jfDealsTried) {
       if (!window._jfDealsLoading) {
@@ -16841,7 +16841,9 @@ async function renderBuyers() {
     });
     var _jf = window._journeyFilter;
     _displayBuyers = _displayBuyers.filter(function(b){
-      var hb = !!_jb[b.uid], hs = !!_js[b.uid];
+      // A journey counts, and so does the "Looking to" label on the card.
+      var lt = b.leadType || '';
+      var hb = !!_jb[b.uid] || lt === 'buyer' || lt === 'both', hs = !!_js[b.uid] || lt === 'seller' || lt === 'both';
       if (_jf === 'buyer') return hb;
       if (_jf === 'seller') return hs;
       if (_jf === 'both') return hb && hs;
@@ -18520,7 +18522,8 @@ function updateNlCount() {
       // segment at all — those are the bulk of most lists and would otherwise be dropped.
       return _nlSegExclude ? ((b.segment||'') !== _selSeg) : ((b.segment||'') === _selSeg);
     }
-    if (val === 'buyers' || val === 'sellers') return !!_jUids[b.uid];
+    // A journey counts, and so does the "Looking to" label (both = in both lists).
+    if (val === 'buyers' || val === 'sellers') return !!_jUids[b.uid] || b.leadType === 'both' || b.leadType === (val === 'buyers' ? 'buyer' : 'seller');
     return (b.crmStatus || 'pipeline') === val;
   });
   var el = document.getElementById('nl-count');
@@ -36522,6 +36525,34 @@ window._segmentFilter = 'all';
 window._journeyFilter = 'all';
 function setJourneyFilter(v){ window._journeyFilter = v || 'all'; renderBuyers(); }
 window.setJourneyFilter = setJourneyFilter;
+
+// "Looking to" label on the client card: buyer / seller / both / none. For contacts without
+// a journey yet (imports, new leads). A journey still counts on its own; this only adds to it.
+function _leadTypeChips(uid, cur){
+  var opts = [['buyer','Buy'],['seller','Sell'],['both','Both'],['','—']];
+  return '<div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;margin-top:4px;">'
+    + '<span style="font-size:11px;color:var(--text3);margin-right:2px;">Looking to:</span>'
+    + opts.map(function(o){
+        var on = (cur||'') === o[0];
+        return '<button type="button" onclick="setLeadType(\''+uid+'\',\''+o[0]+'\')" style="font-size:11px;border-radius:20px;padding:2px 10px;cursor:pointer;font-weight:'+(on?'600':'500')+';border:1px solid '+(on?'var(--green)':'var(--border)')+';background:'+(on?'var(--green)':'var(--surface)')+';color:'+(on?'#fff':'var(--text2)')+';">'+o[1]+'</button>';
+      }).join('')
+    + '</div>';
+}
+window._leadTypeChips = _leadTypeChips;
+async function setLeadType(uid, v){
+  v = (v === 'buyer' || v === 'seller' || v === 'both') ? v : '';
+  var b = (allBuyers||[]).find(function(x){ return x.uid === uid; });
+  var prev = b ? (b.leadType||'') : '';
+  if (b) b.leadType = v;
+  var el = document.getElementById('bd-lt-'+uid); if (el) el.innerHTML = _leadTypeChips(uid, v);
+  try { await fb.updateDoc(fb.doc(fb.db, 'users', uid), { leadType: v }); }
+  catch(e) {
+    if (b) b.leadType = prev;
+    if (el) el.innerHTML = _leadTypeChips(uid, prev);
+    alert('Could not save: ' + (e && e.message));
+  }
+}
+window.setLeadType = setLeadType;
 function clearClientFilters(){
   window._segmentFilter = 'all';
   window._journeyFilter = 'all';
@@ -46756,7 +46787,7 @@ Your tagline, name and photo from Profile are used across NestTrack: emails, you
 
 - Add one: + Add Contact. Import many: Import CSV (any CSV; you match the columns on the next step). Export everyone: Export CSV.
 - Leads also arrive on their own from your lead email, website forms, landing pages, your business card and Follow Up Boss.
-- Filter by status (All, Active, Pipeline, Nurture, Cold, Past), by segment, by journey (Buyers, Sellers, Both, Contact only — based on whether they have a buyer or seller journey), or My Clients Only. Search by name.
+- Filter by status (All, Active, Pipeline, Nurture, Cold, Past), by segment, by journey (Buyers, Sellers, Both, Contact only — from their buyer or seller journey, or the "Looking to" label on their card), or My Clients Only. Search by name.
 - Select multiple: tick clients, then set a Segment, assign a Smart Plan, change Status, or Delete them all at once.
 - Segments are your own tags (Segment > Manage > + New Segment). A segment can auto-start a Smart Plan when a new contact gets it.
 - Open a client card to Call, Text, Email, Chat with Client, add a Task or an Appt, assign a Smart Plan, add notes, turn on a follow-up, invite them to their portal, or send them to your team (Send to Team).
