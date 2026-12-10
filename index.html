@@ -3422,6 +3422,10 @@ textarea.pln-in.short{min-height:140px;}
     <select id="segment-filter" onchange="setSegmentFilter(this.value)" style="flex:1;max-width:260px;font-size:12px;"><option value="all">All segments</option></select>
     <button type="button" class="btn btn-sm" onclick="openSegmentManager()" style="flex-shrink:0;font-size:11px;">Manage</button>
   </div>
+  <div style="display:flex;gap:8px;align-items:center;margin-bottom:10px;">
+    <label style="font-size:11px;color:var(--text3);font-weight:600;flex-shrink:0;">Journey:</label>
+    <select id="journey-filter" onchange="setJourneyFilter(this.value)" style="flex:1;max-width:260px;font-size:12px;"><option value="all">All</option><option value="buyer">Buyers</option><option value="seller">Sellers</option><option value="both">Both</option><option value="none">Contact only (no journey)</option></select>
+  </div>
   <div style="display:flex;gap:8px;align-items:center;margin-bottom:8px;flex-wrap:wrap;">
     <input type="text" id="buyer-search" placeholder="Search buyers..." style="flex:1;min-width:180px;max-width:280px;" oninput="renderBuyers()"/>
   </div>
@@ -16821,6 +16825,30 @@ async function renderBuyers() {
   if (window._segmentFilter && window._segmentFilter !== 'all') {
     _displayBuyers = _displayBuyers.filter(function(b){ return (b.segment||'') === window._segmentFilter; });
   }
+  // Journey filter: buyer / seller = has a buyer / seller deal (open or closed); both = has
+  // both; none = neither. Same rule as Email "Buyers only" / "Sellers only".
+  if (window._journeyFilter && window._journeyFilter !== 'all') {
+    if (typeof _dealsLoaded !== 'undefined' && !_dealsLoaded && typeof loadDeals === 'function' && !window._jfDealsTried) {
+      if (!window._jfDealsLoading) {
+        window._jfDealsLoading = loadDeals().catch(function(){}).then(function(){ window._jfDealsLoading = null; window._jfDealsTried = true; renderBuyers(); });
+      }
+    }
+    var _jb = {}, _js = {};
+    (typeof _deals !== 'undefined' ? _deals : []).forEach(function(d){
+      if (!d || !d.clientUid) return;
+      if (d.dealType === 'buyer') _jb[d.clientUid] = true;
+      else if (d.dealType === 'seller') _js[d.clientUid] = true;
+    });
+    var _jf = window._journeyFilter;
+    _displayBuyers = _displayBuyers.filter(function(b){
+      var hb = !!_jb[b.uid], hs = !!_js[b.uid];
+      if (_jf === 'buyer') return hb;
+      if (_jf === 'seller') return hs;
+      if (_jf === 'both') return hb && hs;
+      if (_jf === 'none') return !hb && !hs;
+      return true;
+    });
+  }
 
   // Active-filter banner: make it OBVIOUS when the list is narrowed, so nobody thinks
   // clients "disappeared." One tap clears everything back to the full list.
@@ -16831,6 +16859,7 @@ async function renderBuyers() {
     if (search) active.push('search \u201C'+search+'\u201D');
     if (window._crmFilter && window._crmFilter !== 'all') active.push('status: '+window._crmFilter);
     if (window._segmentFilter && window._segmentFilter !== 'all') active.push('segment: '+window._segmentFilter);
+    if (window._journeyFilter && window._journeyFilter !== 'all') active.push('journey: '+({buyer:'buyers',seller:'sellers',both:'both',none:'contact only'}[window._journeyFilter]||window._journeyFilter));
     if (!active.length) { _fb.style.display = 'none'; _fb.innerHTML = ''; return; }
     _fb.style.display = 'block';
     _fb.innerHTML = '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:#FEF3C7;border:1px solid #FCD34D;border-radius:8px;padding:8px 12px;margin-bottom:8px;">'
@@ -16861,7 +16890,7 @@ async function renderBuyers() {
   // the banner count and select-all still run on the FULL filtered list (_displayBuyers).
   // The shown count resets only when the filters change, so a data refresh (edit, save) keeps
   // the agent where they were in the list.
-  var _pgSig = search + '|' + (window._crmFilter||'all') + '|' + (window._segmentFilter||'all') + '|' + (_adminShowAll?1:0);
+  var _pgSig = search + '|' + (window._crmFilter||'all') + '|' + (window._segmentFilter||'all') + '|' + (window._journeyFilter||'all') + '|' + (_adminShowAll?1:0);
   if (window._clientPageSig !== _pgSig || !window._clientShowCount) { window._clientPageSig = _pgSig; window._clientShowCount = CLIENT_PAGE_SIZE; }
   window._clientRowsAll = _displayBuyers;
   window._clientRowTL = teamLeader;
@@ -18465,6 +18494,22 @@ function updateNlCount() {
     }
   }
 
+  // Buyers / sellers = clients with a buyer / seller journey (a buyer or seller deal, open or
+  // closed). Both journeys = in both lists; no journey = contact only, in neither.
+  var _jUids = null;
+  if (val === 'buyers' || val === 'sellers') {
+    if (typeof _dealsLoaded !== 'undefined' && !_dealsLoaded && typeof loadDeals === 'function' && !window._nlDealsTried) {
+      if (!window._nlDealsLoading) {
+        window._nlDealsLoading = loadDeals().catch(function(){}).then(function(){ window._nlDealsLoading = null; window._nlDealsTried = true; updateNlCount(); });
+      }
+      var _elL = document.getElementById('nl-count');
+      if (_elL) _elL.textContent = 'Counting…';
+      return [];
+    }
+    var _want = val === 'buyers' ? 'buyer' : 'seller';
+    _jUids = {};
+    (typeof _deals !== 'undefined' ? _deals : []).forEach(function(d){ if (d && d.dealType === _want && d.clientUid) _jUids[d.clientUid] = true; });
+  }
   var filtered = buyers.filter(function(b) {
     if (b.pending) return false;
     if (!b.email) return false;
@@ -18475,8 +18520,7 @@ function updateNlCount() {
       // segment at all — those are the bulk of most lists and would otherwise be dropped.
       return _nlSegExclude ? ((b.segment||'') !== _selSeg) : ((b.segment||'') === _selSeg);
     }
-    if (val === 'buyers') return b.journeyType !== 'seller-only';
-    if (val === 'sellers') return b.journeyType === 'seller-only' || b.journeyType === 'both';
+    if (val === 'buyers' || val === 'sellers') return !!_jUids[b.uid];
     return (b.crmStatus || 'pipeline') === val;
   });
   var el = document.getElementById('nl-count');
@@ -18981,6 +19025,8 @@ async function sendNewsletter() {
   var ccList = ccRaw.split(',').map(function(e){ return e.trim(); }).filter(function(e){ return e.includes('@'); });
   var manualEmail = ((document.getElementById('nl-manual-email')||{}).value||'').trim();
 
+  // Buyers/Sellers only read the deals; make sure they're loaded before counting recipients.
+  if (typeof _dealsLoaded !== 'undefined' && !_dealsLoaded && typeof loadDeals === 'function') { try { await loadDeals(); } catch(e) {} }
   var recipients = updateNlCount();
   if (!recipients) recipients = [];
   if (manualEmail) recipients = recipients.concat([{email: manualEmail, firstName: ''}]);
@@ -36472,10 +36518,15 @@ function setCRMFilter(filter) {
 window.setCRMFilter = setCRMFilter;
 
 window._segmentFilter = 'all';
+window._journeyFilter = 'all';
+function setJourneyFilter(v){ window._journeyFilter = v || 'all'; renderBuyers(); }
+window.setJourneyFilter = setJourneyFilter;
 function clearClientFilters(){
   window._segmentFilter = 'all';
+  window._journeyFilter = 'all';
   var s = document.getElementById('buyer-search'); if (s) s.value = '';
   var seg = document.getElementById('segment-filter'); if (seg) seg.value = 'all';
+  var jfs = document.getElementById('journey-filter'); if (jfs) jfs.value = 'all';
   // setCRMFilter resets _crmFilter AND restyles the status chips, then re-renders.
   if (typeof setCRMFilter === 'function') { setCRMFilter('all'); }
   else { window._crmFilter = 'all'; renderBuyers(); }
@@ -46697,7 +46748,7 @@ Your tagline, name and photo from Profile are used across NestTrack: emails, you
 
 - Add one: + Add Contact. Import many: Import CSV (any CSV; you match the columns on the next step). Export everyone: Export CSV.
 - Leads also arrive on their own from your lead email, website forms, landing pages, your business card and Follow Up Boss.
-- Filter by status (All, Active, Pipeline, Nurture, Cold, Past), by segment, or My Clients Only. Search by name.
+- Filter by status (All, Active, Pipeline, Nurture, Cold, Past), by segment, by journey (Buyers, Sellers, Both, Contact only — based on whether they have a buyer or seller journey), or My Clients Only. Search by name.
 - Select multiple: tick clients, then set a Segment, assign a Smart Plan, change Status, or Delete them all at once.
 - Segments are your own tags (Segment > Manage > + New Segment). A segment can auto-start a Smart Plan when a new contact gets it.
 - Open a client card to Call, Text, Email, Chat with Client, add a Task or an Appt, assign a Smart Plan, add notes, turn on a follow-up, invite them to their portal, or send them to your team (Send to Team).
