@@ -4486,7 +4486,8 @@ textarea.pln-in.short{min-height:140px;}
 <div class="mo" id="import-modal" style="display:none;">
   <div class="mbox" style="max-width:560px;">
     <div class="mhdr"><div class="mtitle">Import Contacts from CSV</div><button class="xbtn" onclick="closeM('import-modal')">✕</button></div>
-    <div class="notice">Upload any CSV — you'll match your columns on the next step. No need to format it first.</div>
+    <div class="notice">Upload any CSV — you'll match your columns on the next step. No need to format it first. <a href="#" onclick="importHistoryOpen();return false;" style="font-weight:600;white-space:nowrap;">Import history / undo</a></div>
+    <div id="import-history" style="display:none;margin-bottom:12px;"></div>
     <div style="display:flex;flex-direction:column;gap:12px;">
       <div>
         <label class="flabel">Upload CSV File</label>
@@ -4643,7 +4644,7 @@ textarea.pln-in.short{min-height:140px;}
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
 import { getAuth, setPersistence, browserLocalPersistence, indexedDBLocalPersistence, createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut as fbSignOut, onAuthStateChanged, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js";
-import { getFirestore, doc, setDoc, getDoc, getDocs, collection, collectionGroup, addDoc, updateDoc, deleteDoc, query, where, orderBy, limit, onSnapshot, serverTimestamp, increment } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js";
+import { getFirestore, doc, setDoc, getDoc, getDocs, collection, collectionGroup, addDoc, updateDoc, deleteDoc, query, where, orderBy, limit, onSnapshot, serverTimestamp, increment, writeBatch } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js";
 import { getDatabase, ref, push, onChildAdded, onValue, set as rtSet, serverTimestamp as rtServerTimestamp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-database.js";
 import { getStorage, ref as storageRef, deleteObject, listAll, uploadBytes, getDownloadURL } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-storage.js";
 
@@ -4678,7 +4679,7 @@ const rtdb = getDatabase(fbApp);
 const storage = getStorage(fbApp);
 
 // Expose for non-module code
-window.fb = { auth, db, rtdb, storage, doc, setDoc, getDoc, getDocs, collection, collectionGroup, addDoc, updateDoc, deleteDoc, query, where, orderBy, limit, onSnapshot, serverTimestamp, ref, push, onChildAdded, onValue, rtSet, rtServerTimestamp, createUserWithEmailAndPassword, signInWithEmailAndPassword, fbSignOut, onAuthStateChanged, sendPasswordResetEmail, storageRef, deleteObject, listAll, increment, uploadBytes, getDownloadURL };
+window.fb = { auth, db, rtdb, storage, doc, setDoc, getDoc, getDocs, collection, collectionGroup, addDoc, updateDoc, deleteDoc, query, where, orderBy, limit, onSnapshot, serverTimestamp, ref, push, onChildAdded, onValue, rtSet, rtServerTimestamp, createUserWithEmailAndPassword, signInWithEmailAndPassword, fbSignOut, onAuthStateChanged, sendPasswordResetEmail, storageRef, deleteObject, listAll, increment, uploadBytes, getDownloadURL, writeBatch };
 
 window.dispatchEvent(new Event('firebase-ready'));
 </script>
@@ -45598,6 +45599,7 @@ var _importMapping = {};
 
 function previewCSV(event) {
   var file = event.target.files[0]; if (!file) return;
+  window._importFileName = file.name || 'CSV file';
   var reader = new FileReader();
   reader.onload = function(e) {
     var text = String(e.target.result||'').replace(/\r\n/g,'\n').replace(/\r/g,'\n');
@@ -45793,48 +45795,80 @@ async function confirmImport() {
     Object.keys(_rowSegs).slice(0, 50).forEach(function(sg){ try { _registerSegment(sg); } catch(e){} });
   }
 
+  // Every import gets an id. Contacts it creates carry importId; contacts it fills in carry
+  // importFilled {id, fields} — that's what "Undo" in Import history uses.
+  var importId = 'imp_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  var progress = function(done, total){ btn.textContent = 'Importing… ' + done.toLocaleString() + ' of ' + total.toLocaleString(); };
+  var totalWork = toImport.length + dupRows.length, doneWork = 0;
+  progress(0, totalWork);
+
+  // Saves in batches of up to 400 (Firestore's limit is 500) instead of one at a time — the
+  // difference between ~30 minutes and ~1 minute for a few thousand contacts. A batch that fails
+  // is retried one by one, so one bad row can't sink its whole batch.
+  async function _runBatches(ops){
+    var ok = 0, bad = 0;
+    for (var s0 = 0; s0 < ops.length; s0 += 400) {
+      var chunk = ops.slice(s0, s0 + 400);
+      try {
+        var wb = fb.writeBatch(fb.db);
+        chunk.forEach(function(o){ if (o.kind === 'set') wb.set(o.ref, o.data); else wb.update(o.ref, o.data); });
+        await wb.commit();
+        ok += chunk.length;
+      } catch(e) {
+        for (var k = 0; k < chunk.length; k++) {
+          try { if (chunk[k].kind === 'set') await fb.setDoc(chunk[k].ref, chunk[k].data); else await fb.updateDoc(chunk[k].ref, chunk[k].data); ok++; }
+          catch(e2) { bad++; chunk[k].failed = true; }
+        }
+      }
+      doneWork += chunk.length; progress(Math.min(doneWork, totalWork), totalWork);
+    }
+    return { ok: ok, bad: bad };
+  }
+
   var imported = 0, failed = 0, enrolled = 0;
+  var createOps = [];
   for (var i = 0; i < toImport.length; i++) {
     var r = toImport[i];
-    try {
-      var contactId = 'contact_' + Date.now() + '_' + Math.random().toString(36).substring(2,6);
-      var doc = {
-        firstName: r.firstName, lastName: r.lastName,
-        email: r.email, email2: r.email2||'',
-        phone: r.phone, phone2: r.phone2||'',
-        name2: r.name2||'',
-        address: r.address||'', mailingAddress: r.address||'', notes: r.notes||'', agentNotes: r.notes||'',
-        mailingStreet: r.street||'', mailingCity: r.city||'', mailingState: String(r.state||'').trim(), mailingZip: r.zip||'',
-        birthday: r.birthday||'', anniversary: r.anniversary||'',
-        tags: r.tags||[],
-        agentId: agentId, lenderId: 'none', role: 'buyer',
-        journeyType: r.journeyType || 'buyer',
-        crmStatus: batchStatus || 'pipeline',
-        segment: batchSegment || (r.segment||''),
-        currentStep: 0, currentSellerStep: 0,
-        portalAccess: false, isContact: true,
-        createdAt: fb.serverTimestamp()
-      };
-      // Auto-enroll: stamp the FIRST matching plan onto the contact so the server cron starts it.
-      if (autoPlans.length) {
-        var p = autoPlans[0];
-        doc.smartPlanId = p.id;
-        doc.smartPlanName = p.name || '';
-        doc.smartPlanOwner = agentId;
-        doc.smartPlanStatus = 'active';
-        doc.smartPlanStep = 0;
-        doc.smartPlanNextDue = (typeof spTodayET==='function') ? spTodayET() : new Date().toISOString().split('T')[0];
-        doc.smartPlanEnrolledAt = fb.serverTimestamp();
-        enrolled++;
-      }
-      await fb.setDoc(fb.doc(fb.db, 'users', contactId), doc);
-      imported++;
-    } catch(e) { failed++; }
+    var contactId = 'contact_' + Date.now() + '_' + i + '_' + Math.random().toString(36).substring(2,6);
+    var doc = {
+      firstName: r.firstName, lastName: r.lastName,
+      email: r.email, email2: r.email2||'',
+      phone: r.phone, phone2: r.phone2||'',
+      name2: r.name2||'',
+      address: r.address||'', mailingAddress: r.address||'', notes: r.notes||'', agentNotes: r.notes||'',
+      mailingStreet: r.street||'', mailingCity: r.city||'', mailingState: String(r.state||'').trim(), mailingZip: r.zip||'',
+      birthday: r.birthday||'', anniversary: r.anniversary||'',
+      tags: r.tags||[],
+      agentId: agentId, lenderId: 'none', role: 'buyer',
+      journeyType: r.journeyType || 'buyer',
+      crmStatus: batchStatus || 'pipeline',
+      segment: batchSegment || (r.segment||''),
+      currentStep: 0, currentSellerStep: 0,
+      portalAccess: false, isContact: true,
+      importId: importId,
+      createdAt: fb.serverTimestamp()
+    };
+    // Auto-enroll: stamp the FIRST matching plan onto the contact so the server cron starts it.
+    if (autoPlans.length) {
+      var p = autoPlans[0];
+      doc.smartPlanId = p.id;
+      doc.smartPlanName = p.name || '';
+      doc.smartPlanOwner = agentId;
+      doc.smartPlanStatus = 'active';
+      doc.smartPlanStep = 0;
+      doc.smartPlanNextDue = (typeof spTodayET==='function') ? spTodayET() : new Date().toISOString().split('T')[0];
+      doc.smartPlanEnrolledAt = fb.serverTimestamp();
+    }
+    createOps.push({ kind:'set', ref: fb.doc(fb.db, 'users', contactId), data: doc, plan: !!autoPlans.length });
   }
+  var cr = await _runBatches(createOps);
+  imported = cr.ok; failed += cr.bad;
+  enrolled = createOps.filter(function(o){ return o.plan && !o.failed; }).length;
 
   // Already-there contacts: fill in only what's blank on them. Nothing they have is changed.
   var updated = 0, unchanged = 0;
   var _blank = function(v){ return v == null || String(v).trim() === ''; };
+  var updOps = [];
   for (var d = 0; d < dupRows.length; d++) {
     var r2 = dupRows[d], b = _byEmail[String(r2.email||'').trim().toLowerCase()];
     if (!b || !b.uid) { unchanged++; continue; }
@@ -45847,13 +45881,26 @@ async function confirmImport() {
     fill('birthday', r2.birthday); fill('anniversary', r2.anniversary);
     fill('agentNotes', r2.notes);
     fill('segment', batchSegment || r2.segment);
+    var filledFields = Object.assign({}, patch);
     var tagsNow = Array.isArray(b.tags) ? b.tags.slice() : [];
     var tagsAdd = (r2.tags||[]).filter(function(t){ return tagsNow.indexOf(t) === -1; });
     if (tagsAdd.length) patch.tags = tagsNow.concat(tagsAdd).slice(0, 40);
-    if (!Object.keys(patch).length) { unchanged++; continue; }
-    try { await fb.updateDoc(fb.doc(fb.db, 'users', b.uid), patch); Object.assign(b, patch); updated++; }
-    catch(e) { failed++; }
+    if (!Object.keys(patch).length) { unchanged++; doneWork++; continue; }
+    patch.importFilled = { id: importId, fields: filledFields };
+    updOps.push({ kind:'update', ref: fb.doc(fb.db, 'users', b.uid), data: patch, b: b });
   }
+  var ur = await _runBatches(updOps);
+  updated = ur.ok; failed += ur.bad;
+  updOps.forEach(function(o){ if (!o.failed) Object.assign(o.b, o.data); });
+
+  // Import history entry (newest first, last 20) so this import can be undone later.
+  try {
+    var _hRef = fb.doc(fb.db, 'agents', agentId, 'config', 'imports');
+    var _hSnap = await fb.getDoc(_hRef);
+    var _hist = (_hSnap.exists() && Array.isArray(_hSnap.data().list)) ? _hSnap.data().list : [];
+    _hist.unshift({ id: importId, at: Date.now(), file: String(window._importFileName || 'CSV file').slice(0, 120), added: imported, filled: updated, undone: false });
+    await fb.setDoc(_hRef, { list: _hist.slice(0, 20), updatedAt: fb.serverTimestamp() }, { merge: true });
+  } catch(e) { console.log('import history:', e && e.message); }
 
   await loadBuyersForAgent();
   renderBuyers();
@@ -45864,11 +45911,94 @@ async function confirmImport() {
     + (unchanged?' · '+unchanged+' already complete':'')
     + (enrolled?' · '+enrolled+' auto-enrolled in Smart Plan':'')
     + (failed?' · '+failed+' failed':'')
-    + (skipEmails.length?' · '+skipEmails.length+' skipped':'') + '.';
+    + (skipEmails.length?' · '+skipEmails.length+' skipped':'') + '. You can undo it from Import history.';
   btn.disabled = false; btn.textContent = 'Import Contacts';
-  setTimeout(function(){ closeM('import-modal'); }, 2200);
+  setTimeout(function(){ closeM('import-modal'); }, 3500);
 }
 window.confirmImport = confirmImport;
+
+// ─── Import history + Undo ───
+// Undo deletes the contacts an import created and clears the fields it filled in on contacts that
+// already existed (only where they still hold what the import put there). Contacts someone has
+// worked with since — portal invite, a deal step, a smart plan they didn't get from the import —
+// are left alone and listed, so nothing real is lost.
+async function _importHistLoad(){
+  var aid = (userProfile && userProfile.agentId) || '';
+  var snap = await fb.getDoc(fb.doc(fb.db, 'agents', aid, 'config', 'imports'));
+  return (snap.exists() && Array.isArray(snap.data().list)) ? snap.data().list : [];
+}
+async function importHistoryOpen(){
+  var box = document.getElementById('import-history'); if (!box) return;
+  if (box.style.display === 'block') { box.style.display = 'none'; return; }
+  box.style.display = 'block';
+  box.innerHTML = '<div style="font-size:12.5px;color:var(--text3);">Loading…</div>';
+  var list = [];
+  try { list = await _importHistLoad(); } catch(e) {}
+  if (!list.length) { box.innerHTML = '<div style="font-size:12.5px;color:var(--text3);background:var(--surface2);border-radius:8px;padding:10px 12px;">No imports to undo yet. Imports you do from now on show up here.</div>'; return; }
+  box.innerHTML = '<div style="background:var(--surface2);border-radius:8px;padding:8px 10px;display:flex;flex-direction:column;gap:6px;">'
+    + list.map(function(h){
+        var when = new Date(h.at).toLocaleString(undefined, { month:'short', day:'numeric', hour:'numeric', minute:'2-digit' });
+        return '<div style="display:flex;align-items:center;gap:8px;font-size:12.5px;">'
+          + '<div style="flex:1;min-width:0;"><div style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + escapeHtml(h.file || 'CSV file') + '</div>'
+          + '<div style="color:var(--text3);font-size:11.5px;">' + when + ' · ' + (h.added||0) + ' added · ' + (h.filled||0) + ' filled in</div></div>'
+          + (h.undone ? '<span style="font-size:11.5px;color:var(--text3);">Undone</span>'
+                      : '<button class="btn btn-sm" onclick="importUndo(\'' + h.id + '\', this)">Undo</button>')
+          + '</div>';
+      }).join('')
+    + '</div>';
+}
+window.importHistoryOpen = importHistoryOpen;
+
+async function importUndo(id, btn){
+  var aid = (userProfile && userProfile.agentId) || '';
+  if (typeof loadBuyersForAgent === 'function') { try { await loadBuyersForAgent(); } catch(e){} }
+  var all = (allBuyers || []).filter(function(b){ return b && b.uid && (b.agentId || aid) === aid; });
+  var created = all.filter(function(b){ return b.importId === id; });
+  var filled = all.filter(function(b){ return b.importFilled && b.importFilled.id === id; });
+  // Worked on since the import: keep them.
+  var touched = function(b){ return b.portalAccess || (+b.currentStep || 0) > 0 || (+b.currentSellerStep || 0) > 0 || b.inviteSentAt || b.invitedAt || b.dealId; };
+  var del = created.filter(function(b){ return !touched(b); });
+  var kept = created.filter(touched);
+  var msg = 'Undo this import?\n\n'
+    + '• Delete ' + del.length + ' contact' + (del.length!==1?'s':'') + ' it added\n'
+    + '• Clear what it filled in on ' + filled.length + ' existing contact' + (filled.length!==1?'s':'') + ' (only fields still unchanged)\n'
+    + (kept.length ? '• Keep ' + kept.length + ' it added that you’ve worked with since (invited, deal steps)\n' : '')
+    + '\nDeleting can’t be undone.';
+  if (!confirm(msg)) return;
+  if (btn) { btn.disabled = true; btn.textContent = 'Undoing…'; }
+  var ops = [];
+  del.forEach(function(b){ ops.push({ del:true, ref: fb.doc(fb.db, 'users', b.uid) }); });
+  filled.forEach(function(b){
+    var f = (b.importFilled && b.importFilled.fields) || {}, patch = { importFilled: null };
+    Object.keys(f).forEach(function(k){ if (String(b[k] == null ? '' : b[k]) === String(f[k])) patch[k] = ''; });
+    ops.push({ del:false, ref: fb.doc(fb.db, 'users', b.uid), data: patch });
+  });
+  var ok = 0, bad = 0;
+  for (var s0 = 0; s0 < ops.length; s0 += 400) {
+    var chunk = ops.slice(s0, s0 + 400);
+    try {
+      var wb = fb.writeBatch(fb.db);
+      chunk.forEach(function(o){ if (o.del) wb.delete(o.ref); else wb.update(o.ref, o.data); });
+      await wb.commit(); ok += chunk.length;
+    } catch(e) {
+      for (var k = 0; k < chunk.length; k++) {
+        try { if (chunk[k].del) await fb.deleteDoc(chunk[k].ref); else await fb.updateDoc(chunk[k].ref, chunk[k].data); ok++; } catch(e2) { bad++; }
+      }
+    }
+    if (btn) btn.textContent = 'Undoing… ' + Math.min(s0 + 400, ops.length) + ' of ' + ops.length;
+  }
+  try {
+    var ref = fb.doc(fb.db, 'agents', aid, 'config', 'imports');
+    var list = await _importHistLoad();
+    list.forEach(function(h){ if (h.id === id) h.undone = true; });
+    await fb.setDoc(ref, { list: list, updatedAt: fb.serverTimestamp() }, { merge: true });
+  } catch(e) {}
+  if (typeof loadBuyersForAgent === 'function') { try { await loadBuyersForAgent(); } catch(e){} }
+  if (typeof renderBuyers === 'function') renderBuyers();
+  alert('Import undone: ' + del.length + ' deleted, ' + filled.length + ' cleared back' + (kept.length ? ', ' + kept.length + ' kept (worked with since)' : '') + (bad ? '. ' + bad + ' couldn’t be changed.' : '.'));
+  var box = document.getElementById('import-history'); if (box) { box.style.display = 'none'; importHistoryOpen(); }
+}
+window.importUndo = importUndo;
 
 // ─── EXPORT CSV ───
 function exportContactsCSV() {
