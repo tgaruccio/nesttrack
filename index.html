@@ -27437,10 +27437,18 @@ async function submitPublicOffer(listingId) {
             + '<p style="font-size:13px;color:#666;line-height:1.6;margin:18px 0 0;">This confirms delivery, not acceptance. The listing agent will be in touch about next steps.</p>'
           + '</div>'
         + '</div>';
+        var _rcpt = { to:[data.agentEmail], subject:'Offer received \u2014 ' + rAddr, html:rHtml };
+        // The buyer's agent replying to this receipt reaches the listing agent. (The worker looks the
+        // email up by agentId when this page can't see it \u2014 e.g. the public portal.)
+        try {
+          var _rL = (await fb.getDoc(fb.doc(fb.db,'offer_listings',listingId))).data();
+          var _rLa = await _poListingAgentEmail(_rL);
+          if (_rLa) _rcpt.reply_to = _rLa; else if (_rL && _rL.agentId) _rcpt.reply_to_agent = _rL.agentId;
+        } catch(e){}
         fetch(PROXY_URL, {
           method:'POST',
           headers:{'Content-Type':'application/json','X-Action':'email'},
-          body: JSON.stringify({ to:[data.agentEmail], subject:'Offer received \u2014 ' + rAddr, html:rHtml })
+          body: JSON.stringify(_rcpt)
         }).catch(function(){});
       }
     } catch(rcptErr){ console.log('offer receipt:', rcptErr && rcptErr.message); }
@@ -27449,16 +27457,10 @@ async function submitPublicOffer(listingId) {
     try {
       var lData = (await fb.getDoc(fb.doc(fb.db,'offer_listings',listingId))).data();
       if (lData && lData.agentId) {
-        // Look up agent email from DEFAULT_AGENTS
-        var agentRec = (typeof DEFAULT_AGENTS !== 'undefined' ? DEFAULT_AGENTS : [])
-          .find(function(a){ return a.id === lData.agentId; });
-        var agentEmail = agentRec && agentRec.email ? agentRec.email : null;
-        // Also try Firestore agents collection
-        if (!agentEmail) {
-          var aSnap = await fb.getDoc(fb.doc(fb.db,'agents',lData.agentId));
-          if (aSnap.exists() && aSnap.data().email) agentEmail = aSnap.data().email;
-        }
-        if (agentEmail) {
+        var agentEmail = await _poListingAgentEmail(lData);
+        // On the public portal this page often can't see the agent's email — the worker then looks
+        // it up by agentId (to_agent below), so every listing agent gets the alert, not just Tom.
+        {
           // Build custom fields rows
           var customRows = '';
           if (data.customFields && data.customFields.length) {
@@ -27500,9 +27502,10 @@ async function submitPublicOffer(listingId) {
             +'<div style="font-size:12px;color:#aaa;">Sent via Nest Track Offer Portal</div>'
             +'</div></div>';
           await fetch(PROXY_URL,{method:'POST',headers:{'Content-Type':'application/json','X-Action':'email'},
-            body:JSON.stringify({to:agentEmail,
+            body:JSON.stringify({to:(agentEmail?[agentEmail]:[]), to_agent:(agentEmail?undefined:lData.agentId),
               subject:'🏠 New Offer — '+subjectText(lData.address||'')+' ('+subjectText(data.offerPrice||'')+')',
-              from:agentFromField(), reply_to:agentReplyTo(),signature:agentSignatureHtml(), html:alertHtml})});
+              // Hitting reply on this alert answers the buyer's agent who submitted the offer.
+              from:agentFromField(), reply_to:(data.agentEmail||agentReplyTo()),signature:agentSignatureHtml(), html:alertHtml})});
           // Push to agent
           // Push to agent
           sendPushToAgentByShortId(lData.agentId, '🏠 New Offer Received', (data.offerPrice||'Offer')+' on '+partnerEsc(lData.address||'your listing')+' from '+partnerEsc(data.agentName||'buyer agent'), 'offer:'+listingId);
@@ -27628,6 +27631,20 @@ window.checkOfferHash = checkOfferHash;
 // ══════════════════════════════════════════════════════
 // AUTO-SEND OFFER TO CLIENT (triggered from public submit)
 // ══════════════════════════════════════════════════════
+// The listing agent's email for an offer listing — so the seller's and buyer agent's replies go to
+// the listing agent, never to a NestTrack no-reply address or to another agent.
+async function _poListingAgentEmail(lData) {
+  if (!lData || !lData.agentId) return null;
+  var rec = (typeof DEFAULT_AGENTS !== 'undefined' ? DEFAULT_AGENTS : []).find(function(a){ return a.id === lData.agentId; });
+  if (rec && rec.email) return rec.email;
+  try {
+    var aSnap = await fb.getDoc(fb.doc(fb.db,'agents',lData.agentId));
+    if (aSnap.exists() && aSnap.data().email) return aSnap.data().email;
+  } catch(e){}
+  return null;
+}
+window._poListingAgentEmail = _poListingAgentEmail;
+
 async function autoSendOfferToClient(listingId, offerId, listingData) {
   try {
     var oSnap = await fb.getDoc(fb.doc(fb.db,'offer_listings',listingId,'offers',offerId));
@@ -27671,8 +27688,13 @@ async function autoSendOfferToClient(listingId, offerId, listingData) {
       +'<hr style="border:none;border-top:1px solid #f0f0f0;margin:0 0 14px;"/>'
       +'<div style="font-size:13px;color:#888;">Sent automatically via Nest Track</div>'
       +'</div></div>';
+    var _laEmail = await _poListingAgentEmail(listingData);
+    var _asPayload = {to:clientToList(client), subject:'New Offer on '+subjectText(listingData.address||''), html:emailHtml};
+    // Seller's replies go to their agent (looked up by the worker when this page can't see it).
+    if (_laEmail) { _asPayload.reply_to = _laEmail; _asPayload.cc = [_laEmail]; }
+    else if (listingData.agentId) { _asPayload.reply_to_agent = listingData.agentId; }
     await fetch(PROXY_URL,{method:'POST',headers:{'Content-Type':'application/json','X-Action':'email'},
-      body:JSON.stringify({to:clientToList(client), subject:'New Offer on '+subjectText(listingData.address||''), html:emailHtml})});
+      body:JSON.stringify(_asPayload)});
     // Audit trail: record WHEN the offer was presented to the seller and that the submitting
     // agent was notified. Agents get accused of not presenting offers — this is the receipt,
     // visible in Offer Manager instead of buried in the email provider's logs.
