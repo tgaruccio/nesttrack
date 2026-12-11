@@ -3098,7 +3098,20 @@ textarea.pln-in.short{min-height:140px;}
     </div>
     <div style="display:flex;border:1px solid var(--border);border-radius:8px;overflow:hidden;flex-shrink:0;">
       <button id="nl-tab-compose" onclick="nlSwitchView('compose')" style="padding:8px 16px;font-size:12.5px;font-weight:600;border:none;cursor:pointer;background:var(--green);color:#fff;">Compose</button>
+      <button id="nl-tab-templates" onclick="nlSwitchView('templates')" style="padding:8px 16px;font-size:12.5px;font-weight:600;border:none;border-left:1px solid var(--border);cursor:pointer;background:var(--surface2);color:var(--text2);">Templates</button>
       <button id="nl-tab-sent" onclick="nlSwitchView('sent')" style="padding:8px 16px;font-size:12.5px;font-weight:600;border:none;border-left:1px solid var(--border);cursor:pointer;background:var(--surface2);color:var(--text2);">Sent</button>
+    </div>
+  </div>
+
+  <!-- Saved email templates: pick one and it fills in Compose. Private to each agent. -->
+  <div id="nl-templates-view" style="display:none;">
+    <div class="card" style="gap:10px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+        <div style="font-size:13px;font-weight:600;">Your email templates</div>
+        <button class="btn btn-sm btn-g" onclick="nlTplNew()">+ New template</button>
+      </div>
+      <div style="font-size:12px;color:var(--text3);line-height:1.5;">Pick a template to fill in Compose with its subject and content — then choose who gets it. To make one, build an email in Compose and tap <strong>Save as template</strong>. Templates also show up when you design a Smart Plan email.</div>
+      <div id="nl-tpl-list" style="display:flex;flex-direction:column;gap:8px;"></div>
     </div>
   </div>
 
@@ -3182,6 +3195,7 @@ textarea.pln-in.short{min-height:140px;}
 
   <!-- Preview + Send -->
   <div style="display:flex;gap:10px;flex-wrap:wrap;">
+    <button onclick="nlTplSaveFromCompose()" class="btn" style="flex:1;">💾 Save as template</button>
     <button onclick="previewNewsletter()" class="btn" style="flex:1;">👁 Preview</button>
     <button onclick="sendNewsletter()" class="btn btn-g" style="flex:1;" id="nl-send-btn">📤 Send Newsletter</button>
   </div>
@@ -12935,17 +12949,202 @@ function renderSentLog() {
 window.renderSentLog = renderSentLog;
 
 function nlSwitchView(v) {
-  var sent = (v === 'sent');
-  var cv = document.getElementById('nl-compose-view');
-  var sv = document.getElementById('nl-sent-view');
-  if (cv) cv.style.display = sent ? 'none' : '';
-  if (sv) sv.style.display = sent ? '' : 'none';
-  var a = document.getElementById('nl-tab-compose'), b = document.getElementById('nl-tab-sent');
-  if (a) { a.style.background = sent ? 'var(--surface2)' : 'var(--green)'; a.style.color = sent ? 'var(--text2)' : '#fff'; }
-  if (b) { b.style.background = sent ? 'var(--green)' : 'var(--surface2)'; b.style.color = sent ? '#fff' : 'var(--text2)'; }
-  if (sent) loadSentLog();
+  v = (v === 'sent' || v === 'templates') ? v : 'compose';
+  var views = { compose:'nl-compose-view', templates:'nl-templates-view', sent:'nl-sent-view' };
+  var tabs  = { compose:'nl-tab-compose', templates:'nl-tab-templates', sent:'nl-tab-sent' };
+  Object.keys(views).forEach(function(k){
+    var el = document.getElementById(views[k]); if (el) el.style.display = (k === v) ? '' : 'none';
+    var t = document.getElementById(tabs[k]);
+    if (t) { t.style.background = (k === v) ? 'var(--green)' : 'var(--surface2)'; t.style.color = (k === v) ? '#fff' : 'var(--text2)'; }
+  });
+  if (v === 'sent') loadSentLog();
+  if (v === 'templates') nlTplRenderList();
 }
 window.nlSwitchView = nlSwitchView;
+
+// ── EMAIL TEMPLATES ───────────────────────────────────────────────────────────
+// A template = name + subject + the email's content blocks. Stored per agent in
+// agents/<agentId>/config/emailBuilderTemplates (private, like segments). Used by Compose and by
+// Smart Plan email steps (same block builder). The audience is never saved with a template.
+var _nlTpls = null;   // null = not loaded yet
+function _nlTplDocRef(){
+  var aid = (userProfile && userProfile.agentId) || '';
+  return aid ? fb.doc(fb.db, 'agents', aid, 'config', 'emailBuilderTemplates') : null;
+}
+async function nlTplLoad(force){
+  if (_nlTpls && !force) return _nlTpls;
+  var ref = _nlTplDocRef(); if (!ref) { _nlTpls = []; return _nlTpls; }
+  try {
+    var snap = await fb.getDoc(ref);
+    _nlTpls = (snap.exists() && Array.isArray(snap.data().items)) ? snap.data().items : [];
+  } catch(e){ console.log('nlTplLoad:', e && e.message); _nlTpls = _nlTpls || []; }
+  return _nlTpls;
+}
+window.nlTplLoad = nlTplLoad;
+async function _nlTplPersist(){
+  var ref = _nlTplDocRef(); if (!ref) throw new Error('No agent account');
+  var items = _nlTpls || [];
+  if (JSON.stringify(items).length > 900000) throw new Error('Your templates are too large to save together. Remove a template (or large pasted images) and try again.');
+  await fb.setDoc(ref, { items: items, updatedAt: fb.serverTimestamp() }, { merge: true });
+}
+// Copy blocks without their on-screen ids (ids are re-made when loaded)
+function _nlTplCleanBlocks(blocks){
+  return JSON.parse(JSON.stringify(blocks || [])).map(function(b){ delete b.id; return b; });
+}
+// Save the given subject + blocks under a name. Same name = asks before replacing.
+async function _nlTplSave(subject, blocks){
+  if (!blocks || !blocks.length) { alert('Add some content to the email first, then save it as a template.'); return null; }
+  await nlTplLoad();
+  var name = prompt('Name this template (e.g. "Market update", "New listing announcement"):', '');
+  if (name === null) return null;
+  name = name.trim(); if (!name) return null;
+  var existing = _nlTpls.find(function(t){ return (t.name||'').toLowerCase() === name.toLowerCase(); });
+  if (existing && !confirm('You already have a template called "' + existing.name + '". Replace it with this email?')) return null;
+  var rec = { id: existing ? existing.id : ('t' + Date.now().toString(36)), name: name, subject: subject || '', blocks: _nlTplCleanBlocks(blocks), updatedAt: Date.now() };
+  var before = _nlTpls.slice();
+  if (existing) _nlTpls = _nlTpls.map(function(t){ return t.id === existing.id ? rec : t; });
+  else _nlTpls.push(rec);
+  try { await _nlTplPersist(); }
+  catch(e){ _nlTpls = before; alert('Could not save the template: ' + (e && e.message)); return null; }
+  return rec;
+}
+async function nlTplSaveFromCompose(){
+  _nlContainerId = 'nl-blocks';
+  try { saveNlBlockValues(); } catch(e){}
+  var subj = (document.getElementById('nl-subject') || {}).value || '';
+  var rec = await _nlTplSave(subj, _nlBlocks);
+  if (rec && typeof showDealToast === 'function') showDealToast('✓ Saved template "' + rec.name + '"', null, null);
+  else if (rec) alert('Saved template "' + rec.name + '".');
+}
+window.nlTplSaveFromCompose = nlTplSaveFromCompose;
+
+// Put a template's blocks into whichever builder is open (Compose or a Smart Plan email).
+function _nlTplLoadBlocks(t){
+  var blocks = JSON.parse(JSON.stringify(t.blocks || []));
+  var n = 0; blocks.forEach(function(b){ b.id = ++n; });
+  _nlBlocks = blocks; _nlBlockId = n; _nlInsertAt = -1;
+  renderNlBlocks();
+}
+function _nlComposeHasContent(){
+  try { saveNlBlockValues(); } catch(e){}
+  var subj = ((document.getElementById('nl-subject') || {}).value || '').trim();
+  var anyBlock = (_nlBlocks || []).some(function(b){ return b && (b.value || b.label || b.url || b.type === 'divider' || b.type === 'social' || b.type === 'blog'); });
+  return !!(subj || anyBlock);
+}
+function nlTplUse(id){
+  var t = (_nlTpls || []).find(function(x){ return x.id === id; }); if (!t) return;
+  nlSwitchView('compose');
+  _nlContainerId = 'nl-blocks';
+  if (_nlComposeHasContent() && !confirm('Replace what’s in Compose with the template "' + t.name + '"?')) return;
+  var s = document.getElementById('nl-subject'); if (s) s.value = t.subject || '';
+  _nlTplLoadBlocks(t);
+  try { window.scrollTo(0, 0); } catch(e){}
+}
+window.nlTplUse = nlTplUse;
+function nlTplNew(){
+  nlSwitchView('compose');
+  alert('Build your email in Compose (subject + content), then tap "Save as template" at the bottom.');
+}
+window.nlTplNew = nlTplNew;
+async function nlTplRename(id){
+  var t = (_nlTpls || []).find(function(x){ return x.id === id; }); if (!t) return;
+  var name = prompt('New name for this template:', t.name || '');
+  if (name === null) return; name = name.trim(); if (!name || name === t.name) return;
+  var old = t.name; t.name = name; t.updatedAt = Date.now();
+  try { await _nlTplPersist(); } catch(e){ t.name = old; alert('Could not rename: ' + (e && e.message)); }
+  nlTplRenderList();
+}
+window.nlTplRename = nlTplRename;
+async function nlTplDelete(id){
+  var t = (_nlTpls || []).find(function(x){ return x.id === id; }); if (!t) return;
+  if (!confirm('Delete the template "' + t.name + '"? Emails already sent and Smart Plan emails made from it are not affected.')) return;
+  var before = _nlTpls.slice();
+  _nlTpls = _nlTpls.filter(function(x){ return x.id !== id; });
+  try { await _nlTplPersist(); } catch(e){ _nlTpls = before; alert('Could not delete: ' + (e && e.message)); }
+  nlTplRenderList();
+}
+window.nlTplDelete = nlTplDelete;
+function _nlTplSummary(t){
+  var kinds = {}; (t.blocks || []).forEach(function(b){ kinds[b.type] = (kinds[b.type] || 0) + 1; });
+  var label = { text:'text', button:'button', video:'video', image:'image', pdf:'PDF', divider:'divider', social:'social post', blog:'blog post' };
+  return Object.keys(kinds).map(function(k){ return kinds[k] + ' ' + (label[k] || k) + (kinds[k] > 1 && k !== 'text' ? 's' : ''); }).join(' · ');
+}
+async function nlTplRenderList(){
+  var box = document.getElementById('nl-tpl-list'); if (!box) return;
+  if (!_nlTpls) box.innerHTML = '<div style="font-size:12.5px;color:var(--text3);padding:8px 0;">Loading…</div>';
+  await nlTplLoad();
+  if (!_nlTpls.length) { box.innerHTML = '<div style="font-size:12.5px;color:var(--text3);padding:14px;text-align:center;border:1px dashed var(--border);border-radius:var(--r-sm);">No templates yet. Build an email in Compose and tap <strong>Save as template</strong>.</div>'; return; }
+  var list = _nlTpls.slice().sort(function(a,b){ return (a.name||'').localeCompare(b.name||''); });
+  box.innerHTML = '';
+  list.forEach(function(t){
+    var row = document.createElement('div');
+    row.style.cssText = 'display:flex;align-items:center;gap:8px;padding:10px 12px;border:0.5px solid var(--border);border-radius:var(--r-sm);flex-wrap:wrap;';
+    var info = document.createElement('div'); info.style.cssText = 'flex:1;min-width:160px;';
+    var nm = document.createElement('div'); nm.style.cssText = 'font-size:13.5px;font-weight:600;'; nm.textContent = t.name || 'Untitled';
+    var sb = document.createElement('div'); sb.style.cssText = 'font-size:12px;color:var(--text2);margin-top:2px;'; sb.textContent = t.subject ? ('Subject: ' + t.subject) : 'No subject';
+    var mt = document.createElement('div'); mt.style.cssText = 'font-size:11px;color:var(--text3);margin-top:2px;'; mt.textContent = _nlTplSummary(t);
+    info.appendChild(nm); info.appendChild(sb); info.appendChild(mt);
+    row.appendChild(info);
+    [['Use', 'btn btn-sm btn-g', function(){ nlTplUse(t.id); }],
+     ['Rename', 'btn btn-sm', function(){ nlTplRename(t.id); }],
+     ['Delete', 'btn btn-sm', function(){ nlTplDelete(t.id); }]].forEach(function(b){
+      var btn = document.createElement('button'); btn.className = b[1]; btn.textContent = b[0]; btn.onclick = b[2];
+      if (b[0] === 'Delete') btn.style.color = '#E24B4A';
+      row.appendChild(btn);
+    });
+    box.appendChild(row);
+  });
+}
+window.nlTplRenderList = nlTplRenderList;
+
+// Smart Plan email designer: pick a template (fills subject + content) or save this email as one.
+async function spTplPicker(){
+  await nlTplLoad();
+  var old = document.getElementById('sp-tpl-overlay'); if (old) old.remove();
+  var ov = document.createElement('div');
+  ov.id = 'sp-tpl-overlay';
+  ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.4);z-index:800;display:flex;align-items:center;justify-content:center;padding:20px;';
+  ov.onclick = function(e){ if (e.target === ov) ov.remove(); };
+  var card = document.createElement('div');
+  card.style.cssText = 'background:var(--surface);border-radius:var(--r);width:100%;max-width:420px;max-height:80vh;overflow-y:auto;padding:18px;';
+  var h = document.createElement('div'); h.style.cssText = 'font-size:15px;font-weight:700;margin-bottom:4px;'; h.textContent = 'Email templates'; card.appendChild(h);
+  var p = document.createElement('div'); p.style.cssText = 'font-size:12px;color:var(--text3);margin-bottom:12px;'; p.textContent = 'Use one to fill in this email, or save this email as a new template.'; card.appendChild(p);
+  if (!_nlTpls.length) {
+    var e0 = document.createElement('div'); e0.style.cssText = 'font-size:12.5px;color:var(--text3);padding:12px;text-align:center;border:1px dashed var(--border);border-radius:var(--r-sm);margin-bottom:10px;'; e0.textContent = 'No templates yet.'; card.appendChild(e0);
+  }
+  _nlTpls.slice().sort(function(a,b){ return (a.name||'').localeCompare(b.name||''); }).forEach(function(t){
+    var row = document.createElement('div'); row.style.cssText = 'display:flex;align-items:center;gap:8px;padding:8px 10px;border:0.5px solid var(--border);border-radius:var(--r-sm);margin-bottom:6px;';
+    var info = document.createElement('div'); info.style.cssText = 'flex:1;min-width:0;';
+    var nm = document.createElement('div'); nm.style.cssText = 'font-size:13px;font-weight:600;'; nm.textContent = t.name || 'Untitled';
+    var sb = document.createElement('div'); sb.style.cssText = 'font-size:11.5px;color:var(--text3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;'; sb.textContent = t.subject || 'No subject';
+    info.appendChild(nm); info.appendChild(sb); row.appendChild(info);
+    var use = document.createElement('button'); use.className = 'btn btn-sm btn-g'; use.textContent = 'Use';
+    use.onclick = function(){
+      try { saveNlBlockValues(); } catch(e){}
+      var subjEl = document.getElementById('sp-email-subject');
+      var has = (subjEl && subjEl.value.trim()) || (_nlBlocks || []).some(function(b){ return b && (b.value || b.label || b.url); });
+      if (has && !confirm('Replace this email with the template "' + t.name + '"?')) return;
+      if (subjEl) subjEl.value = t.subject || '';
+      _nlContainerId = 'sp-nl-blocks';
+      _nlTplLoadBlocks(t);
+      ov.remove();
+    };
+    row.appendChild(use); card.appendChild(row);
+  });
+  var foot = document.createElement('div'); foot.style.cssText = 'display:flex;gap:8px;justify-content:space-between;margin-top:12px;flex-wrap:wrap;';
+  var save = document.createElement('button'); save.className = 'btn btn-sm'; save.textContent = '💾 Save this email as a template';
+  save.onclick = async function(){
+    _nlContainerId = 'sp-nl-blocks';
+    try { saveNlBlockValues(); } catch(e){}
+    var rec = await _nlTplSave((document.getElementById('sp-email-subject') || {}).value || '', _nlBlocks);
+    if (rec) { ov.remove(); alert('Saved template "' + rec.name + '".'); }
+  };
+  var close = document.createElement('button'); close.className = 'btn btn-sm'; close.textContent = 'Close'; close.onclick = function(){ ov.remove(); };
+  foot.appendChild(save); foot.appendChild(close); card.appendChild(foot);
+  ov.appendChild(card);
+  document.body.appendChild(ov);
+}
+window.spTplPicker = spTplPicker;
 
 async function logEmailActivity(uid, subject, type) {
   if (!uid || !subject) return;
@@ -40365,6 +40564,7 @@ function spEmailDesignOpen(i){
     '<div style="padding:calc(12px + env(safe-area-inset-top,0px)) 16px 12px;border-bottom:0.5px solid var(--border);display:flex;align-items:center;gap:10px;background:var(--surface);flex-shrink:0;">'
       +'<button onclick="spEmailDesignClose()" style="background:none;border:none;font-size:20px;cursor:pointer;color:var(--text);padding:0;">\u2190</button>'
       +'<div style="flex:1;font-size:15px;font-weight:600;">\uD83D\uDCE7 Design email</div>'
+      +'<button class="btn btn-sm" onclick="spTplPicker()" style="margin-right:6px;">\uD83D\uDCCB Templates</button>'
       +'<button class="btn btn-sm" onclick="spEmailPreview()" style="margin-right:6px;">\uD83D\uDC41 Preview</button>'
       +'<button class="btn btn-g btn-sm" onclick="spEmailDesignSave('+i+')">Done</button>'
     +'</div>'
@@ -47023,7 +47223,7 @@ Your tagline, name and photo from Profile are used across NestTrack: emails, you
 ## Marketing tools
 
 - Smart Plans (Marketing > Smart Plans): + New Smart Plan, add steps (emails, texts, voicemail drops, letters, tasks), choose Any contact, Buyers or Sellers, and Save Plan. Set "Auto-enroll when segment is" to start it automatically for new contacts in a segment. Assign a plan from a client card or with Select multiple.
-- Email (menu > Email): choose the audience (All contacts, Active, Pipeline, Nurture, Past Client, Buyers only, Sellers only, a Segment, or One client; you can send to everyone except a segment), add a recipient or CC, write a subject, then build the email with + Text, + Button, + Video, + Image, + PDF, + Divider, + Social post and + Blog post. Use {first}, {last} or {name} to personalize. Preview, then Send Newsletter. The Sent tab lists everything you've sent.
+- Email (menu > Email): choose the audience (All contacts, Active, Pipeline, Nurture, Past Client, Buyers only, Sellers only, a Segment, or Pick clients — search and add as many people as you want, each gets their own email; you can send to everyone except a segment), add a recipient or CC, write a subject, then build the email with + Text, + Button, + Video, + Image, + PDF, + Divider, + Social post and + Blog post. Use {first}, {last} or {name} to personalize. Preview, then Send Newsletter. The Sent tab lists everything you've sent. Save as template keeps the subject and content to reuse; the Templates tab lists them (Use fills in Compose, plus Rename and Delete). Templates are private to each agent, and Smart Plan email steps have a Templates button too.
 - Listings & Landing Pages: + New Listing Page makes a showcase page per listing (photos, 3D tour, details, tour-request form); Save & Get Link to share it. Contact-form widgets: + New widget, then Save & Get Code and paste the code on any website.
 - Business Card (menu): your shareable digital card with your reviews, star rating and links. Your website uses its reviews and Google/Zillow links.
 - NestTracker (Marketing > NestTracker): enroll a client's home (Add to NestTracker): confirm the address, optionally purchase price, closing date and loan details, choose whether to set up their home dashboard (recommended for past clients), then Value this home. They get a quarterly home-value report. Add your Business Mailing Address in Profile; it's required at the bottom of these emails.
@@ -47145,7 +47345,7 @@ function _helpBotTopics(content){
 }
 // Saves the guide (from the editor, or as it was) plus every topic, so the chat answers from the latest.
 // Bump when the built-in guide changes: a guide nobody has hand-edited then updates itself.
-var HELP_GUIDE_VER = 3;
+var HELP_GUIDE_VER = 4;
 async function helpBotPublish(guide, quiet){
   var snap=await fb.getDoc(fb.doc(fb.db,'help_content','bot'));
   var cur=(snap.exists() && snap.data()) || {};
