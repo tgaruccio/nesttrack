@@ -21544,18 +21544,46 @@ window.backfillSegmentPlan=backfillSegmentPlan;
 async function deleteSegment(seg){
   var count=_countContactsInSegment(seg);
   var plans=_plansForSegment(seg);
+  // A segment shows in the list while it's in the saved list OR any of my contacts carry it OR a
+  // Smart Plan auto-enrolls on it. So deleting has to clear it off my contacts too, or it comes
+  // straight back. (Contacts themselves are kept — they just end up with no segment.)
+  if(plans.length){
+    alert('"'+seg+'" can\'t be deleted yet: '+plans.length+' Smart Plan'+(plans.length!==1?'s':'')+' ('+plans.map(function(p){return p.name||'Smart Plan';}).join(', ')+') auto-enroll'+(plans.length===1?'s':'')+' on it.\n\nOpen that plan and point it at a different segment (or none), then delete this one.');
+    return;
+  }
   var warn='Delete the segment "'+seg+'"?';
-  if(count) warn+='\n\n'+count+' contact'+(count!==1?'s are':' is')+' tagged with it. They will KEEP the tag — deleting just removes it from your dropdown lists. (You can re-tag them anytime.)';
-  if(plans.length) warn+='\n\n⚠️ '+plans.length+' Smart Plan'+(plans.length!==1?'s':'')+' auto-enroll'+(plans.length===1?'s':'')+' on this segment. That auto-enroll will stop working until you point the plan at a different segment.';
+  if(count) warn+='\n\n'+count+' contact'+(count!==1?'s are':' is')+' in it. They stay in your list — they just won\'t have a segment anymore.';
   if(!confirm(warn)) return;
+  // Clear it off my contacts (batched)
+  var aid=(userProfile&&userProfile.agentId)|| '';   // per-agent: write to MY segment doc, not the team's
+  var mineIn=(allBuyers||[]).filter(function(b){
+    var mine=(b.agentId===userProfile.agentId||b.coAgentId===userProfile.agentId||(isOwner()&&_adminShowAll));
+    return mine && (b.segment||'')===seg;
+  });
+  var failed=0;
+  for(var i=0;i<mineIn.length;i+=400){
+    var chunk=mineIn.slice(i,i+400);
+    try{
+      var batch=fb.writeBatch(fb.db);
+      chunk.forEach(function(b){ batch.update(fb.doc(fb.db,'users',b.uid),{ segment:'' }); });
+      await batch.commit();
+      chunk.forEach(function(b){ b.segment=''; });
+    }catch(e){
+      // One-by-one so a single bad doc doesn't block the rest
+      for(var j=0;j<chunk.length;j++){
+        try{ await fb.updateDoc(fb.doc(fb.db,'users',chunk[j].uid),{ segment:'' }); chunk[j].segment=''; }catch(e2){ failed++; }
+      }
+    }
+  }
   // Remove from managed list
   _managedSegments=(_managedSegments||[]).filter(function(x){ return x!==seg; });
   try{
-    var aid=(userProfile&&userProfile.agentId)|| '';   // per-agent: write to MY segment doc, not the team's
     await fb.setDoc(fb.doc(fb.db,'agents',aid,'config','segments'),{ list:_managedSegments, memberOwned:true, updatedAt:fb.serverTimestamp() },{merge:true});
   }catch(e){}
+  if(window._segmentFilter===seg){ window._segmentFilter='all'; var _sf=document.getElementById('segment-filter'); if(_sf) _sf.value='all'; }
   renderSegmentManager();
   if(typeof renderBuyers==='function') renderBuyers();
+  if(failed) alert(failed+' contact'+(failed!==1?'s':'')+' couldn\'t be updated, so "'+seg+'" may still show. Try deleting it again.');
 }
 window.deleteSegment=deleteSegment;
 
@@ -36530,12 +36558,22 @@ window.setJourneyFilter = setJourneyFilter;
 // a journey yet (imports, new leads). A journey still counts on its own; this only adds to it.
 function _leadTypeChips(uid, cur){
   var opts = [['buyer','Buyer'],['seller','Seller'],['both','Both'],['','Contact']];
+  // What's shown follows their journeys too: a buyer journey makes them a buyer, a seller
+  // journey a seller, so the card always matches who gets Buyers/Sellers-only emails.
+  var hb = cur === 'buyer' || cur === 'both', hs = cur === 'seller' || cur === 'both', fromJ = false;
+  (typeof _deals !== 'undefined' ? _deals : []).forEach(function(d){
+    if (!d || d.clientUid !== uid) return;
+    if (d.dealType === 'buyer') { hb = true; fromJ = true; }
+    else if (d.dealType === 'seller') { hs = true; fromJ = true; }
+  });
+  var eff = hb && hs ? 'both' : (hb ? 'buyer' : (hs ? 'seller' : ''));
   return '<div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;margin-top:4px;">'
     + '<span style="font-size:11px;color:var(--text3);margin-right:2px;">Journey type:</span>'
     + opts.map(function(o){
-        var on = (cur||'') === o[0];
+        var on = eff === o[0];
         return '<button type="button" onclick="setLeadType(\''+uid+'\',\''+o[0]+'\')" style="font-size:11px;border-radius:20px;padding:2px 10px;cursor:pointer;font-weight:'+(on?'600':'500')+';border:1px solid '+(on?'var(--green)':'var(--border)')+';background:'+(on?'var(--green)':'var(--surface)')+';color:'+(on?'#fff':'var(--text2)')+';">'+o[1]+'</button>';
       }).join('')
+    + (fromJ ? '<span style="font-size:10.5px;color:var(--text3);margin-left:2px;">set by their journey</span>' : '')
     + '</div>';
 }
 window._leadTypeChips = _leadTypeChips;
