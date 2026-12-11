@@ -3126,10 +3126,12 @@ textarea.pln-in.short{min-height:140px;}
       <label style="display:flex;align-items:center;gap:6px;font-size:13px;cursor:pointer;"><input type="radio" name="nl-audience" value="buyers" onchange="updateNlCount()"> Buyers only</label>
       <label style="display:flex;align-items:center;gap:6px;font-size:13px;cursor:pointer;"><input type="radio" name="nl-audience" value="sellers" onchange="updateNlCount()"> Sellers only</label>
       <label style="display:flex;align-items:center;gap:6px;font-size:13px;cursor:pointer;"><input type="radio" name="nl-audience" value="segment" onchange="updateNlCount()"> 🏷️ Segment</label>
-      <label style="display:flex;align-items:center;gap:6px;font-size:13px;cursor:pointer;"><input type="radio" name="nl-audience" value="one" onchange="updateNlCount();document.getElementById('nl-one-client').style.display='block'"> One client</label>
+      <label style="display:flex;align-items:center;gap:6px;font-size:13px;cursor:pointer;"><input type="radio" name="nl-audience" value="one" onchange="updateNlCount();document.getElementById('nl-one-client').style.display='block'"> Pick clients</label>
     </div>
     <div id="nl-one-client" style="display:none;margin-top:6px;">
       <div id="nl-one-client-search"></div>
+      <div id="nl-picked-chips" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;"></div>
+      <div style="font-size:11px;color:var(--text3);margin-top:6px;">Search and pick as many people as you want. Each one gets their own email — they won't see each other.</div>
     </div>
     <div id="nl-segment-pick" style="display:none;margin-top:6px;">
       <label style="display:flex;align-items:center;gap:6px;font-size:12.5px;color:var(--text2);margin-bottom:6px;cursor:pointer;">
@@ -18460,6 +18462,41 @@ var _nlBlocks = [];
 var _nlContainerId = 'nl-blocks';
 var _nlBlockId = 0;
 
+// ── Email builder: "Pick clients" (several people, each gets their own email) ──
+window._nlPicked = window._nlPicked || [];
+function nlPickClient(uid){
+  if (!uid) return;
+  if (window._nlPicked.indexOf(uid) < 0) window._nlPicked.push(uid);
+  // Clear the search box so the next person can be found right away
+  var inp = document.getElementById('csd-input-nl-one-client-search'); if (inp) inp.value = '';
+  var hid = document.getElementById('csd-uid-nl-one-client-search'); if (hid) hid.value = '';
+  updateNlCount();
+  if (inp) inp.focus();
+}
+window.nlPickClient = nlPickClient;
+function nlUnpickClient(uid){
+  window._nlPicked = (window._nlPicked||[]).filter(function(u){ return u !== uid; });
+  updateNlCount();
+}
+window.nlUnpickClient = nlUnpickClient;
+function _nlRenderPicked(list){
+  var box = document.getElementById('nl-picked-chips'); if (!box) return;
+  box.innerHTML = '';
+  (list||[]).forEach(function(b){
+    var name = ((b.firstName||'')+' '+(b.lastName||'')).trim() || b.email;
+    var chip = document.createElement('span');
+    chip.style.cssText = 'display:inline-flex;align-items:center;gap:6px;background:var(--green-lt,#E1F5EE);color:var(--green-dk,#065F46);border-radius:20px;padding:4px 6px 4px 12px;font-size:12.5px;font-weight:500;';
+    chip.title = b.email || '';
+    var t = document.createElement('span'); t.textContent = name; chip.appendChild(t);
+    var x = document.createElement('button');
+    x.type = 'button'; x.textContent = '×'; x.title = 'Remove';
+    x.style.cssText = 'border:none;background:rgba(0,0,0,0.08);color:inherit;border-radius:50%;width:20px;height:20px;line-height:18px;font-size:14px;cursor:pointer;padding:0;font-family:inherit;';
+    x.onclick = function(){ nlUnpickClient(b.uid); };
+    chip.appendChild(x);
+    box.appendChild(chip);
+  });
+}
+
 function updateNlCount() {
   var audience = document.querySelector('input[name="nl-audience"]:checked');
   var val = audience ? audience.value : 'all';
@@ -18471,14 +18508,19 @@ function updateNlCount() {
 
   // Initialize searchable dropdown for one client if needed
   if (val === 'one') {
+    // "Pick clients": each pick becomes a tag; the search box clears so you can add the next person.
     var searchContainer = document.getElementById('nl-one-client-search');
     if (searchContainer && !searchContainer.querySelector('input[type=text]')) {
-      createClientSearchDropdown('nl-one-client-search', function(){ updateNlCount(); }, 'Search clients...');
+      createClientSearchDropdown('nl-one-client-search', function(uid){ nlPickClient(uid); }, 'Search clients to add...');
     }
-    // Always refresh the client list with full unfiltered set
-    window['_csdClients_nl-one-client-search'] = (window._nlAllClients || allBuyers || myBuyers || []).filter(function(b){ return b.email; });
-    var selectedUid = csdGetUid('nl-one-client-search');
-    var filtered = selectedUid ? (window._nlAllClients||allBuyers||myBuyers||[]).filter(function(b){ return b.uid === selectedUid; }) : [];
+    var _picked = window._nlPicked || [];
+    var _pickedSet = {}; _picked.forEach(function(u){ _pickedSet[u] = 1; });
+    // Full list minus anyone already picked
+    window['_csdClients_nl-one-client-search'] = (window._nlAllClients || allBuyers || myBuyers || []).filter(function(b){ return b.email && !_pickedSet[b.uid]; });
+    var _pool = window._nlAllClients || allBuyers || myBuyers || [];
+    var _byUid = {}; _pool.forEach(function(b){ _byUid[b.uid] = b; });
+    var filtered = _picked.map(function(u){ return _byUid[u]; }).filter(function(b){ return b && b.email; });
+    _nlRenderPicked(filtered);
     var el = document.getElementById('nl-count');
     if (el) el.textContent = filtered.length + ' recipient' + (filtered.length !== 1 ? 's' : '');
     return filtered;
