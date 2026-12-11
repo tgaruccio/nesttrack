@@ -47552,6 +47552,120 @@ function helpGo(k){
   if(g[1]) setTimeout(function(){ try { switchAgentTab(g[1]); if(g[2] && typeof profTab==='function') profTab(g[2]); } catch(e){} }, 150);
 }
 window.helpOpen=helpOpen; window.helpClose=helpClose; window.helpAsk=helpAsk; window.helpGo=helpGo;
+
+// ── Floating help button (bottom-right) ──────────────────────────────────────────
+// Agents kept texting questions the help chat answers fine; they just never found Help at the
+// bottom of the menu. This puts it in the corner of every screen (Help stays in the menu too).
+//  • First 3 visits on a device: a pill "Ask a question", plus a one-time pointer bubble.
+//  • After that (or once they've used it): a small round "?".
+//  • "⌄ hide" (hover on a computer, press-and-hold on a phone) tucks it into a thin "Help" tab;
+//    tapping the tab opens help and brings the button back. Remembered per device.
+//  • Hidden while any full-screen pop-up / editor / the help panel is open, and for clients.
+//  • Sits above the "Getting started" widget when that's showing, so they never overlap.
+var _hfab = { el:null, timer:null, pressT:null };
+function _hfabGet(k){ try { return localStorage.getItem('nt_hfab_'+k); } catch(e){ return null; } }
+function _hfabSet(k,v){ try { localStorage.setItem('nt_hfab_'+k, v); } catch(e){} }
+function _hfabAllowed(){
+  try {
+    if (typeof currentUser === 'undefined' || !currentUser || typeof userProfile === 'undefined' || !userProfile) return false;
+    if (/^(buyer|seller|contact|client)$/i.test(String(userProfile.role||'')) || userProfile.isContact) return false;
+    return true;
+  } catch(e){ return false; }
+}
+// Something full-screen is open if the middle of the screen belongs to a fixed-position layer.
+function _hfabCovered(){
+  var hp = document.getElementById('hp-wrap'); if (hp && hp.style.display !== 'none') return true;
+  var x = Math.round(window.innerWidth/2), y = Math.round(window.innerHeight/2);
+  var n = document.elementFromPoint(x, y), guard = 0;
+  while (n && n !== document.body && n !== document.documentElement && guard++ < 40) {
+    if (n.id === 'hfab') return false;
+    var cs = window.getComputedStyle(n);
+    if (cs.position === 'fixed') {
+      var r = n.getBoundingClientRect();
+      if (r.width >= window.innerWidth*0.6 && r.height >= window.innerHeight*0.6) return true;
+    }
+    n = n.parentElement;
+  }
+  return false;
+}
+function _hfabBuild(){
+  var w = document.createElement('div'); w.id = 'hfab';
+  w.innerHTML = '<style>'
+    + '#hfab{position:fixed;right:calc(16px + env(safe-area-inset-right,0px));bottom:calc(16px + env(safe-area-inset-bottom,0px));z-index:750;display:none;font-family:inherit;}'
+    + '#hfab .hf-btn{display:flex;align-items:center;gap:8px;border:none;cursor:pointer;background:#1D9E75;color:#fff;font:inherit;font-weight:600;box-shadow:0 4px 14px rgba(29,158,117,.35);}'
+    + '#hfab .hf-btn.pill{border-radius:24px;padding:10px 16px 10px 12px;font-size:13.5px;}'
+    + '#hfab .hf-btn.round{width:44px;height:44px;border-radius:50%;justify-content:center;padding:0;font-size:19px;font-weight:700;}'
+    + '#hfab .hf-q{width:22px;height:22px;border-radius:50%;background:rgba(255,255,255,.22);display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:700;}'
+    + '#hfab .hf-hide{position:absolute;top:-10px;left:-10px;width:22px;height:22px;border-radius:50%;border:1px solid var(--border,#ddd);background:var(--surface,#fff);color:var(--text2,#555);font-size:12px;line-height:18px;cursor:pointer;display:none;padding:0;box-shadow:0 1px 4px rgba(0,0,0,.15);}'
+    + '#hfab:hover .hf-hide,#hfab.show-hide .hf-hide{display:block;}'
+    + '#hfab .hf-tab{border:none;cursor:pointer;background:#1D9E75;color:#fff;font:inherit;font-size:11.5px;font-weight:600;padding:4px 10px;border-radius:8px 8px 0 0;opacity:.85;box-shadow:0 -1px 6px rgba(0,0,0,.12);}'
+    + '#hfab.tucked{right:calc(16px + env(safe-area-inset-right,0px));bottom:0;}'
+    + '#hfab .hf-tip{position:absolute;right:0;bottom:calc(100% + 12px);width:250px;background:#1B2A24;color:#fff;border-radius:10px;padding:11px 13px;font-size:12.5px;line-height:1.45;box-shadow:0 6px 20px rgba(0,0,0,.2);}'
+    + '#hfab .hf-tip:after{content:"";position:absolute;right:16px;bottom:-7px;border:7px solid transparent;border-top-color:#1B2A24;border-bottom:0;}'
+    + '#hfab .hf-tip b{display:block;margin-bottom:3px;}'
+    + '#hfab .hf-tip .hf-x{position:absolute;right:6px;top:4px;background:none;border:none;color:#fff;opacity:.6;cursor:pointer;font-size:13px;}'
+    + '#hfab .hf-tip .hf-got{margin-top:8px;background:#1D9E75;border:none;color:#fff;border-radius:6px;padding:4px 10px;font:inherit;font-weight:600;font-size:12px;cursor:pointer;}'
+    + '@media print{#hfab{display:none!important;}}'
+    + '</style><div id="hfab-inner" style="position:relative;"></div>';
+  document.body.appendChild(w);
+  return w;
+}
+function _hfabRender(){
+  var w = _hfab.el; if (!w) return;
+  var inner = document.getElementById('hfab-inner'); if (!inner) return;
+  var tucked = _hfabGet('hidden') === '1';
+  w.classList.toggle('tucked', tucked);
+  w.classList.remove('show-hide');
+  if (tucked) {
+    inner.innerHTML = '<button type="button" class="hf-tab" title="Open help">Help</button>';
+    inner.firstChild.onclick = function(){ _hfabSet('hidden', '0'); _hfabRender(); _hfabOpen(); };
+    return;
+  }
+  var visits = parseInt(_hfabGet('visits') || '0', 10);
+  var pill = visits <= 3 && _hfabGet('used') !== '1';
+  var tip = _hfabGet('tip') !== '1';
+  inner.innerHTML = (tip ? '<div class="hf-tip" role="note"><button type="button" class="hf-x" aria-label="Close">✕</button><b>Got a question?</b>Ask here — it knows how everything in NestTrack works.<br><button type="button" class="hf-got">Got it</button></div>' : '')
+    + '<button type="button" class="hf-hide" title="Hide" aria-label="Hide the help button">⌄</button>'
+    + (pill ? '<button type="button" class="hf-btn pill" aria-label="Ask a question"><span class="hf-q">?</span>Ask a question</button>'
+            : '<button type="button" class="hf-btn round" aria-label="Help" title="Help">?</button>');
+  var closeTip = function(){ _hfabSet('tip', '1'); _hfabRender(); };
+  if (tip) { inner.querySelector('.hf-x').onclick = closeTip; inner.querySelector('.hf-got').onclick = closeTip; }
+  inner.querySelector('.hf-hide').onclick = function(e){ e.stopPropagation(); _hfabSet('hidden', '1'); _hfabSet('tip', '1'); _hfabRender(); };
+  var btn = inner.querySelector('.hf-btn');
+  // Press-and-hold on a phone shows the hide option instead of opening help.
+  var held = false;
+  btn.addEventListener('touchstart', function(){ held = false; clearTimeout(_hfab.pressT); _hfab.pressT = setTimeout(function(){ held = true; w.classList.add('show-hide'); }, 550); }, { passive:true });
+  btn.addEventListener('touchend', function(){ clearTimeout(_hfab.pressT); });
+  btn.addEventListener('touchmove', function(){ clearTimeout(_hfab.pressT); }, { passive:true });
+  btn.addEventListener('contextmenu', function(e){ e.preventDefault(); });
+  btn.onclick = function(){ if (held) { held = false; return; } _hfabOpen(); };
+}
+function _hfabOpen(){
+  _hfabSet('used', '1'); _hfabSet('tip', '1');
+  _hfabRender();
+  helpOpen();
+}
+function _hfabTick(){
+  if (!_hfabAllowed()) { if (_hfab.el) _hfab.el.style.display = 'none'; return; }
+  if (!_hfab.el) {
+    _hfab.el = _hfabBuild();
+    // One visit per page load on this device
+    _hfabSet('visits', String(parseInt(_hfabGet('visits') || '0', 10) + 1));
+    _hfabRender();
+  }
+  var show = !_hfabCovered();
+  _hfab.el.style.display = show ? 'block' : 'none';
+  if (!show) return;
+  // Stay above the "Getting started" widget when it's in the same corner.
+  var gs = document.getElementById('gs-widget'), lift = 0;
+  if (gs && gs.offsetParent !== null && gs.offsetHeight > 0 && _hfabGet('hidden') !== '1') {
+    var r = gs.getBoundingClientRect();
+    lift = Math.max(0, window.innerHeight - r.top + 10);
+  }
+  _hfab.el.style.bottom = lift ? (lift + 'px') : '';
+}
+if (!_hfab.timer) _hfab.timer = setInterval(_hfabTick, 700);
+window._hfabTick = _hfabTick;
 </script>
 </body>
 </html>
