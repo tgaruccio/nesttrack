@@ -19666,6 +19666,8 @@ async function renderAgentDashboard() {
   try { loadBriefing(); } catch(e) { console.log('briefing err:', e.message); }
   // Only now is there anything to navigate to — the app is signed in and loaded.
   try { runPendingGo(); } catch(e) { console.log('deep link err:', e.message); }
+  // Step-update texts waiting to be sent from this phone (catches a push whose link didn't open).
+  setTimeout(function(){ try { if (typeof checkPendingTexts === 'function') checkPendingTexts(); } catch(e){} }, 1500);
   try { if (window._ntNetlifyTok) siteFinishConnect(); } catch(e) { console.log('netlify connect err:', e.message); }
   try { loadTextTasks(); } catch(e) { console.log('text tasks err:', e.message); }
   try { renderFeedAlerts(); } catch(e) { console.log('feed alerts err:', e.message); }
@@ -21044,12 +21046,76 @@ async function _stepTextPending(client, text, subject) {
   }
 }
 window._stepTextPending = _stepTextPending;
+// Safety net for the push: when NestTrack is opened (or brought back) on a phone and there are
+// step-update texts from the last 3 days not sent yet, show them \u2014 even if the phone app opened
+// without passing the notification's link along, or was still running an older copy.
+window._ptSeen = window._ptSeen || {};
+async function checkPendingTexts() {
+  try {
+    if (!_isPhoneDevice() || typeof userProfile === 'undefined' || !userProfile) return;
+    if (/^(buyer|seller|contact|client)$/i.test(String(userProfile.role || ''))) return;
+    if (document.getElementById('pt-list') || document.querySelector('#stp-open')) return;
+    var ref = _pendingTextsRef(); if (!ref) return;
+    var snap = await fb.getDoc(ref);
+    var items = (snap.exists() && snap.data().items) || {};
+    var since = Date.now() - 3 * 86400000;
+    var list = Object.keys(items).map(function(k){ return Object.assign({ id:k }, items[k]); })
+      .filter(function(t){ return t && !t.sentAt && (t.createdAt || 0) > since && !window._ptSeen[t.id]; })
+      .sort(function(a,b){ return (a.createdAt||0) - (b.createdAt||0); });
+    if (!list.length) return;
+    list.forEach(function(t){ window._ptSeen[t.id] = 1; });
+    if (list.length === 1) { openPendingText(list[0].id); return; }
+    var ov = document.createElement('div'); ov.id = 'pt-list';
+    ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:10000;display:flex;align-items:center;justify-content:center;padding:20px;';
+    var card = document.createElement('div');
+    card.style.cssText = 'background:var(--surface);border-radius:var(--r);padding:20px;max-width:380px;width:100%;max-height:80vh;overflow-y:auto;box-shadow:0 8px 32px rgba(0,0,0,0.2);';
+    var h = document.createElement('div'); h.style.cssText = 'font-size:15px;font-weight:600;margin-bottom:4px;'; h.textContent = '\ud83d\udcf1 ' + list.length + ' texts waiting to send'; card.appendChild(h);
+    var p = document.createElement('div'); p.style.cssText = 'font-size:12.5px;color:var(--text2);margin-bottom:12px;'; p.textContent = 'Step updates you emailed from your computer. Tap Text to send each one from your phone.'; card.appendChild(p);
+    list.forEach(function(t){
+      var row = document.createElement('div'); row.style.cssText = 'display:flex;align-items:center;gap:8px;padding:9px 10px;border:0.5px solid var(--border);border-radius:var(--r-sm);margin-bottom:6px;';
+      var info = document.createElement('div'); info.style.cssText = 'flex:1;min-width:0;';
+      var nm = document.createElement('div'); nm.style.cssText = 'font-size:13px;font-weight:600;'; nm.textContent = t.clientName || t.firstName || 'Client';
+      var sb = document.createElement('div'); sb.style.cssText = 'font-size:11.5px;color:var(--text3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;'; sb.textContent = t.subject || '';
+      info.appendChild(nm); info.appendChild(sb); row.appendChild(info);
+      var go = document.createElement('button'); go.className = 'btn btn-sm btn-g'; go.textContent = 'Text';
+      go.onclick = function(){ ov.remove(); openPendingText(t.id); };
+      var sk = document.createElement('button'); sk.className = 'btn btn-sm'; sk.textContent = 'Skip';
+      sk.onclick = function(){ _pendingTextDelete(t.id); row.remove(); if (!card.querySelector('.btn-g')) ov.remove(); };
+      row.appendChild(go); row.appendChild(sk); card.appendChild(row);
+    });
+    var cl = document.createElement('button'); cl.style.cssText = 'margin-top:6px;width:100%;padding:8px;background:none;border:none;color:var(--text3);font-size:12px;cursor:pointer;'; cl.textContent = 'Not now';
+    cl.onclick = function(){ ov.remove(); }; card.appendChild(cl);
+    ov.appendChild(card); document.body.appendChild(ov);
+  } catch(e) { console.log('checkPendingTexts:', e && e.message); }
+}
+window.checkPendingTexts = checkPendingTexts;
+document.addEventListener('visibilitychange', function(){
+  if (document.visibilityState === 'visible') setTimeout(function(){ try { checkPendingTexts(); } catch(e){} }, 800);
+});
+
 // Opened from the push (#go=text:<id>) \u2014 on the phone, possibly hours later.
 async function openPendingText(id) {
   if (!id) return;
-  var d = null;
-  try { d = await _pendingTextGet(id); } catch(e) {}
-  if (!d) { alert('That text is no longer waiting \u2014 it was skipped or removed.'); return; }
+  window._ptSeen[id] = 1;
+  // Opened straight from a notification, the account can still be loading \u2014 wait for it.
+  for (var _w = 0; _w < 20 && !(typeof userProfile !== 'undefined' && userProfile && (userProfile.agentId || userProfile.lenderId)); _w++) {
+    await new Promise(function(r){ setTimeout(r, 500); });
+  }
+  var d = null, err = '';
+  for (var _t = 0; _t < 3 && !d; _t++) {
+    try { d = await _pendingTextGet(id); } catch(e) { err = (e && e.message) || 'error'; }
+    if (!d) await new Promise(function(r){ setTimeout(r, 800); });
+  }
+  if (!d) {
+    // Not that one \u2014 show anything else that's waiting instead of a dead end.
+    window._ptSeen[id] = 0;
+    var before = document.getElementById('pt-list') || document.querySelector('#stp-open');
+    try { await checkPendingTexts(); } catch(e){}
+    if (!before && (document.getElementById('pt-list') || document.querySelector('#stp-open'))) return;
+    var who = (userProfile && ((userProfile.firstName||'') + ' ' + (userProfile.lastName||'')).trim()) || 'this account';
+    alert('That text is no longer waiting \u2014 it was sent, skipped or removed.' + (err ? '\n\n(' + err + ')' : '') + '\n\nSigned in as ' + who + '.');
+    return;
+  }
   var client = { uid: d.clientUid, firstName: d.firstName || (d.clientName||'').split(' ')[0], phone: d.phone };
   var sentNote = d.sentAt ? ('\u2713 You already opened this text on ' + new Date(d.sentAt).toLocaleString([], { month:'short', day:'numeric', hour:'numeric', minute:'2-digit' }) + '. Only send it again if it didn\u2019t go through.') : '';
   _stepTextPrompt(client, d.text || '', {
