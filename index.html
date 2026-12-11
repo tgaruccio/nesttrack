@@ -4551,7 +4551,7 @@ textarea.pln-in.short{min-height:140px;}
 <div class="mo" id="segment-manager-modal" style="display:none;">
   <div class="mbox" style="max-width:440px;">
     <div class="mhdr"><div class="mtitle">Manage Segments</div><button class="xbtn" onclick="closeM('segment-manager-modal')">✕</button></div>
-    <div class="notice">Delete segments you no longer need. Contacts tagged with a deleted segment keep their tag until you change it.</div>
+    <div class="notice">Delete segments you no longer need. Contacts in a deleted segment stay in your list — they just won't have a segment anymore.</div>
     <div id="segment-manager-list" style="display:flex;flex-direction:column;gap:6px;margin:10px 0;max-height:340px;overflow-y:auto;"></div>
     <div style="display:flex;gap:8px;justify-content:space-between;align-items:center;margin-top:4px;">
       <button class="btn btn-sm btn-g" onclick="segManagerAddNew()">+ New Segment</button>
@@ -4649,7 +4649,7 @@ textarea.pln-in.short{min-height:140px;}
 import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
 import { getAuth, setPersistence, browserLocalPersistence, indexedDBLocalPersistence, createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut as fbSignOut, onAuthStateChanged, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js";
 import { getFirestore, doc, setDoc, getDoc, getDocs, collection, collectionGroup, addDoc, updateDoc, deleteDoc, query, where, orderBy, limit, onSnapshot, serverTimestamp, increment, writeBatch } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js";
-import { getDatabase, ref, push, onChildAdded, onValue, set as rtSet, serverTimestamp as rtServerTimestamp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-database.js";
+import { getDatabase, ref, push, onChildAdded, onValue, set as rtSet, serverTimestamp as rtServerTimestamp, query as rtQuery, limitToLast } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-database.js";
 import { getStorage, ref as storageRef, deleteObject, listAll, uploadBytes, getDownloadURL } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-storage.js";
 
 const firebaseConfig = {
@@ -4683,7 +4683,7 @@ const rtdb = getDatabase(fbApp);
 const storage = getStorage(fbApp);
 
 // Expose for non-module code
-window.fb = { auth, db, rtdb, storage, doc, setDoc, getDoc, getDocs, collection, collectionGroup, addDoc, updateDoc, deleteDoc, query, where, orderBy, limit, onSnapshot, serverTimestamp, ref, push, onChildAdded, onValue, rtSet, rtServerTimestamp, createUserWithEmailAndPassword, signInWithEmailAndPassword, fbSignOut, onAuthStateChanged, sendPasswordResetEmail, storageRef, deleteObject, listAll, increment, uploadBytes, getDownloadURL, writeBatch };
+window.fb = { auth, db, rtdb, storage, doc, setDoc, getDoc, getDocs, collection, collectionGroup, addDoc, updateDoc, deleteDoc, query, where, orderBy, limit, onSnapshot, serverTimestamp, ref, push, onChildAdded, onValue, rtSet, rtServerTimestamp, rtQuery, limitToLast, createUserWithEmailAndPassword, signInWithEmailAndPassword, fbSignOut, onAuthStateChanged, sendPasswordResetEmail, storageRef, deleteObject, listAll, increment, uploadBytes, getDownloadURL, writeBatch };
 
 window.dispatchEvent(new Event('firebase-ready'));
 </script>
@@ -11001,16 +11001,25 @@ async function showApp() {
   // Data loads. Each is wrapped so a single failure (slow cold start, offline, a bad doc) can't
   // abort showApp() and leave the user on a blank page — the page itself is already up.
   if (isAgent || isLender) {
-    try { await loadBuyersForAgent(); } catch(e){ console.log('loadBuyers:', e && e.message); }
+    // Team chat doesn't need contacts — start it now so the corner button and unread badge show
+    // right away instead of after every other load below.
+    if (isAgent) { try { teamChatInit(); } catch(e){} }
+    // Contacts, to-dos, schedule and roster don't depend on each other — load them side by side
+    // instead of one after another. (Contacts are the slow one; the rest used to wait on them.)
     // Tasks, schedule and follow-ups apply to anyone with clients — agent or lender.
     // Left inside the agent branch, a lender's panels never got told there was nothing
     // to show, so they sat on "Loading" indefinitely.
-    try { await todoLoad(); } catch(e){ console.log('todoLoad:', e && e.message); }
-    try { await scheduleLoad(); } catch(e){}
-    try { injectScheduleBlocks(); } catch(e){}
+    var _bootLoads = [
+      (async function(){ try { await loadBuyersForAgent(); } catch(e){ console.log('loadBuyers:', e && e.message); } })(),
+      (async function(){ try { await todoLoad(); } catch(e){ console.log('todoLoad:', e && e.message); } })(),
+      (async function(){ try { await scheduleLoad(); } catch(e){} try { injectScheduleBlocks(); } catch(e){} })()
+    ];
+    if (isAgent) _bootLoads.push((async function(){ try { await _ensureRosterForUser(); } catch(e){} try { _teamChatRenderMembers(); } catch(e){} })());
+    await Promise.all(_bootLoads);
+    // To-dos may have painted before contacts arrived — repaint now that they're in.
+    try { todoRender(); } catch(e){}
 
     if (isAgent) {
-      try { await _ensureRosterForUser(); } catch(e){}
       // These are one-time migrations (they no-op once everything's synced), but they still
       // do a Firestore read per agent every run. Gate them so they fire at most once a week
       // per device instead of on every single login — big win on the owner's boot time.
@@ -11031,7 +11040,7 @@ async function showApp() {
       try { checkOpenHouseLeads(); } catch(e){}
       try { loadCustomEmailTemplates(); } catch(e){}
       try { loadMaintSchedule(); } catch(e){}
-      try { teamChatInit(); } catch(e){}
+      try { teamChatInit(); } catch(e){}   // no-op if already started above
       try { if(typeof _loadManagedSegments==='function') _loadManagedSegments(); } catch(e){}
       try { if(_dealsLoaded) injectDealReminders(); else loadDeals().then(injectDealReminders).catch(function(){}); } catch(e){}
       // Data's in — repaint the dashboard that's already on screen.
@@ -21728,20 +21737,74 @@ async function massDeleteContacts(){
   if(!confirm('Permanently delete '+uids.length+' contact'+(uids.length!==1?'s':'')+'?\n\nThis removes their profile and any saved homes/tours. It cannot be undone.')) return;
   var del = document.getElementById('mass-delete-btn');
   if(del){ del.disabled=true; del.textContent='Deleting\u2026'; }
+  var _prog = function(t){ if(del) del.textContent = t; };
   var ok=0, fail=0;
-  for(var i=0;i<uids.length;i++){
-    var uid=uids[i];
-    var b=(allBuyers||[]).find(function(x){return x.uid===uid;});
-    if(b && typeof canAccessBuyer==='function' && !canAccessBuyer(b)){ fail++; continue; }
-    try{
-      // Same cleanup the single delete does — this path had none, so every bulk-deleted client left
-      // its deals behind as orphans that still counted in team stats and the weekly digest.
-      try { await deleteDealsForClient(uid, (b && b.agentId) || userProfile.agentId); } catch(e){}
-      if(typeof deleteKnownBuyerSubcollections==='function') await deleteKnownBuyerSubcollections(uid);
-      await fb.deleteDoc(fb.doc(fb.db,'users',uid));
-      ok++;
-    }catch(e){ fail++; }
+  var myAid = (userProfile && userProfile.agentId) || '';
+  var byUid = {}; (allBuyers||[]).forEach(function(x){ byUid[x.uid]=x; });
+  var todo = [];
+  uids.forEach(function(uid){
+    var b = byUid[uid];
+    if(b && typeof canAccessBuyer==='function' && !canAccessBuyer(b)){ fail++; return; }
+    todo.push({ uid:uid, aid:(b && b.agentId) || myAid });
+  });
+
+  // Step 1 — find everything that goes with each contact (deals + saved homes/tours/messages/documents),
+  // 10 contacts at a time instead of one after another. Same cleanup the single delete does, so no
+  // deals are left behind as orphans in team stats and the weekly digest.
+  var SUBS = ['properties','tours','messages','documents'];
+  var extraRefs = [];   // deals + sub-folder docs
+  var dealsInMem = (typeof _dealsLoaded !== 'undefined' && _dealsLoaded && typeof _deals !== 'undefined');
+  var looked = 0;
+  async function _gather(item){
+    var jobs = SUBS.map(function(sub){
+      return fb.getDocs(fb.collection(fb.db,'users',item.uid,sub)).then(function(s){
+        s.docs.forEach(function(d){ extraRefs.push(fb.doc(fb.db,'users',item.uid,sub,d.id)); });
+      }).catch(function(e){ console.warn('Could not read', sub, e); });
+    });
+    if(dealsInMem && item.aid === myAid){
+      // My deals are already on the page — no need to ask the database.
+      (_deals||[]).forEach(function(d){ if(d && d.clientUid===item.uid && d.id) extraRefs.push(fb.doc(fb.db,'agents',myAid,'deals',d.id)); });
+    } else if(item.aid){
+      jobs.push(fb.getDocs(fb.query(fb.collection(fb.db,'agents',item.aid,'deals'), fb.where('clientUid','==',item.uid))).then(function(s){
+        s.docs.forEach(function(d){ extraRefs.push(fb.doc(fb.db,'agents',item.aid,'deals',d.id)); });
+      }).catch(function(e){ console.log('deals lookup:', e && e.message); }));
+    }
+    await Promise.all(jobs);
+    looked++;
+    if(looked % 10 === 0) _prog('Preparing… '+looked+'/'+todo.length);
   }
+  var next = 0;
+  async function _worker(){ while(next < todo.length){ var it = todo[next++]; await _gather(it); } }
+  var pool = []; for(var w=0; w<10; w++) pool.push(_worker());
+  await Promise.all(pool);
+
+  // Step 2 — delete in batches of 400 (one-by-one fallback if a batch is refused).
+  async function _delRefs(refs, onDone){
+    for(var i=0;i<refs.length;i+=400){
+      var chunk = refs.slice(i,i+400);
+      try{
+        var batch = fb.writeBatch(fb.db);
+        chunk.forEach(function(r){ batch.delete(r); });
+        await batch.commit();
+        chunk.forEach(function(r){ onDone(r, true); });
+      }catch(e){
+        for(var j=0;j<chunk.length;j++){
+          try{ await fb.deleteDoc(chunk[j]); onDone(chunk[j], true); }catch(e2){ onDone(chunk[j], false); }
+        }
+      }
+    }
+  }
+  if(extraRefs.length){
+    _prog('Deleting…');
+    await _delRefs(extraRefs, function(){});
+  }
+  var userRefs = todo.map(function(it){ return fb.doc(fb.db,'users',it.uid); });
+  var goneUids = {};
+  await _delRefs(userRefs, function(r, good){
+    if(good){ ok++; goneUids[r.id]=1; } else fail++;
+    if((ok+fail) % 50 === 0) _prog('Deleting… '+ok+'/'+todo.length);
+  });
+  try { if(typeof _deals !== 'undefined') _deals = (_deals||[]).filter(function(d){ return !goneUids[d.clientUid]; }); } catch(e){}
   window._selectedContacts = {};
   if(typeof loadBuyersForAgent==='function') await loadBuyersForAgent();
   renderBuyers();
@@ -31277,7 +31340,17 @@ function teamChatInit() {
     var onLB = isTeamLeader() || _lbSettings[userProfile.agentId] !== false;
     var dashBtn = document.getElementById('dash-team-chat-btn');
     if (dashBtn) dashBtn.style.display = onLB ? 'flex' : 'none';
+    _teamChatRenderMembers();
+  });
+  _teamChatStartListener();
+}
+window.teamChatInit = teamChatInit;
 
+// Member names under the team chat title. Runs again once the roster has loaded, since team chat
+// now starts before the roster does.
+function _teamChatRenderMembers(){
+  if (typeof _lbSettings === 'undefined' || !_lbSettings) return;
+  {
     // Populate member names
     var hasAnySettings = Object.keys(_lbSettings).length > 0;
     var _myTeamCC = (userProfile && (userProfile.teamId || userProfile.agentId)) || '';
@@ -31289,8 +31362,15 @@ function teamChatInit() {
     });
     var membersEl = document.getElementById('team-chat-members');
     if (membersEl) membersEl.textContent = members.map(function(a){ return a.name.split(' ')[0]; }).join(', ');
-  });
+  }
+}
+window._teamChatRenderMembers = _teamChatRenderMembers;
 
+// Team chat count: only the newest TEAM_CHAT_RECENT messages are loaded (plus anything new live),
+// instead of the whole history on every login.
+var TEAM_CHAT_RECENT = 100;
+function _teamChatStartListener(){
+  if (teamChatListener) return;
   var messagesEl = document.getElementById('team-chat-messages');
   if (!messagesEl) return;
 
@@ -31298,6 +31378,7 @@ function teamChatInit() {
   var lastSeen = parseInt(localStorage.getItem('team_chat_last_seen')||'0');
 
   var chatRef = fb.ref(fb.rtdb, 'chats/' + teamChatRoom() + '/messages');
+  if (fb.rtQuery && fb.limitToLast) chatRef = fb.rtQuery(chatRef, fb.limitToLast(TEAM_CHAT_RECENT));
   var firstLoad = true;
   var unreadCount = 0;
 
@@ -31363,7 +31444,7 @@ function teamChatInit() {
     firstLoad = false;
   });
 }
-window.teamChatInit = teamChatInit;
+window._teamChatStartListener = _teamChatStartListener;
 
 function teamChatSend() {
   var input = document.getElementById('team-chat-input-box');
