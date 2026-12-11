@@ -2255,7 +2255,7 @@ setTimeout(function(){
       <h3 style="margin:0;font-size:17px;">↗ Share Template</h3>
       <button onclick="document.getElementById('dt-share').style.display='none'" style="background:none;border:none;font-size:24px;line-height:1;cursor:pointer;color:var(--text3);">×</button>
     </div>
-    <p style="font-size:12px;color:var(--text3);margin:0 0 12px;line-height:1.45;">Sends a <b>copy</b> into the recipient\u2019s library — fully theirs to edit. Templates live in a team\u2019s shared library, so sharing reaches that person\u2019s whole team.</p>
+    <p style="font-size:12px;color:var(--text3);margin:0 0 12px;line-height:1.45;">Sends a <b>copy</b> into the recipient&rsquo;s library — fully theirs to edit. Templates live in a team&rsquo;s shared library, so sharing reaches that person&rsquo;s whole team.</p>
     <div id="dt-share-recips" style="margin-bottom:14px;"></div>
     <div id="dt-share-status" style="font-size:12px;color:var(--text3);margin-bottom:8px;"></div>
     <div style="display:flex;gap:10px;justify-content:flex-end;">
@@ -3912,7 +3912,7 @@ textarea.pln-in.short{min-height:140px;}
             </div>
             <label id="quo-toggle-wrap" style="display:none;align-items:flex-start;gap:8px;font-size:12.5px;color:var(--text2);margin-top:12px;padding-top:12px;border-top:1px solid var(--border);cursor:pointer;">
               <input type="checkbox" id="quo-text-updates" onchange="quoToggleUpdates()" style="margin-top:2px;">
-              <span><strong>Send updates by text</strong><br><span style="font-size:11.5px;color:var(--text3);line-height:1.5;">Step updates, seller report links and confirmed showings go out as texts as well as email. Anyone assigned to the client \u2014 co-agent, lender \u2014 is on the thread.</span></span>
+              <span><strong>Send updates by text</strong><br><span style="font-size:11.5px;color:var(--text3);line-height:1.5;">Step updates, seller report links and confirmed showings go out as texts as well as email. Anyone assigned to the client &mdash; co-agent, lender &mdash; is on the thread.</span></span>
             </label>
             <div id="quo-actions" style="display:none;margin-top:10px;">
               <button type="button" class="btn btn-sm" onclick="quoTestConnection()" id="quo-test-btn">Check connection</button>
@@ -12805,7 +12805,8 @@ async function sendStepEmail(uid, stepNum, type, pushInfo, journeyId) {
           }
           textClient(uid, _txt);
           // No Quo line and the agent asked for a text: hand it to their own Messages app.
-          if (_nativeText && _stepCanNativeText(uid)) _stepTextPrompt(client, _txt);
+          // On a computer it also goes to their phone as a push, waiting until they tap it.
+          if (_nativeText && _stepCanNativeText(uid)) _stepTextPending(Object.assign({ uid: uid }, client), _txt, subject);
         } catch(e) { console.log('step text:', e && e.message); }
 
         // The in-app message fires here — only after the email actually sent.
@@ -20928,7 +20929,15 @@ function _stepCanNativeText(uid) {
 // A real link the agent taps, because phones will not open Messages from code that has been
 // waiting on a network call. Client only - from a personal phone, adding the lender or
 // co-agent would turn it into a group text.
-function _stepTextPrompt(client, text) {
+// opts (all optional):
+//   title    \u2014 heading (default "\u2713 Email sent")
+//   note     \u2014 line under the heading (default "Now send the text to <first>.")
+//   onOpen   \u2014 called when they tap "Open text message" (used to mark the pending text sent)
+//   later    \u2014 label for a "do it later" button; onLater is called when tapped
+//   skip     \u2014 label for the quiet bottom button (default "Skip the text"); onSkip when tapped
+//   openLabel \u2014 label for the Messages button
+function _stepTextPrompt(client, text, opts) {
+  opts = opts || {};
   try {
     var phone = String((client && client.phone) || '').replace(/[^0-9+]/g, '');
     if (!phone || !String(text || '').trim()) return;
@@ -20936,22 +20945,123 @@ function _stepTextPrompt(client, text) {
     var overlay = document.createElement('div');
     overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:10000;display:flex;align-items:center;justify-content:center;padding:20px;';
     overlay.innerHTML = '<div style="background:var(--surface);border-radius:var(--r);padding:24px;max-width:360px;width:100%;box-shadow:0 8px 32px rgba(0,0,0,0.2);">'
-      + '<div style="font-size:15px;font-weight:600;margin-bottom:4px;">\u2713 Email sent</div>'
-      + '<div style="font-size:13px;color:var(--text2);margin-bottom:12px;">Now send the text to ' + partnerEsc(first) + '.</div>'
+      + '<div style="font-size:15px;font-weight:600;margin-bottom:4px;">' + partnerEsc(opts.title || '\u2713 Email sent') + '</div>'
+      + '<div style="font-size:13px;color:var(--text2);margin-bottom:12px;line-height:1.45;">' + partnerEsc(opts.note || ('Now send the text to ' + first + '.')) + '</div>'
       + '<div style="font-size:12px;color:var(--text2);background:var(--surface2);border:0.5px solid var(--border);border-radius:var(--r-sm);padding:10px 12px;margin-bottom:14px;white-space:pre-wrap;word-break:break-word;max-height:150px;overflow:auto;">' + partnerEsc(text) + '</div>'
       + '<div style="display:flex;flex-direction:column;gap:8px;">'
-      + '<a id="stp-open" href="sms:' + phone + '?&body=' + encodeURIComponent(text) + '" style="display:block;text-align:center;padding:11px;background:var(--green);color:#fff;border-radius:var(--r-sm);font-size:13px;font-weight:600;text-decoration:none;">\uD83D\uDCAC Open text message</a>'
+      + '<a id="stp-open" href="sms:' + phone + '?&body=' + encodeURIComponent(text) + '" style="display:block;text-align:center;padding:11px;background:var(--green);color:#fff;border-radius:var(--r-sm);font-size:13px;font-weight:600;text-decoration:none;">' + partnerEsc(opts.openLabel || '\uD83D\uDCAC Open text message') + '</a>'
       + '<div style="font-size:11px;color:var(--text3);text-align:center;margin:-4px 0 2px;">Opens Messages with this filled in. You press send.</div>'
-      + '<button id="stp-skip" style="padding:8px;background:none;color:var(--text3);border:none;font-size:12px;cursor:pointer;">Skip the text</button>'
+      + (opts.later ? '<button id="stp-later" style="padding:10px;background:var(--surface2);color:var(--text);border:1px solid var(--border);border-radius:var(--r-sm);font-size:13px;cursor:pointer;">' + partnerEsc(opts.later) + '</button>' : '')
+      + '<button id="stp-skip" style="padding:8px;background:none;color:var(--text3);border:none;font-size:12px;cursor:pointer;">' + partnerEsc(opts.skip || 'Skip the text') + '</button>'
       + '</div></div>';
     document.body.appendChild(overlay);
     var close = function(){ try { document.body.removeChild(overlay); } catch(e){} };
-    overlay.querySelector('#stp-skip').onclick = close;
+    overlay.querySelector('#stp-skip').onclick = function(){ close(); if (typeof opts.onSkip === 'function') { try { opts.onSkip(); } catch(e){} } };
+    var lt = overlay.querySelector('#stp-later');
+    if (lt) lt.onclick = function(){ close(); if (typeof opts.onLater === 'function') { try { opts.onLater(); } catch(e){} } };
     // Let the link do its job first, then clear the box.
-    overlay.querySelector('#stp-open').addEventListener('click', function(){ setTimeout(close, 600); });
+    overlay.querySelector('#stp-open').addEventListener('click', function(){
+      if (typeof opts.onOpen === 'function') { try { opts.onOpen(); } catch(e){} }
+      setTimeout(close, 600);
+    });
   } catch(e) { console.log('_stepTextPrompt:', e && e.message); }
 }
 window._stepTextPrompt = _stepTextPrompt;
+
+// \u2500\u2500 Step-update texts sent from the agent's own phone (no business line) \u2500\u2500
+// Each one is saved as a "pending text" on the agent's account, so it can be picked up later from
+// any device. On a computer the agent's phone gets a push right away; tapping it opens NestTrack
+// on the phone with the text ready. On the phone itself the box shows right there (no push, so it
+// isn't sent twice) \u2014 "Later" sends the push instead.
+function _isPhoneDevice() {
+  try {
+    if (/iPhone|iPod|Android.+Mobile|median|gonative/i.test(navigator.userAgent || '')) return true;
+    return window.innerWidth <= 700 && ('ontouchstart' in window);
+  } catch(e) { return false; }
+}
+// Kept in one doc on the agent's account (agents/<id>/config/pendingTexts → items.<id>), the same
+// place segments and templates live. Entries older than 14 days are dropped whenever it's written.
+function _pendingTextsRef() {
+  var aid = (userProfile && (userProfile.agentId || userProfile.lenderId)) || '';
+  return aid ? fb.doc(fb.db, 'agents', aid, 'config', 'pendingTexts') : null;
+}
+async function _pendingTextsEdit(fn) {
+  var ref = _pendingTextsRef(); if (!ref) throw new Error('No agent account');
+  var snap = await fb.getDoc(ref);
+  var items = Object.assign({}, (snap.exists() && snap.data().items) || {});
+  var cutoff = Date.now() - 14 * 86400000;
+  Object.keys(items).forEach(function(k){ if (!items[k] || (items[k].createdAt || 0) < cutoff) delete items[k]; });
+  fn(items);
+  await fb.setDoc(ref, { items: items, updatedAt: Date.now() });
+  return items;
+}
+async function _pendingTextGet(id) {
+  var ref = _pendingTextsRef(); if (!ref || !id) return null;
+  var snap = await fb.getDoc(ref);
+  return (snap.exists() && (snap.data().items || {})[id]) || null;
+}
+async function _pendingTextMarkSent(id) {
+  try { await _pendingTextsEdit(function(items){ if (items[id]) items[id].sentAt = Date.now(); }); } catch(e) { console.log('pending text sent:', e && e.message); }
+}
+async function _pendingTextDelete(id) {
+  try { await _pendingTextsEdit(function(items){ delete items[id]; }); } catch(e) {}
+}
+function _pendingTextPush(id, client, subject) {
+  var first = (client && client.firstName) || 'your client';
+  if (typeof sendPushToUser === 'function' && currentUser) {
+    sendPushToUser(currentUser.uid, '\uD83D\uDCF1 Text ' + first + ' their update', String(subject || 'Tap to send the text from your phone.'), 'text:' + id);
+  }
+}
+async function _stepTextPending(client, text, subject) {
+  var phone = String((client && client.phone) || '').replace(/[^0-9+]/g, '');
+  if (!client || !phone) return;
+  var id = 't' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  try {
+    await _pendingTextsEdit(function(items){
+      items[id] = {
+        clientUid: client.uid || '', clientName: (((client.firstName||'') + ' ' + (client.lastName||'')).trim()),
+        firstName: client.firstName || '', phone: phone, text: String(text), subject: String(subject || ''),
+        createdAt: Date.now(), sentAt: null
+      };
+    });
+  } catch(e) { console.log('pending text save:', e && e.message); id = ''; }
+  if (!id) { _stepTextPrompt(client, text); return; }   // couldn't save \u2014 still offer it here
+  var first = client.firstName || 'your client';
+  if (_isPhoneDevice()) {
+    _stepTextPrompt(client, text, {
+      onOpen: function(){ _pendingTextMarkSent(id); },
+      later: '\u23F0 Later \u2014 remind me', onLater: function(){ _pendingTextPush(id, client, subject); },
+      onSkip: function(){ _pendingTextDelete(id); }
+    });
+  } else {
+    _pendingTextPush(id, client, subject);
+    _stepTextPrompt(client, text, {
+      note: '\uD83D\uDCF1 We sent this to your phone \u2014 tap the notification any time to text ' + first + '. (Or open it here if this computer can text.)',
+      openLabel: '\uD83D\uDCAC Open text message here',
+      skip: 'Done',
+      onOpen: function(){ _pendingTextMarkSent(id); }
+    });
+  }
+}
+window._stepTextPending = _stepTextPending;
+// Opened from the push (#go=text:<id>) \u2014 on the phone, possibly hours later.
+async function openPendingText(id) {
+  if (!id) return;
+  var d = null;
+  try { d = await _pendingTextGet(id); } catch(e) {}
+  if (!d) { alert('That text is no longer waiting \u2014 it was skipped or removed.'); return; }
+  var client = { uid: d.clientUid, firstName: d.firstName || (d.clientName||'').split(' ')[0], phone: d.phone };
+  var sentNote = d.sentAt ? ('\u2713 You already opened this text on ' + new Date(d.sentAt).toLocaleString([], { month:'short', day:'numeric', hour:'numeric', minute:'2-digit' }) + '. Only send it again if it didn\u2019t go through.') : '';
+  _stepTextPrompt(client, d.text || '', {
+    title: d.sentAt ? '\u2713 Already sent' : ('Text ' + (client.firstName || 'your client')),
+    note: sentNote || ('Your step update for ' + (d.clientName || 'your client') + ' is ready to text.'),
+    openLabel: d.sentAt ? 'Send it again' : '\uD83D\uDCAC Open text message',
+    skip: d.sentAt ? 'Close' : 'Skip the text',
+    onOpen: function(){ _pendingTextMarkSent(id); },
+    onSkip: function(){ if (!d.sentAt) _pendingTextDelete(id); }
+  });
+}
+window.openPendingText = openPendingText;
 
 function stepEmailPrompt(message, uid) {
   var _canText = _stepCanNativeText(uid);
@@ -27852,6 +27962,8 @@ async function runPendingGo() {
       return;
     }
     if (kind === 'todo') { go('todo', document.querySelector('[data-pg=todo]')); return; }
+    // A step-update text waiting to be sent from this phone.
+    if (kind === 'text' && parts[1] && typeof openPendingText === 'function') { openPendingText(parts[1]); return; }
   } catch(e) { console.log('runPendingGo:', e && e.message); }
 }
 window.runPendingGo = runPendingGo;
