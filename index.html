@@ -1524,6 +1524,8 @@ setTimeout(function(){
             <div class="sb-help">Your own listings in this town show automatically. To show every home for sale here, paste a link to a search for just this town — from your MLS's IDX, your brokerage site or any home search you use. Leave it blank and the button goes to your Search Homes page (if you have one).</div>
             <div><label class="flabel">Link to a search of this town (optional)</label><input type="url" id="se-a-search" maxlength="500" placeholder="https://…" oninput="sitePostChanged()"/></div>
             <div><label class="flabel">Or the embed code for this town's search (optional)</label><textarea id="se-a-embed" rows="3" maxlength="20000" placeholder="&lt;iframe src=&quot;https://…&quot;&gt;&lt;/iframe&gt; — from your IDX provider: set up a saved search for this town, then copy its iframe or embed code" oninput="sitePostChanged()" style="width:100%;box-sizing:border-box;font-size:12px;font-family:monospace;"></textarea><div class="sb-help" style="margin-top:4px;">Most IDX providers let you save a search (one town, a price range, a map) and give you an iframe or embed code for it. Paste it here and the search shows right on this town's page.</div></div>
+            <div class="sb-sec">📊 Market snapshot (automatic)</div>
+            <div id="se-a-mkt" style="display:flex;flex-direction:column;gap:8px;font-size:13px;"></div>
             <div class="sb-sec">The market and why work with you</div>
             <div><label class="flabel">Real estate in this town (a few short paragraphs)</label><textarea id="se-a-homes" rows="4" maxlength="4000" oninput="sitePostChanged()" style="width:100%;box-sizing:border-box;"></textarea></div>
             <div><label class="flabel">Why work with a local agent here (one per line)</label><textarea id="se-a-why" rows="3" maxlength="1800" oninput="sitePostChanged()" style="width:100%;box-sizing:border-box;"></textarea></div>
@@ -43494,8 +43496,40 @@ async function siteEditPost(id, kind){
   _siteEl('site-pagelist').style.display = 'none'; _siteEl('site-editor').style.display = 'flex';
   window.scrollTo(0, 0);
   if (id) sitePrevGo((isArea ? 'areas/' : 'blog/') + p.slug + '/index.html');
+  _site.mkt = null; if (isArea) siteMktLoad(false);
   _siteEl('se-title').focus();
 }
+// ── Market snapshot: this area page's own email address for an MLS sold search ──
+async function siteMktLoad(create){
+  var box = _siteEl('se-a-mkt'); if (!box) return;
+  var id = _site.editing && _site.editing.id;
+  if (!id) { box.innerHTML = '<div class="sb-help">Give this page a town name first. Once it saves, you get this town\'s market address here.</div>'; return; }
+  if (create) box.innerHTML = '<div style="color:var(--text3);">Making your address…</div>';
+  try { _site.mkt = await _socialApi('/api/v1/site/market', 'POST', { id: id, create: !!create }); }
+  catch(e) { box.innerHTML = '<div style="color:#B91C1C;">' + _siteE((e && e.message) || 'Couldn\'t load this just now.') + '</div>'; return; }
+  _siteMktDraw();
+}
+function _siteMktDraw(){
+  var box = _siteEl('se-a-mkt'), m = _site.mkt; if (!box) return;
+  var town = (_siteEl('se-title') || {}).value || 'this town';
+  if (!m || !m.address) {
+    box.innerHTML = '<div class="sb-help">Show this town\'s market on the page: median sale price, homes sold, days on market and the price range, updated every month by itself. It comes from a sold search you save once in your MLS, so the numbers are yours.</div>'
+      + '<div><button class="btn btn-sm" onclick="siteMktLoad(true)">Set it up for ' + _siteE(town) + '</button></div>';
+    return;
+  }
+  var day = function(ms){ return ms ? new Date(ms).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : ''; };
+  var s = m.snap, status = m.activateUrl ? '<div style="color:#B45309;">Your MLS sent its confirm email. <a href="' + _siteE(m.activateUrl) + '" target="_blank" rel="noopener">Tap here once to turn the search on</a>.</div>'
+    : (s ? '<div style="color:#047857;">✓ Connected · ' + m.received + ' sale' + (m.received === 1 ? '' : 's') + ' received · showing: ' + _siteE(s.label) + ' (' + s.count + ' sales)</div>'
+    : (m.welcomeAt ? '<div style="color:#047857;">✓ Search confirmed. Waiting for its first sales email.</div>' : '<div style="color:var(--text3);">Waiting for the first email from your MLS.</div>'));
+  box.innerHTML = '<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;"><code style="font-size:12px;background:var(--surface2);padding:6px 8px;border-radius:6px;word-break:break-all;">' + _siteE(m.address) + '</code><button class="btn btn-sm" onclick="siteMktCopy()">Copy</button></div>'
+    + status + (m.lastAt ? '<div style="color:var(--text3);font-size:12px;">Last email ' + _siteE(day(m.lastAt)) + '</div>' : '')
+    + '<details><summary style="cursor:pointer;font-weight:600;">How to set it up (once)</summary><ol style="margin:8px 0 0 18px;padding:0;line-height:1.6;">'
+    + '<li>In your MLS (Matrix), search <b>sold</b> homes in <b>' + _siteE(town) + '</b>, <b>closed in the last 30 days</b>.</li>'
+    + '<li>Save it as an auto-email to a new contact, and use the address above as that contact\'s email.</li>'
+    + '<li>Done. The first email builds this town\'s snapshot right away; after that it updates on the 1st of every month.</li></ol></details>';
+}
+function siteMktCopy(){ var m = _site.mkt; if (!m || !m.address) return; try { navigator.clipboard.writeText(m.address).then(function(){ _siteToast('Address copied.'); }); } catch(e) { _siteToast(m.address); } }
+window.siteMktLoad = siteMktLoad; window.siteMktCopy = siteMktCopy;
 // The blog post's video: its link on YouTube, Instagram, TikTok or Facebook. It plays from there.
 function _siteVideoOk(v){ return /^https?:\/\/(www\.|m\.)?(youtube\.com|youtu\.be|instagram\.com|tiktok\.com|facebook\.com)\//.test(v) && /(watch\?|youtu\.be\/|shorts\/|embed\/|live\/|\/p\/|\/reels?\/|\/tv\/|\/video\/|\/videos\/)/.test(v); }
 function siteVideoLink(v){
@@ -43542,7 +43576,7 @@ async function sitePostSave(){
   if (!p.title || !hasText) { _siteSay('se-status', !p.title ? 'Add a title — then it saves itself.' : 'Add some text — then it saves itself.'); _site.saving = 0; _siteState(); return; }
   try {
     var out = await _socialApi('/api/v1/site/post', 'POST', p);
-    if (_site.editing) { _site.editing.id = out.id; var sl = _siteEl('se-slug'); if (sl && !sl.dataset.edited) sl.value = out.slug; }
+    if (_site.editing) { var _wasNew = !_site.editing.id; _site.editing.id = out.id; var sl = _siteEl('se-slug'); if (sl && !sl.dataset.edited) sl.value = out.slug; if (_wasNew && _site.editing.kind === 'area') _siteMktDraw(); }
     _site.changed = true; _site.saveErr = '';
     _siteSay('se-status', 'Saved ✓');
     _site.data = await _socialApi('/api/v1/site'); _siteDrawPosts();
@@ -43930,7 +43964,11 @@ function _siteSoldFromCsv(text){
   var C = { mls: col('mls #', 'mls number', 'mls#', 'listing id', 'listingid', 'mls'), st: col('status'), dt: col('close date', 'closed date', 'sold date', 'closing date', 'status change timestamp', 'status change date'),
     pr: col('close price', 'closed price', 'sold price', 'sale price', 'price'), a: col('address', 'street address', 'full address'), c: col('city'), z: col('postal code', 'zip code', 'zip'),
     bd: col('bedrooms total', 'beds total', 'bedrooms', 'beds'), ba: col('ba', 'baths total', 'bathrooms total', 'baths', 'bathrooms'), sf: col('above grade finished area', 'living area', 'sqft', 'square feet', 'total finished area'),
-    yr: col('year built'), t: col('sub type', 'property sub type', 'property type', 'type'), ph: col('photo', 'photo url', 'picture') };
+    yr: col('year built'), t: col('sub type', 'property sub type', 'property type', 'type'), ph: col('photo url', 'photourl', 'image url', 'picture url', 'photos', 'photo', 'picture', 'image') };
+  // Some exports put the photo link in a column with another name: use any column whose cells hold picture links.
+  if (C.ph < 0 || !rows.slice(1, 6).some(function(r){ return /https?:\/\//i.test(String(r[C.ph] || '')); })) {
+    C.ph = head.findIndex(function(h, j){ return rows.slice(1, 6).some(function(r){ return /^\s*https?:\/\/\S+\.(jpe?g|png|webp)(\?|\s|$|[,|;])/i.test(String(r[j] || '')) || /^\s*https?:\/\/[^\s]*(photo|image|media|pic)/i.test(String(r[j] || '')); }); });
+  }
   if (C.a < 0 || C.dt < 0) return { items: [], skipped: 0, error: 'Couldn’t find the Address and close-date columns in that file. Export your closed sales with the address, status, price and close date.' };
   var g = function(r, k){ return C[k] > -1 ? String(r[C[k]] == null ? '' : r[C[k]]).trim() : ''; };
   var num = function(v){ var n = Number(String(v).replace(/[^0-9.]/g, '')); return isFinite(n) && n > 0 ? Math.round(n) : 0; };
@@ -43940,7 +43978,8 @@ function _siteSoldFromCsv(text){
     var st = g(r, 'st').toLowerCase();
     if (C.st > -1 && !/^(s|sold|closed|clsd|cls)$/.test(st)) { skipped++; return; }
     var a = g(r, 'a'), d = day(g(r, 'dt')); if (!a || !d) { skipped++; return; }
-    var mls = g(r, 'mls').replace(/[^A-Za-z0-9-]/g, '').slice(0, 20), ph = g(r, 'ph');
+    // The first picture link in the cell (an "all photos" export lists several), on https so the site can show it.
+    var mls = g(r, 'mls').replace(/[^A-Za-z0-9-]/g, '').slice(0, 20), ph = ((g(r, 'ph').match(/https?:\/\/[^\s,|;"']+/i) || [])[0] || '').replace(/^http:/i, 'https:');
     items.push({ k: (mls || (_siteSoldKey(a) + d.replace(/-/g, ''))).slice(0, 40), mls: mls, a: a, c: g(r, 'c'), z: g(r, 'z').slice(0, 10), p: num(g(r, 'pr')), d: d,
       bd: num(g(r, 'bd')), ba: g(r, 'ba').slice(0, 10), sf: num(g(r, 'sf')), yr: num(g(r, 'yr')), t: g(r, 't').slice(0, 20), ph: /^https:\/\//i.test(ph) ? ph : '', s: '', off: false });
   });
