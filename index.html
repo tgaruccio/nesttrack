@@ -21732,7 +21732,7 @@ function _goLiveEnsureModal(){
   wrap.innerHTML =
     '<div style="background:var(--surface);border-radius:14px;max-width:460px;width:100%;margin:auto;box-shadow:0 12px 40px rgba(0,0,0,0.25);overflow:hidden;">'
     +  '<div style="display:flex;align-items:center;justify-content:space-between;padding:14px 16px;border-bottom:0.5px solid var(--border);">'
-    +    '<div style="font-size:14px;font-weight:700;color:var(--text);">\ud83d\ude80 Going live</div>'
+    +    '<div style="font-size:14px;font-weight:700;color:var(--text);">\ud83c\udfe1 Set up this listing</div>'
     +    '<button type="button" onclick="_goLiveSkip()" style="background:none;border:none;font-size:20px;line-height:1;color:var(--text3);cursor:pointer;">\u00d7</button>'
     +  '</div>'
     +  '<div style="padding:16px;">'
@@ -21740,8 +21740,13 @@ function _goLiveEnsureModal(){
     +    '<input id="goLiveAddr" type="text" placeholder="123 Main St, Anytown, ST 12345" style="width:100%;font-size:14px;padding:9px 11px;border:0.5px solid var(--border);border-radius:var(--r);box-sizing:border-box;font-family:inherit;"/>'
     +    '<label id="goLiveMakeRow" style="display:flex;align-items:center;gap:8px;margin-top:14px;cursor:pointer;">'
     +      '<input id="goLiveMake" type="checkbox" checked style="width:18px;height:18px;cursor:pointer;flex-shrink:0;"/>'
-    +      '<span id="goLiveMakeLbl" style="font-size:13px;color:var(--text);">Also create the Offer Manager listing</span>'
+    +      '<span id="goLiveMakeLbl" style="font-size:13px;color:var(--text);">Offer Manager listing</span>'
     +    '</label>'
+    +    '<label id="goLiveLpRow" style="display:flex;align-items:center;gap:8px;margin-top:10px;cursor:pointer;">'
+    +      '<input id="goLiveLp" type="checkbox" checked style="width:18px;height:18px;cursor:pointer;flex-shrink:0;"/>'
+    +      '<span id="goLiveLpLbl" style="font-size:13px;color:var(--text);">Listing landing page</span>'
+    +    '</label>'
+    +    '<div style="font-size:11.5px;color:var(--text3);margin-top:8px;">Both get the address and price from the deal. Add the MLS sheet later and it fills them in.</div>'
     +    '<div style="display:flex;gap:8px;margin-top:18px;">'
     +      '<button type="button" onclick="_goLiveSave()" style="flex:1;font-size:14px;font-weight:600;padding:11px;border:none;border-radius:var(--r);background:var(--green);color:#fff;cursor:pointer;">Save</button>'
     +      '<button type="button" onclick="_goLiveSkip()" style="font-size:14px;padding:11px 16px;border:0.5px solid var(--border);border-radius:var(--r);background:var(--surface);color:var(--text2);cursor:pointer;">Skip</button>'
@@ -21755,7 +21760,7 @@ function _goLiveEnsureModal(){
 // Core opener — works from a deal object (so either entry point can call it).
 function _goLiveOpen(deal){
   if (!deal || deal.dealType!=='seller') return;
-  if (deal.offerListingId) return;   // already linked -> stay silent (no duplicates)
+  if (deal.offerListingId && deal.landingPageId) return;   // both already set up -> stay silent (no duplicates)
   var b = (window.allBuyers||[]).find(function(x){ return x.uid===deal.clientUid; });
   var addr = (deal.address && deal.address.trim())
     || (b && (b.listingAddress || b.propertyAddress || b.mailingAddress))
@@ -21768,14 +21773,27 @@ function _goLiveOpen(deal){
   var existing = _target
     ? (window._listings||[]).find(function(l){ return _norm(l.address) === _target && l.active!==false; })
     : null;
-  _goLiveCtx = { uid: deal.clientUid||'', dealId: deal.id, existingListingId: existing ? existing.id : '' };
+  _goLiveCtx = { uid: deal.clientUid||'', dealId: deal.id, existingListingId: existing ? existing.id : '', hasOm: !!deal.offerListingId, pageId: deal.landingPageId || '' };
   _goLiveEnsureModal();
   var ai = document.getElementById('goLiveAddr'); if (ai) ai.value = addr;
-  var lbl = document.getElementById('goLiveMakeLbl');
-  if (lbl) lbl.textContent = existing ? 'Link this deal to the existing Offer Manager listing' : 'Also create the Offer Manager listing';
-  var mk = document.getElementById('goLiveMake'); if (mk) mk.checked = true;
+  var lbl = document.getElementById('goLiveMakeLbl'), mk = document.getElementById('goLiveMake');
+  if (lbl) lbl.textContent = deal.offerListingId ? '✓ Offer Manager listing already created' : (existing ? 'Offer Manager listing (link the one you already have)' : 'Offer Manager listing');
+  if (mk) { mk.checked = !deal.offerListingId; mk.disabled = !!deal.offerListingId; }
+  var ll = document.getElementById('goLiveLpLbl'), lp = document.getElementById('goLiveLp');
+  if (ll) ll.textContent = deal.landingPageId ? '✓ Listing landing page already created' : 'Listing landing page';
+  if (lp) { lp.checked = !deal.landingPageId; lp.disabled = !!deal.landingPageId; }
   document.getElementById('goLiveModal').style.display = 'flex';
+  // A landing page made earlier (from Marketing, a PDF or an email) is found by address and offered as "already created".
+  if (!deal.landingPageId && typeof _homeFind === 'function') _homeFind({ dealId: deal.id, address: addr }).then(function(h){
+    if (!h || !h.page || _goLiveCtx.dealId !== deal.id) return;
+    _goLiveCtx.pageId = h.page.id;
+    if (ll) ll.textContent = '✓ Listing landing page already created (it gets linked)';
+    if (lp) { lp.checked = false; lp.disabled = true; }
+  }).catch(function(){});
 }
+// Opens a listing landing page in the Marketing editor.
+function _goLpOpen(id){ if (typeof openLandingPages === 'function') openLandingPages(); setTimeout(function(){ if (typeof lpEditListing === 'function') lpEditListing(id); }, 250); }
+window._goLpOpen = _goLpOpen;
 
 // Entry from the Deal Tracker (setDealStep gives us a dealId).
 function _goLiveByDeal(dealId){ var d=(window._deals||[]).find(function(x){ return x.id===dealId; }); _goLiveOpen(d); }
@@ -21786,7 +21804,8 @@ function _goLiveSkip(){ var m=document.getElementById('goLiveModal'); if (m) m.s
 
 async function _goLiveSave(){
   var addr = (document.getElementById('goLiveAddr').value||'').trim();
-  var make = !!(document.getElementById('goLiveMake') && document.getElementById('goLiveMake').checked);
+  var make = !_goLiveCtx.hasOm && !!(document.getElementById('goLiveMake') && document.getElementById('goLiveMake').checked);
+  var makeLp = !_goLiveCtx.pageId && !!(document.getElementById('goLiveLp') && document.getElementById('goLiveLp').checked);
   var uid = _goLiveCtx.uid, dealId = _goLiveCtx.dealId;
   _goLiveSkip();
   try {
@@ -21804,6 +21823,7 @@ async function _goLiveSave(){
     if (make) {
       if (_goLiveCtx.existingListingId) {
         await fb.updateDoc(_dealDoc(dealId), { offerListingId: _goLiveCtx.existingListingId });
+        var _dl0 = (window._deals||[]).find(function(x){ return x.id===dealId; }); if (_dl0) _dl0.offerListingId = _goLiveCtx.existingListingId;
       } else {
         var b2 = (window.allBuyers||[]).find(function(x){ return x.uid===uid; });
         var cname = b2 ? (((b2.firstName||'')+' '+(b2.lastName||'')).trim() || b2.email || '') : '';
@@ -21812,18 +21832,44 @@ async function _goLiveSave(){
           agentId: userProfile.agentId || '',
           code: Math.random().toString(36).substring(2,8).toUpperCase(),
           customFields: [], active: true, offerCount: 0, autoSend: false,
-          listPrice: null, photoUrl: null, listDate: null,
+          listPrice: (function(){ var dd=(window._deals||[]).find(function(x){ return x.id===dealId; }); return dd && dd.salePrice ? (parseFloat(String(dd.salePrice).replace(/[^0-9.]/g,''))||null) : null; })(),
+          photoUrl: null, listDate: null,
           createdAt: fb.serverTimestamp()
         };
         var ref = await fb.addDoc(fb.collection(fb.db,'offer_listings'), listingData);
         await fb.updateDoc(_dealDoc(dealId), { offerListingId: ref.id });
+        var _dl = (window._deals||[]).find(function(x){ return x.id===dealId; }); if (_dl) _dl.offerListingId = ref.id;
       }
       if (typeof renderOfferManager === 'function') { try { await renderOfferManager(); } catch(e){} }
     }
+    // 2b) Create the listing landing page, filled from the deal (the MLS sheet fills the rest later).
+    var deal0 = (window._deals||[]).find(function(x){ return x.id===dealId; }) || {};
+    var newPageId = '';
+    if (makeLp) {
+      var agentLp = (typeof _lpAgentId === 'function') ? _lpAgentId() : (userProfile.agentId || '');
+      newPageId = agentLp + '_' + Date.now().toString(36) + Math.random().toString(36).slice(2,6);
+      var om0 = deal0.offerListingId ? (window._listings||[]).find(function(l){ return l.id===deal0.offerListingId; }) : null;
+      var ph0 = deal0.photoUrl || (om0 && (om0.photoUrl || (Array.isArray(om0.photos) && om0.photos[0]))) || '';
+      await fb.setDoc(fb.doc(fb.db,'listing_pages',newPageId), {
+        agentId: agentLp, address: addr || deal0.address || '', price: deal0.salePrice ? String(deal0.salePrice).replace(/[^0-9]/g,'') : '',
+        status: 'Just Listed', photos: ph0 ? [ph0] : [], mlsNumber: '', accent: '#2A6EF4', leadStatus: 'pipeline',
+        agentName: (((userProfile&&userProfile.firstName)||'')+' '+((userProfile&&userProfile.lastName)||'')).trim(),
+        agentEmail: (userProfile&&userProfile.email)||'', brokerage: (userProfile&&userProfile.brokerage)||'',
+        agentPhoto: (userProfile&&(userProfile.emailSignaturePhoto||userProfile.photoUrl))||'', agentPhone: (userProfile&&userProfile.phone)||'',
+        offerListingId: deal0.offerListingId || '', hideFromSite: false, updatedAt: Date.now()
+      });
+      try { await fb.updateDoc(_dealDoc(dealId), { landingPageId: newPageId }); deal0.landingPageId = newPageId; } catch(e){}
+    } else if (_goLiveCtx.pageId) {
+      try { await fb.updateDoc(_dealDoc(dealId), { landingPageId: _goLiveCtx.pageId }); deal0.landingPageId = _goLiveCtx.pageId; } catch(e){}
+    }
+    // Link all three and share a photo if any of them has one.
+    if (typeof ntPhotoSync === 'function') { try { await ntPhotoSync({ dealId: dealId }); } catch(e){} }
     // 3) Refresh the deal tracker so the new address / link shows.
     if (typeof loadDeals === 'function') { try { await loadDeals(); } catch(e){} }
     if (typeof renderDealTracker === 'function') renderDealTracker();
-    if (make && typeof showDealToast === 'function') {
+    if (newPageId && typeof showDealToast === 'function') {
+      showDealToast('Listing set up \u2014 add the MLS sheet and photos to the landing page', 'Open page', function(){ _goLpOpen(newPageId); });
+    } else if (make && typeof showDealToast === 'function') {
       showDealToast('Listing ready \u2014 add price, photos & details', 'Offer Manager', function(){ if (typeof switchAgentTab==='function') switchAgentTab('offers'); });
     }
   } catch(e){ alert('Could not finish going live: ' + (e && e.message ? e.message : e)); }
@@ -26839,9 +26885,9 @@ async function _homePages(){
   try { var qs = await fb.getDocs(fb.query(fb.collection(fb.db,'listing_pages'), fb.where('agentId','==',_lpAgentId()))); var out = []; qs.forEach(function(d){ out.push(Object.assign({ id: d.id }, d.data())); }); return out; } catch(e) { return []; }
 }
 // Finds the deal, Offer Manager listing and landing page for one home from whichever is known.
-async function _homeFind(src){
+async function _homeFind(src, pre){
   src = src || {};
-  var offers = await _homeOffers(), pages = await _homePages(), deals = (typeof _deals !== 'undefined' && _deals) || [];
+  var offers = (pre && pre.offers) || await _homeOffers(), pages = (pre && pre.pages) || await _homePages(), deals = (typeof _deals !== 'undefined' && _deals) || [];
   var deal = src.dealId ? deals.find(function(d){ return d.id === src.dealId; }) : null;
   var om = src.offerListingId ? offers.find(function(l){ return l.id === src.offerListingId; }) : null;
   var pg = src.pageId ? pages.find(function(p){ return p.id === src.pageId; }) : null;
@@ -26862,11 +26908,12 @@ function _homePhotoOf(h){
   return (h.deal && h.deal.photoUrl) || (h.om && (h.om.photoUrl || (Array.isArray(h.om.photos) && h.om.photos[0]))) || (h.page && Array.isArray(h.page.photos) && h.page.photos[0]) || '';
 }
 // A photo added anywhere fills the other two where they have none, and links the three together.
-async function ntPhotoSync(src){
+async function ntPhotoSync(src, pre){
   try {
-    var h = await _homeFind(src), photo = src.photo || _homePhotoOf(h);
+    var h = await _homeFind(src, pre), photo = src.photo || _homePhotoOf(h);
     if (h.deal && !h.deal.photoUrl && photo) { h.deal.photoUrl = photo; try { await fb.updateDoc(_dealDoc(h.deal.id), { photoUrl: photo }); } catch(e){} }
     if (h.deal && h.om && !h.deal.offerListingId) { h.deal.offerListingId = h.om.id; try { await fb.updateDoc(_dealDoc(h.deal.id), { offerListingId: h.om.id }); } catch(e){} }
+    if (h.deal && h.page && h.deal.landingPageId !== h.page.id) { h.deal.landingPageId = h.page.id; try { await fb.updateDoc(_dealDoc(h.deal.id), { landingPageId: h.page.id }); } catch(e){} }
     if (h.om && photo && !h.om.photoUrl && !(Array.isArray(h.om.photos) && h.om.photos.length)) { h.om.photoUrl = photo; try { await fb.updateDoc(fb.doc(fb.db,'offer_listings',h.om.id), { photoUrl: photo }); } catch(e){} }
     if (h.page) {
       var pp = {};
@@ -26874,16 +26921,31 @@ async function ntPhotoSync(src){
       if (h.om && h.page.offerListingId !== h.om.id) pp.offerListingId = h.om.id;
       if (Object.keys(pp).length) { try { await fb.updateDoc(fb.doc(fb.db,'listing_pages',h.page.id), pp); } catch(e){} }
     }
-    if (typeof renderDealCards === 'function' && document.getElementById('deal-card-' + ((h.deal && h.deal.id) || '_'))) { try { renderDealTracker(); } catch(e){} }
+    if (!pre && typeof renderDealCards === 'function' && document.getElementById('deal-card-' + ((h.deal && h.deal.id) || '_'))) { try { renderDealTracker(); } catch(e){} }
     return h;
   } catch(e) { console.log('ntPhotoSync:', e && e.message); return null; }
 }
 window.ntPhotoSync = ntPhotoSync;
+// Homes that already had a photo before this existed: once per session, deals without a photo
+// take it from their listing landing page or Offer Manager listing (and get linked to them).
+var _homeBackfillDone = false;
+async function _homeBackfill(){
+  if (_homeBackfillDone || typeof _deals === 'undefined' || !_deals.length) return;
+  _homeBackfillDone = true;
+  var need = _deals.filter(function(d){ return d.address && !d.photoUrl; });
+  if (!need.length) return;
+  var pre = { offers: await _homeOffers(), pages: await _homePages() }, filled = 0;
+  for (var i = 0; i < need.length; i++) { var h = await ntPhotoSync({ dealId: need[i].id }, pre); if (h && h.deal && h.deal.photoUrl) filled++; }
+  if (filled && typeof renderDealTracker === 'function' && document.querySelector('[id^="deal-card-"]')) { try { renderDealTracker(); } catch(e){} }
+}
+window._homeBackfill = _homeBackfill;
 // The landing page's badge follows its seller deal. The badge the agent had is kept so it comes back on reopen.
 async function _lpFollowDeal(deal){
   if (!deal || deal.dealType !== 'seller') return;
   try {
     var st = deal.status || ((typeof dealStatusFromStep === 'function') ? dealStatusFromStep(deal) : '');
+    // At closing, the photo is copied onto the deal itself: Offer Manager cleans its listing up 120 days later.
+    if (st === 'Closed' && !deal.photoUrl) await ntPhotoSync({ dealId: deal.id });
     var h = await _homeFind({ dealId: deal.id }); if (!h.page) return;
     var p = h.page, prev = p.autoPrevStatus || (/^(sold|pending)$/i.test(p.status || '') ? '' : (p.status || ''));
     var patch = null;
@@ -29911,6 +29973,8 @@ async function loadDeals() {
       }
     } catch(mfErr){ console.log('member backfill:', mfErr.message); }
     _dealsLoaded = true;
+    // Deals with no photo yet take one from their landing page or Offer Manager listing (once per session).
+    setTimeout(function(){ if (typeof _homeBackfill === 'function') _homeBackfill(); }, 2000);
   } catch(e) { console.log('loadDeals error:', e.message); }
 }
 window.loadDeals = loadDeals;
@@ -34544,14 +34608,20 @@ function renderDealCards(deals) {
       +'<div style="font-size:11px;font-weight:600;color:#fff;background:rgba(255,255,255,0.2);border:1px solid rgba(255,255,255,0.4);border-radius:6px;padding:3px 8px;">'+autoStatus+'</div>'
       +'</div>'
       +'</div>'
-      +( (deal.dealType==='seller' && hasAddr && !deal.offerListingId) ?
+      // Seller listing: links to its Offer Manager listing and landing page, and one button to set up whatever's missing.
+      +( (deal.dealType==='seller' && hasAddr && (!deal.offerListingId || !deal.landingPageId)) ?
         '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:8px 14px;background:var(--surface2);border-bottom:1px solid var(--border);">'
-        +'<span style="font-size:12px;color:var(--text2);min-width:0;overflow:hidden;text-overflow:ellipsis;">\uD83D\uDCCB Not in Offer Manager yet</span>'
-        +'<button class="btn btn-sm btn-g" style="font-size:11px;flex-shrink:0;" onclick="_goLiveByDeal(\'' + deal.id + '\')">Set up offers</button>'
+        +'<span style="font-size:12px;color:var(--text2);min-width:0;overflow:hidden;text-overflow:ellipsis;">'
+          +(deal.offerListingId ? '\uD83D\uDCCB <span onclick="gsGoOffers()" style="color:var(--green-dk);cursor:pointer;text-decoration:underline;">Offers</span> \u00B7 no landing page yet'
+            : deal.landingPageId ? '\uD83C\uDFE1 <span onclick="_goLpOpen(\'' + deal.landingPageId + '\')" style="color:var(--green-dk);cursor:pointer;text-decoration:underline;">Landing page</span> \u00B7 not in Offer Manager yet'
+            : '\uD83C\uDFE1 Listing not set up yet')
+        +'</span>'
+        +'<button class="btn btn-sm btn-g" style="font-size:11px;flex-shrink:0;" onclick="_goLiveByDeal(\'' + deal.id + '\')">\uD83C\uDFE1 Set up this listing</button>'
         +'</div>' : '')
-      +( (deal.dealType==='seller' && deal.offerListingId) ?
+      +( (deal.dealType==='seller' && deal.offerListingId && deal.landingPageId) ?
         '<div style="padding:7px 14px;background:var(--surface2);border-bottom:1px solid var(--border);font-size:11.5px;color:var(--text3);">'
-        +'\uD83D\uDCCB <span onclick="gsGoOffers()" style="color:var(--green-dk);cursor:pointer;text-decoration:underline;">Open in Offer Manager</span>'
+        +'\uD83D\uDCCB <span onclick="gsGoOffers()" style="color:var(--green-dk);cursor:pointer;text-decoration:underline;">Offers</span> \u00B7 '
+        +'\uD83C\uDFE1 <span onclick="_goLpOpen(\'' + deal.landingPageId + '\')" style="color:var(--green-dk);cursor:pointer;text-decoration:underline;">Landing page</span>'
         +'</div>' : '')
       +( (deal.dealType!=='seller' && hasAddr && autoStatus==='Pipeline' && deal.offerStatus!=='accepted') ?
         '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:8px 14px;background:#FEF9C3;border-bottom:1px solid #FDE047;">'
