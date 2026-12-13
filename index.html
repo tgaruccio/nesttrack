@@ -39554,6 +39554,7 @@ function _ibRowHtml(e){
     + '<div onclick="ibShow(\'' + e.id + '\')" style="flex:1;min-width:0;cursor:pointer;">'
     +   '<div style="display:flex;gap:8px;align-items:center;min-width:0;"><span style="font-size:13px;' + bold + 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + _calEsc(e.fromName || e.from) + '</span>'
     +   (e.needsReply && !e.done ? '<span style="font-size:10.5px;background:#FEE2E2;color:#B91C1C;border-radius:10px;padding:1px 7px;white-space:nowrap;">Needs reply</span>' : '')
+    +   (e.draft && !e.done ? '<span style="font-size:10.5px;background:var(--green-lt);color:var(--green-dk);border-radius:10px;padding:1px 7px;white-space:nowrap;">✍️ Draft ready</span>' : '')
     +   (e.tagBy === 'ai' ? '<span style="font-size:10px;color:var(--text3);">AI</span>' : '')
     +   (e.atts && e.atts.length ? '<span style="font-size:11px;color:var(--text3);">📎' + e.atts.length + '</span>' : '')
     +   '<span style="margin-left:auto;font-size:11px;color:var(--text3);flex-shrink:0;">' + _ibWhen(e.date) + '</span></div>'
@@ -39568,8 +39569,67 @@ function _ibRowHtml(e){
     +   '<button onclick="event.stopPropagation();ibMark(\'' + e.id + '\',\'done\')" title="' + (e.done ? 'Mark not done' : 'Done') + '" style="' + ico + '">' + (e.done ? '↺' : '✓') + '</button>'
     +   '<button onclick="event.stopPropagation();ibQuickDelete(\'' + e.id + '\')" title="Delete" style="' + ico + 'color:#B91C1C;">🗑</button>'
     + '</div>'
+    + _ibDraftHtml(e)
     + '<div id="ib-det-' + e.id + '"></div></div>';
 }
+// The AI's reply sits under the email, indented with an arrow: Send opens it in Gmail ready to go.
+var _ibEditing = {};
+function _ibDraftHtml(e){
+  if (!e.draft && !_ibEditing[e.id]) return '';
+  var b = 'class="btn btn-sm" style="margin:0;"';
+  var body = _ibEditing[e.id]
+    ? '<textarea id="ib-dr-' + e.id + '" style="width:100%;box-sizing:border-box;min-height:120px;font-size:14px;line-height:1.6;padding:8px 10px;border:1px solid var(--green-md);border-radius:8px;font-family:inherit;">' + _calEsc(e.draft || '') + '</textarea>'
+      + '<div style="display:flex;gap:6px;margin-top:8px;"><button class="btn btn-sm btn-g" style="margin:0;" onclick="ibDraftSave(\'' + e.id + '\')">Save</button><button ' + b + ' onclick="delete _ibEditing[\'' + e.id + '\'];ibRender();">Cancel</button></div>'
+    : '<div style="font-size:14px;line-height:1.6;white-space:pre-wrap;word-break:break-word;color:var(--text);">' + _calEsc(e.draft) + '</div>'
+      + '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px;align-items:center;">'
+      + '<button class="btn btn-sm btn-g" style="margin:0;" onclick="ibDraftSend(\'' + e.id + '\')">Send ↗</button>'
+      + '<button ' + b + ' onclick="_ibEditing[\'' + e.id + '\']=1;ibRender();">Edit</button>'
+      + (e.draftOpened && !e.done ? '<button ' + b + ' onclick="ibReplied(\'' + e.id + '\')">✓ Mark replied</button>' : '')
+      + '<span style="flex:1;"></span><button onclick="ibDraftDiscard(\'' + e.id + '\')" title="Throw this draft away" style="background:none;border:none;color:var(--text3);font-size:12px;cursor:pointer;">Discard</button></div>';
+  return '<div style="display:flex;gap:8px;align-items:flex-start;padding:0 16px 14px 26px;">'
+    + '<span style="color:var(--green-dk);font-size:18px;line-height:1;margin-top:8px;">↳</span>'
+    + '<div style="flex:1;min-width:0;background:var(--green-lt);border-left:3px solid var(--green-md);border-radius:8px;padding:10px 14px;">'
+    + '<div style="font-size:11.5px;font-weight:700;color:var(--green-dk);margin-bottom:6px;">✍️ Your reply · draft' + (e.draftInMail ? ' <span style="font-weight:400;color:var(--text3);">· also saved in your email</span>' : '') + (e.draftOpened ? ' <span style="font-weight:400;color:var(--text3);">· opened to send</span>' : '') + '</div>'
+    + body + '</div></div>';
+}
+function ibDraftSend(id){
+  var e = Object.assign({}, _ib.full[id] || {}, _ibFind(id) || {});
+  var link = e.link || (e.msgId && /@/.test(e.msgId) ? 'https://mail.google.com/mail/u/0/#search/rfc822msgid%3A' + encodeURIComponent(e.msgId) : '');
+  var subj = /^re:/i.test(e.subject || '') ? e.subject : 'Re: ' + (e.subject || '');
+  var url;
+  if (e.draftInMail && link) url = link;                                  // the draft is already waiting in that thread
+  else if (/mail\.google\.com/.test(link) || (!link && e.source === 'ai'))
+    url = 'https://mail.google.com/mail/?view=cm&fs=1&to=' + encodeURIComponent(e.from) + '&su=' + encodeURIComponent(subj) + '&body=' + encodeURIComponent(e.draft || '');
+  else url = 'mailto:' + encodeURIComponent(e.from) + '?subject=' + encodeURIComponent(subj) + '&body=' + encodeURIComponent(e.draft || '');
+  try { navigator.clipboard.writeText(e.draft || '').catch(function(){}); } catch(x){}
+  try { window.open(url, '_blank'); } catch(x){ location.href = url; }
+  _ibPatchLocal(id, { draftOpened:true });
+  _socialApi('/api/v1/inbox','POST',{ action:'mark', id:id, draftOpened:true }).catch(function(){});
+  ibRender();
+  try { _socToast(e.draftInMail ? 'Your draft is waiting in that email. Press Send there.' : 'Opened with your reply filled in. Press Send there. (It’s also copied.)'); } catch(x){}
+}
+window.ibDraftSend = ibDraftSend;
+async function ibDraftSave(id){
+  var t = (document.getElementById('ib-dr-' + id) || {}).value || '';
+  try { await _socialApi('/api/v1/inbox','POST',{ action:'mark', id:id, draft:t }); } catch(x){ alert(x.message || 'Could not save.'); return; }
+  _ibPatchLocal(id, { draft:t, draftInMail:false }); delete _ibEditing[id]; ibRender();
+}
+window.ibDraftSave = ibDraftSave;
+async function ibDraftDiscard(id){
+  try { await _socialApi('/api/v1/inbox','POST',{ action:'mark', id:id, draft:'' }); } catch(x){ return; }
+  _ibPatchLocal(id, { draft:'', draftInMail:false, draftOpened:false }); ibRender();
+}
+window.ibDraftDiscard = ibDraftDiscard;
+async function ibReplied(id){
+  try { await _socialApi('/api/v1/inbox','POST',{ action:'mark', id:id, done:true, needsReply:false }); } catch(x){ alert(x.message); return; }
+  _ibPatchLocal(id, { done:true, needsReply:false }); ibRender();
+}
+window.ibReplied = ibReplied;
+function ibDraftWithAi(id){
+  var e = Object.assign({}, _ib.full[id] || {}, _ibFind(id) || {});
+  aiOpenChat('Draft a reply to this email in my NestTrack inbox (email id ' + id + ', from ' + (e.fromName || e.from) + ', subject "' + (e.subject || '') + '"). Call get_email for the full text and use what NestTrack knows about the deal. Write it in my voice, short and specific. If you can create the draft in my Gmail or Outlook in that same thread, do that too. Then call draft_reply with the text (in_mail_draft true if it is also in my email). Do not send it.');
+}
+window.ibDraftWithAi = ibDraftWithAi;
 // Delete at once, with 5 seconds to undo.
 var _ibUndo = null;
 function ibQuickDelete(id){
@@ -39663,6 +39723,7 @@ async function ibShow(id, keep){
     + (atts ? '<div style="display:flex;flex-direction:column;gap:8px;">' + atts + '</div>' : '')
     + '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">'
     +   (gmail ? '<a class="btn btn-sm" href="' + _calEsc(gmail) + '" target="_blank" rel="noopener" style="margin:0;">' + (/outlook/.test(gmail) ? 'Open in Outlook' : 'Open in Gmail') + '</a>' : '')
+    +   (!e.draft && aiApp() ? '<button ' + btn + ' onclick="ibDraftWithAi(\'' + e.id + '\')">✍️ Draft a reply</button>' : '')
     +   '<button ' + btn + ' onclick="ibTodo(\'' + e.id + '\',this)">Add to to-do</button>'
     +   '<button ' + btn + ' onclick="ibMark(\'' + e.id + '\',\'needsReply\')">' + (e.needsReply ? 'Doesn’t need a reply' : 'Needs reply') + '</button>'
     +   '<span style="flex:1;"></span>'
