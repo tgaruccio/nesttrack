@@ -38925,20 +38925,91 @@ function aiApp(){ var p = _ai.st && _ai.st.preferred; return (p && aiHas(p)) ? p
 function aiName(app){ return (AI_DIR[app || aiApp()] || {}).name || 'AI'; }
 window.aiApp = aiApp; window.aiName = aiName; window.aiHas = aiHas;
 // "Write it with {AI}" → "Write it with ChatGPT", or the not-connected wording.
-function aiLabel(tpl, need){
-  var app = need === 'claude' ? (aiHas('claude') ? 'claude' : '') : aiApp();
+// ── Which AI a button uses ──
+// With more than one AI connected, every AI button gets a small ▾ beside it to pick which one
+// that button opens. The pick is remembered per kind of button (website writing, planner,
+// wraps, inbox…), so ChatGPT can plan the month while Claude drafts the emails.
+var _aiPick = (function(){ try { return JSON.parse(localStorage.getItem('nt_ai_pick') || '{}') || {}; } catch(e){ return {}; } })();
+function _aiKeyOf(el){ return el.getAttribute('data-ai-key') || String(el.getAttribute('data-ai') || '').replace(/\d+/g, '#').replace(/\{AI\}/g, '').trim(); }
+function aiAppFor(key){ var p = key && _aiPick[key]; return (p && aiHas(p)) ? p : aiApp(); }
+window.aiAppFor = aiAppFor;
+function aiLabel(tpl, need, key){
+  var app = need === 'claude' ? (aiHas('claude') ? 'claude' : '') : aiAppFor(key);
   if (!app) return need === 'claude' ? '✨ Connect Claude to edit videos' : '✨ Connect your AI';
   return String(tpl).replace(/\{AI\}/g, AI_DIR[app].name);
 }
 window.aiLabel = aiLabel;
 function aiRelabel(){
-  document.querySelectorAll('[data-ai]').forEach(function(el){ el.textContent = aiLabel(el.getAttribute('data-ai'), el.getAttribute('data-ai-need')); });
+  var many = AI_APP_LIST.filter(aiHas).length > 1;
+  document.querySelectorAll('[data-ai]').forEach(function(el){
+    el.textContent = aiLabel(el.getAttribute('data-ai'), el.getAttribute('data-ai-need'), _aiKeyOf(el));
+    _aiSplit(el, many);
+  });
   document.querySelectorAll('[data-ai-show]').forEach(function(el){
     var want = el.getAttribute('data-ai-show');   // 'on' = only when an AI is connected, 'off' = only when not
     el.style.display = ((want === 'on') === !!aiApp()) ? '' : 'none';
   });
 }
 window.aiRelabel = aiRelabel;
+function _aiSplit(el, many){
+  if (!/^(BUTTON|A)$/.test(el.tagName) || el.getAttribute('data-ai-need') === 'claude') return;
+  var nx = el.nextElementSibling, has = nx && nx.classList && nx.classList.contains('ai-split');
+  if (!many) { if (has) nx.remove(); el.style.borderTopRightRadius = el.style.borderBottomRightRadius = ''; return; }
+  if (!has) {
+    nx = document.createElement('button');
+    nx.type = 'button'; nx.className = (el.className || '') + ' ai-split'; nx.textContent = '▾';
+    nx.setAttribute('aria-label', 'Choose which AI'); nx.title = 'Choose which AI';
+    nx.setAttribute('style', (el.getAttribute('style') || '') + ';margin-left:-1px;padding-left:8px;padding-right:8px;min-width:0;width:auto;border-top-left-radius:0;border-bottom-left-radius:0;border-left:1px solid rgba(255,255,255,.35);');
+    nx.onclick = function(ev){ ev.preventDefault(); ev.stopPropagation(); _aiPickMenu(el, nx); };
+    el.parentNode.insertBefore(nx, el.nextSibling);
+    el.style.borderTopRightRadius = '0'; el.style.borderBottomRightRadius = '0';
+  }
+  nx.style.display = el.style.display === 'none' ? 'none' : '';
+  if (nx.disabled !== el.disabled) nx.disabled = el.disabled;
+}
+function _aiPickMenu(el, arrow){
+  var old = document.getElementById('ai-pick-menu'); if (old) { old.remove(); if (old._for === el) return; }
+  var key = _aiKeyOf(el), cur = aiAppFor(key);
+  var m = document.createElement('div'); m.id = 'ai-pick-menu'; m._for = el;
+  var r = arrow.getBoundingClientRect();
+  m.style.cssText = 'position:fixed;z-index:10080;background:var(--surface);border:1px solid var(--border);border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.18);padding:6px;min-width:170px;font-size:13.5px;'
+    + 'top:' + Math.min(window.innerHeight - 160, r.bottom + 4) + 'px;left:' + Math.max(8, Math.min(window.innerWidth - 186, r.right - 170)) + 'px;';
+  m.innerHTML = '<div style="font-size:11px;color:var(--text3);padding:4px 8px 6px;">Use for this:</div>' + AI_APP_LIST.filter(aiHas).map(function(a){
+    return '<div data-app="' + a + '" style="padding:8px 10px;border-radius:7px;cursor:pointer;display:flex;justify-content:space-between;gap:10px;' + (a === cur ? 'font-weight:700;background:var(--surface2);' : '') + '">' + aiName(a) + (a === 'grok' ? ' Bot' : '') + '<span>' + (a === cur ? '✓' : '') + '</span></div>';
+  }).join('');
+  m.addEventListener('click', function(ev){
+    var d = ev.target.closest('[data-app]'); if (!d) return;
+    _aiPick[key] = d.getAttribute('data-app');
+    try { localStorage.setItem('nt_ai_pick', JSON.stringify(_aiPick)); } catch(e){}
+    m.remove(); aiRelabel();
+    try { if (typeof wrapsRender === 'function' && key === 'wraps') wrapsRender(false); } catch(e){}
+  });
+  document.body.appendChild(m);
+  setTimeout(function(){ document.addEventListener('click', function off(e){ if (!m.contains(e.target)) { m.remove(); document.removeEventListener('click', off, true); } }, true); }, 0);
+}
+// The button pressed says which AI to open; aiOpenChat picks that up.
+var _aiOnce = null;
+// AI buttons drawn later (cards, inbox rows, the planner) get their label and ▾ as they appear.
+(function(){
+  if (typeof MutationObserver === 'undefined') return;
+  var t = null;
+  new MutationObserver(function(muts){
+    for (var i = 0; i < muts.length; i++) {
+      var a = muts[i].addedNodes;
+      for (var j = 0; j < a.length; j++) {
+        var n = a[j];
+        if (n.nodeType === 1 && !(n.classList && n.classList.contains('ai-split')) && (n.hasAttribute('data-ai') || (n.querySelector && n.querySelector('[data-ai]')))) {
+          clearTimeout(t); t = setTimeout(function(){ try { if (typeof _ai !== 'undefined' && _ai.st) aiRelabel(); } catch(e){} }, 60); return;
+        }
+      }
+    }
+  }).observe(document.documentElement, { childList: true, subtree: true });
+})();
+document.addEventListener('click', function(ev){
+  var el = ev.target && ev.target.closest && ev.target.closest('[data-ai]');
+  if (!el || el.classList.contains('ai-split')) return;
+  _aiOnce = { app: aiAppFor(_aiKeyOf(el)), at: Date.now() };
+}, true);
 
 // Opens the agent's assistant with the request written. The tab is opened inside the tap (a
 // browser blocks one opened after waiting); with nothing connected it closes and the connect
@@ -38948,7 +39019,8 @@ async function aiOpenChat(text, opts){
   var w = opts.win || null;
   if (!w) { try { w = window.open('about:blank','_blank'); } catch(e){} }
   await aiStatus();
-  var app = opts.need === 'claude' ? (aiHas('claude') ? 'claude' : '') : aiApp();
+  var once = (_aiOnce && Date.now() - _aiOnce.at < 8000) ? _aiOnce.app : ''; _aiOnce = null;
+  var app = opts.need === 'claude' ? (aiHas('claude') ? 'claude' : '') : ((opts.app && aiHas(opts.app)) ? opts.app : ((once && aiHas(once)) ? once : aiApp()));
   if (!app) { try { if (w) w.close(); } catch(e){} aiConnectPanel(opts.need); return ''; }
   if (AI_DIR[app].copyOnly) { try { if (w) w.close(); } catch(e){} aiCopyFor(app, text); return app; }
   try { if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).catch(function(){}); } catch(e){}
@@ -39256,7 +39328,7 @@ async function wrapsRender(fetch){
   var body = document.getElementById('intg-wraps-body'); if (!body) return;
   if (fetch || !_ai.st) { body.innerHTML = '<div style="font-size:12.5px;color:var(--text3);padding:6px 0;">Checking…</div>'; await aiStatus(true); try { await calStatus(true); } catch(e){} }
   _wrapsDot();
-  var app = aiApp();
+  var app = aiAppFor('wraps');
   if (!app) {
     body.innerHTML = '<div style="font-size:12.5px;color:var(--text2);line-height:1.55;margin-bottom:8px;">Daily wraps are written by your AI. Connect Claude, ChatGPT or Grok first.</div>'
       + '<button class="btn btn-sm btn-g" onclick="aiConnectPanel()">Connect your AI</button>';
@@ -39273,7 +39345,7 @@ async function wrapsRender(fetch){
     + '<div style="font-size:12px;color:var(--text2);margin:8px 0;">NestTrack deals, to-dos, follow-ups and appointments are always included. Calendar: '
     + (calOn ? '<span style="color:var(--green-dk);">✓ connected</span>' : 'not connected (<a href="#" onclick="var c=document.getElementById(\'intg-cal\');if(c){c.open=true;c.scrollIntoView({behavior:\'smooth\',block:\'center\'});}return false;">connect it</a>)') + '.</div>'
     + '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px;">'
-    +   '<button class="btn btn-sm btn-g" onclick="wrapsSetup()">' + (w.on ? 'Set up again in ' : 'Set up in ') + name + '</button>'
+    +   '<button class="btn btn-sm btn-g" onclick="wrapsSetup()" data-ai-key="wraps" data-ai="' + (w.on ? 'Set up again in {AI}' : 'Set up in {AI}') + '">' + (w.on ? 'Set up again in ' : 'Set up in ') + _calEsc(aiName(aiAppFor('wraps'))) + '</button>'
     +   (w.on ? '<button class="btn btn-sm" onclick="wrapsOff(this)">Turn off</button>' : '')
     + '</div>'
     + '<div style="font-size:11.5px;color:var(--text3);line-height:1.55;margin-top:8px;">' + name + ' makes the schedule. '
@@ -39306,12 +39378,12 @@ function _wrapsPrompt(w){
 async function wrapsSetup(quick){
   var w = quick ? _wrapsOf() : _wrapsForm();
   if (!w.am && !w.pm) { alert('Tick the morning wrap, the afternoon wrap, or both.'); return; }
-  var win = null, app = aiApp();
+  var win = null, app = aiAppFor('wraps');
   if (app && !(AI_DIR[app] && AI_DIR[app].copyOnly)) { try { win = window.open('about:blank','_blank'); } catch(e){} }
   try { var r = await _socialApi('/api/v1/ai/wraps','POST',{ on:true, am:w.am, pm:w.pm, src:w.src }); if (_ai.st) _ai.st.wraps = r.wraps; }
   catch(e){ try { if (win) win.close(); } catch(e2){} alert(e.message || 'Could not save your wrap settings.'); return; }
   try { var ov = document.getElementById('ai-connect-ov'); if (ov) ov.remove(); } catch(e){}
-  await aiOpenChat(_wrapsPrompt(w), { win: win });
+  await aiOpenChat(_wrapsPrompt(w), { win: win, app: app });
   wrapsRender(false); aiRenderCard(false);
 }
 window.wrapsSetup = wrapsSetup;
@@ -39514,7 +39586,7 @@ function _ibConnectHtml(){
   var wr = _ai.st && _ai.st.wraps && _ai.st.wraps.on;
   return '<div class="card" style="gap:12px;border:1.5px solid var(--green-md);">' + head
     + row(1, false, step1)
-    + row(2, false, '<button class="btn btn-g" onclick="ibSortWithAi()" style="margin:0;">✨ Bring in my email now</button><span style="font-size:12px;color:var(--text3);">' + _calEsc(name) + ' opens with the request written. Press send. Your work emails show up here, tagged to their deals.</span>')
+    + row(2, false, '<button class="btn btn-g" onclick="ibSortWithAi()" data-ai-key="inbox" data-ai="✨ Bring in my email with {AI}" style="margin:0;">✨ Bring in my email now</button><span style="font-size:12px;color:var(--text3);">' + _calEsc(name) + ' opens with the request written. Press send. Your work emails show up here, tagged to their deals.</span>')
     + '<div style="font-size:12px;color:var(--text2);">' + (wr ? '✓ After this, your daily wraps bring new email in every morning and afternoon.' : 'Turn on <a href="#" onclick="go(\'profile\',document.querySelector(\'[data-pg=profile]\'));return false;">daily wraps</a> and new email comes in every morning and afternoon on its own.') + '</div>'
     + '<div style="font-size:11.5px;color:var(--text3);border-top:1px solid var(--border);padding-top:8px;">Want email here the second it arrives? <a href="#" onclick="ibUseForwarding();return false;">Forward it instead</a> (takes a few minutes in your email settings).</div>'
     + (_ib.emails.length ? '<div><a href="#" onclick="_ib.setupOpen=false;ibRender();return false;" style="font-size:12px;">Close</a></div>' : '')
@@ -40065,7 +40137,7 @@ async function ibShow(id, keep){
     + (atts ? '<div style="display:flex;flex-direction:column;gap:8px;">' + atts + '</div>' : '')
     + '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">'
     +   (gmail ? '<a class="btn btn-sm" href="' + _calEsc(gmail) + '" target="_blank" rel="noopener" style="margin:0;">' + (/outlook/.test(gmail) ? 'Open in Outlook' : 'Open in Gmail') + '</a>' : '')
-    +   (!e.draft && aiApp() ? '<button ' + btn + ' onclick="ibDraftWithAi(\'' + e.id + '\')">✍️ Draft a reply</button>' : '')
+    +   (!e.draft && aiApp() ? '<button ' + btn + ' onclick="ibDraftWithAi(\'' + e.id + '\')" data-ai-key="reply" data-ai="✍️ Draft a reply with {AI}">✍️ Draft a reply</button>' : '')
     +   '<button ' + btn + ' onclick="ibTodo(\'' + e.id + '\',this)">Add to to-do</button>'
     +   '<button ' + btn + ' onclick="ibMark(\'' + e.id + '\',\'needsReply\')">' + (e.needsReply ? 'Doesn’t need a reply' : 'Needs reply') + '</button>'
     +   '<span style="flex:1;"></span>'
