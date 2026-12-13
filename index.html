@@ -39285,7 +39285,6 @@ function _ibSize(n){ n = Number(n)||0; return n > 1048576 ? (n/1048576).toFixed(
 // What the server matches incoming email against: each open deal's people, street and MLS number.
 var _ibIdxSig = '';
 async function ibSyncIndex(force){
-  if (!force && !_ibOn()) return;
   try {
     var deals = _ibDeals().map(function(d){
       var emails = (d.parties||[]).map(function(p){ return String(p.email||'').trim().toLowerCase(); });
@@ -39310,9 +39309,8 @@ async function ibOpen(force){
     try { _ib.addr = await _socialApi('/api/v1/inbox','POST',{ action:'address' }); }
     catch(e){ root.innerHTML = '<div class="card" style="font-size:13px;color:#B91C1C;">' + _calEsc(e.message || 'The inbox could not load.') + '</div>'; return; }
   }
-  if (!_ib.addr.address) { root.innerHTML = _ibSetupHtml(); return; }
   try { localStorage.setItem('nt_ib_on_' + _ibAid(), '1'); } catch(e){}
-  ibSyncIndex();
+  ibSyncIndex(true);
   if (!_ib.loaded || force) await ibLoad(false);
   ibRender();
 }
@@ -39435,6 +39433,37 @@ function _ibStepsHtml(){
     + '</div>';
 }
 function _ibGmailBanner(){ return ''; }
+// The easy way in: the agent's own AI reads their email (its Gmail/Outlook connector, already approved
+// by Google and Microsoft) and files the work emails here. Forwarding is the optional "instant" route.
+var IB_AI_MAIL = { claude:'https://claude.ai/settings/connectors', chatgpt:'https://chatgpt.com/#settings/Connectors' };
+function ibGrokGmail(btn){ try { navigator.clipboard.writeText('Add the Gmail plugin'); } catch(e){} if (btn) btn.textContent = '✓ Copied — paste it in Grok Bot'; }
+window.ibGrokGmail = ibGrokGmail;
+function _ibConnectHtml(){
+  var app = aiApp(), name = app ? aiName(app) : '';
+  var dot = function(n, on){ return '<span style="flex-shrink:0;width:22px;height:22px;border-radius:50%;background:' + (on ? 'var(--green)' : 'var(--surface2)') + ';color:' + (on ? '#fff' : 'var(--text)') + ';border:1px solid ' + (on ? 'var(--green)' : 'var(--border)') + ';display:inline-flex;align-items:center;justify-content:center;font-size:11.5px;font-weight:700;">' + n + '</span>'; };
+  var row = function(n, on, body){ return '<div style="display:flex;gap:10px;align-items:flex-start;">' + dot(n, on) + '<div style="font-size:13px;line-height:1.55;display:flex;flex-direction:column;gap:5px;align-items:flex-start;">' + body + '</div></div>'; };
+  var head = '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;"><div style="font-size:15px;font-weight:700;">Bring your email in</div><span style="font-size:11.5px;color:var(--text3);">two clicks · no settings to change</span></div>';
+  if (!app) return '<div class="card" style="gap:12px;border:1.5px solid var(--green-md);">' + head
+    + '<div style="font-size:13px;color:var(--text2);line-height:1.55;">Your AI (Claude, ChatGPT or Grok) reads your email and files your work emails here, tagged to their deals. Connect it first.</div>'
+    + '<div><button class="btn btn-g" onclick="aiConnectPanel()" style="margin:0;">Connect your AI</button></div></div>';
+  var step1 = app === 'grok'
+    ? 'In Grok Bot, turn on Gmail: <button class="btn btn-sm btn-g" onclick="ibGrokGmail(this)" style="margin:0;">Copy “Add the Gmail plugin”</button><span style="font-size:12px;color:var(--text3);">Paste it in Grok Bot and allow it.</span>'
+    : 'Let ' + _calEsc(name) + ' read your email: <a class="btn btn-sm btn-g" href="' + IB_AI_MAIL[app] + '" target="_blank" rel="noopener" style="margin:0;">Turn on Gmail in ' + _calEsc(name) + ' ↗</a><span style="font-size:12px;color:var(--text3);">Find <b>Gmail</b> (or <b>Outlook</b>) → Connect → Allow. Already on? Skip this.</span>';
+  var wr = _ai.st && _ai.st.wraps && _ai.st.wraps.on;
+  return '<div class="card" style="gap:12px;border:1.5px solid var(--green-md);">' + head
+    + row(1, false, step1)
+    + row(2, false, '<button class="btn btn-g" onclick="ibSortWithAi()" style="margin:0;">✨ Bring in my email now</button><span style="font-size:12px;color:var(--text3);">' + _calEsc(name) + ' opens with the request written. Press send. Your work emails show up here, tagged to their deals.</span>')
+    + '<div style="font-size:12px;color:var(--text2);">' + (wr ? '✓ After this, your daily wraps bring new email in every morning and afternoon.' : 'Turn on <a href="#" onclick="go(\'profile\',document.querySelector(\'[data-pg=profile]\'));return false;">daily wraps</a> and new email comes in every morning and afternoon on its own.') + '</div>'
+    + '<div style="font-size:11.5px;color:var(--text3);border-top:1px solid var(--border);padding-top:8px;">Want email here the second it arrives? <a href="#" onclick="ibUseForwarding();return false;">Forward it instead</a> (takes a few minutes in your email settings).</div>'
+    + (_ib.emails.length ? '<div><a href="#" onclick="_ib.setupOpen=false;ibRender();return false;" style="font-size:12px;">Close</a></div>' : '')
+    + '</div>';
+}
+async function ibUseForwarding(){
+  _ib.fwd = true;
+  if (!_ib.addr.address) { try { _ib.addr = await _socialApi('/api/v1/inbox','POST',{ action:'address', create:true }); } catch(e){ alert(e.message); _ib.fwd = false; return; } }
+  ibRender();
+}
+window.ibUseForwarding = ibUseForwarding;
 function ibFilter(f){ _ib.filter = f; ibRender(); }
 window.ibFilter = ibFilter;
 function _ibVisible(){
@@ -39449,7 +39478,7 @@ function _ibVisible(){
   });
 }
 function ibRender(){
-  var root = document.getElementById('ib-root'); if (!root || !_ib.addr || !_ib.addr.address) return;
+  var root = document.getElementById('ib-root'); if (!root || !_ib.addr) return;
   var all = _ib.emails, cnt = function(fn){ return all.filter(fn).length; };
   var chips = [['all','All', cnt(function(e){ return !e.bulk; })], ['deals','Deals', cnt(function(e){ return !e.bulk && e.dealId; })],
                ['untagged','Untagged', cnt(function(e){ return !e.bulk && !e.dealId && !e.done; })], ['reply','Needs reply', cnt(function(e){ return !e.bulk && e.needsReply && !e.done; })],
@@ -39464,12 +39493,14 @@ function ibRender(){
   var list = _ibVisible();
   var rows = list.length ? list.map(_ibRowHtml).join('') : '<div style="font-size:13px;color:var(--text3);padding:18px 4px;text-align:center;">'
     + (all.length ? 'Nothing here.' : 'No email yet.') + '</div>';
-  var setupTop = !_ibWorking() || _ib.setupOpen;
-  root.innerHTML = '<div style="display:flex;flex-direction:column;gap:10px;">' + (setupTop ? _ibStepsHtml() : '') + head
+  var setupTop = _ib.fwd || (!_ib.emails.length && !_ib.addr.count) || _ib.setupOpen;
+  var top = !setupTop ? '' : (_ib.fwd ? (_ib.addr.address ? _ibStepsHtml() : _ibSetupHtml()) : _ibConnectHtml());
+  root.innerHTML = '<div style="display:flex;flex-direction:column;gap:10px;">' + top + head
     + '<div class="card" style="padding:0;overflow:hidden;">' + rows + '</div>'
     + (_ib.more ? '<div style="text-align:center;"><button class="btn btn-sm" onclick="ibMore(this)">Load older</button></div>' : '')
-    + (setupTop ? '' : _ibStepsHtml()) + '</div>';
-  if (!_ibWorking()) _ibPoll(!_ib.pollUntil);
+    + (!setupTop && _ib.addr.address ? _ibStepsHtml() : '')
+    + (!setupTop ? '<div style="font-size:12px;"><a href="#" onclick="_ib.setupOpen=true;_ib.fwd=false;ibRender();return false;">How email gets here</a></div>' : '') + '</div>';
+  if (_ib.fwd && _ib.addr.address && !_ibWorking()) _ibPoll(!_ib.pollUntil);
   if (_ib.openId) ibShow(_ib.openId, true);
 }
 function _ibTagHtml(e){
@@ -39520,13 +39551,14 @@ async function ibShow(id, keep){
     var can = a.url && !a.gone && !a.big;
     return '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 8px;border:1px solid var(--border);border-radius:8px;background:var(--surface);">'
       + '<span style="font-size:12.5px;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">📎 ' + (can ? '<a href="' + _calEsc(a.url) + '" target="_blank" rel="noopener">' + _calEsc(a.name) + '</a>' : _calEsc(a.name)) + ' <span style="color:var(--text3);font-size:11px;">' + _ibSize(a.size) + '</span></span>'
-      + (a.kept ? '<span style="font-size:11.5px;color:var(--green-dk);">✓ On the deal</span>'
+      + (a.inMail ? '<span style="font-size:11px;color:var(--text3);">In the email' + (gmail ? ' — <a href="' + _calEsc(gmail) + '" target="_blank" rel="noopener">open it</a>, download, then drop it in the deal' : '') + '</span>'
+        : a.kept ? '<span style="font-size:11.5px;color:var(--green-dk);">✓ On the deal</span>'
         : !can ? '<span style="font-size:11px;color:var(--text3);">' + (a.big ? 'Too large to hold. Open it in your email.' : 'No longer held (kept ' + 14 + ' days).') + '</span>'
         : !e.dealId ? '<span style="font-size:11px;color:var(--text3);">Pick a deal to add it</span>'
         : '<button ' + btn + ' onclick="ibAttach(\'' + e.id + '\',' + a.n + ',false,this)">Add to deal</button>' + (pdf ? '<button ' + btn + ' onclick="ibAttach(\'' + e.id + '\',' + a.n + ',true,this)">Add &amp; read contract</button>' : ''))
       + '</div>';
   }).join('');
-  var gmail = e.msgId ? 'https://mail.google.com/mail/u/0/#search/rfc822msgid%3A' + encodeURIComponent(e.msgId) : '';
+  var gmail = e.link || (e.msgId && /@/.test(e.msgId) ? 'https://mail.google.com/mail/u/0/#search/rfc822msgid%3A' + encodeURIComponent(e.msgId) : '');
   var reply = 'mailto:' + encodeURIComponent(e.from) + '?subject=' + encodeURIComponent(/^re:/i.test(e.subject) ? e.subject : 'Re: ' + e.subject);
   box.innerHTML = '<div style="padding:4px 12px 14px;display:flex;flex-direction:column;gap:10px;">'
     + '<div style="font-size:12px;color:var(--text2);line-height:1.5;"><b>' + _calEsc(e.fromName) + '</b> &lt;' + _calEsc(e.from) + '&gt; · ' + new Date(e.date).toLocaleString([], { month:'short', day:'numeric', hour:'numeric', minute:'2-digit' })
@@ -39538,11 +39570,12 @@ async function ibShow(id, keep){
       + (function(){ var dom = String(e.from).split('@')[1] || '', g = /title|escrow|abstract/i.test(dom) ? 'Title' : /mortgage|lend|loan|bank|credit|financ|home\s*loans/i.test(dom) ? 'Lender' : /inspect/i.test(dom) ? 'Inspector' : /law|legal|attorney/i.test(dom) ? 'Attorney' : /apprais/i.test(dom) ? 'Appraiser' : 'Other Agent';
           return ['Other Agent','Lender','Title','Inspector','Attorney','Appraiser','Client','Other'].map(function(r){ return '<option' + (r === g ? ' selected' : '') + '>' + r + '</option>'; }).join(''); })()
       + '</select><button ' + btn + ' onclick="ibAddParty(\'' + e.id + '\',this)">Add to deal</button></div>' : '')
+    + (e.source === 'ai' && e.summary ? '<div style="font-size:12.5px;background:var(--surface2);border-radius:8px;padding:8px 10px;line-height:1.5;"><b>✨ Summary:</b> ' + _calEsc(e.summary) + '</div>' : '')
     + '<div style="font-size:13px;line-height:1.55;white-space:pre-wrap;word-break:break-word;max-height:380px;overflow:auto;border:1px solid var(--border);border-radius:8px;padding:10px 12px;background:var(--surface);">' + _calEsc(e.text || e.snippet || '') + '</div>'
     + (atts ? '<div style="display:flex;flex-direction:column;gap:6px;">' + atts + '</div>' : '')
     + '<div style="display:flex;gap:6px;flex-wrap:wrap;">'
     +   '<a class="btn btn-sm btn-g" href="' + reply + '" style="margin:0;">Reply</a>'
-    +   (gmail ? '<a class="btn btn-sm" href="' + gmail + '" target="_blank" rel="noopener" style="margin:0;">Open in Gmail</a>' : '')
+    +   (gmail ? '<a class="btn btn-sm" href="' + _calEsc(gmail) + '" target="_blank" rel="noopener" style="margin:0;">' + (/outlook/.test(gmail) ? 'Open in Outlook' : 'Open in Gmail') + '</a>' : '')
     +   '<button ' + btn + ' onclick="ibTodo(\'' + e.id + '\',this)">Add to to-do</button>'
     +   '<button ' + btn + ' onclick="ibMark(\'' + e.id + '\',\'needsReply\')">' + (e.needsReply ? 'Doesn’t need a reply' : 'Needs reply') + '</button>'
     +   '<button ' + btn + ' onclick="ibMark(\'' + e.id + '\',\'done\')">' + (e.done ? 'Mark not done' : 'Mark done') + '</button>'
@@ -39636,7 +39669,7 @@ async function ibAttach(id, n, read, btn){
 }
 window.ibAttach = ibAttach;
 function ibSortWithAi(){
-  aiOpenChat('Sort my NestTrack inbox. Call get_inbox with show "untagged" (days 7). For each email that is clearly about one of my deals (see get_deals), call tag_email. Then look at get_inbox (days 3): for anything I need to reply to or act on, call mark_email with needs_reply true. Then tell me in a short list what needs my attention.');
+  aiOpenChat('Bring my work email into NestTrack. Using your Gmail (or Outlook) connector, read my email from the last 3 days. Skip newsletters, receipts, promotions and personal mail. For each email about my real estate business (clients, deals, showings, offers, lenders, title, inspections, other agents), call NestTrack\'s file_email with the sender, subject, received time, a one or two sentence summary, the text, the message id and link, attachment names, needs_reply, and deal_id when it is clearly about one of my deals (check get_deals first). Then call get_inbox with show "untagged" and tag_email any that clearly belong to a deal. Never send, reply to, move or delete anything in my email. If you can\'t read my email here, tell me how to connect Gmail or Outlook to you. Finish with a short list of what needs my attention.');
 }
 window.ibSortWithAi = ibSortWithAi;
 // Opens one email from anywhere (a deal's Comms & email tab, a to-do).
@@ -39653,13 +39686,11 @@ async function ibOpenEmail(id){
 window.ibOpenEmail = ibOpenEmail;
 // A deal's emails, in its Comms & email tab.
 function ibDealEmailsHtml(dealId, active){
-  if (!_ibOn()) return '<div style="font-size:11.5px;color:var(--text3);padding:6px 2px 8px;">✉️ See this deal’s emails here: set up your <a href="#" onclick="go(\'newsletter\',document.querySelector(\'[data-pg=newsletter]\'));nlSwitchView(\'inbox\');return false;">email inbox</a>.</div>';
   if (active && !_ib.dealCache[dealId]) setTimeout(function(){ ibDealEmailsLoad(dealId); }, 0);
   return '<div id="ib-deal-' + dealId + '">' + (_ib.dealCache[dealId] ? _ibDealListHtml(_ib.dealCache[dealId]) : '<div style="font-size:12px;color:var(--text3);padding:6px 2px;">Loading emails…</div>') + '</div>';
 }
 window.ibDealEmailsHtml = ibDealEmailsHtml;
 async function ibDealEmailsLoad(dealId){
-  if (!_ibOn()) return;
   try { _ib.dealCache[dealId] = (await _socialApi('/api/v1/inbox','POST',{ action:'list', dealId:dealId })).emails || []; } catch(e){ _ib.dealCache[dealId] = []; }
   var el = document.getElementById('ib-deal-' + dealId); if (el) el.innerHTML = _ibDealListHtml(_ib.dealCache[dealId]);
 }
@@ -39667,7 +39698,7 @@ window.ibDealEmailsLoad = ibDealEmailsLoad;
 function _ibDealListHtml(list){
   list = (list||[]).filter(function(e){ return !e.bulk; });
   var head = '<div style="display:flex;align-items:center;justify-content:space-between;padding:6px 0 4px;"><span style="font-size:12px;font-weight:600;color:var(--text2);">✉️ Email</span><span style="font-size:11px;background:var(--surface2);color:var(--text3);padding:2px 7px;border-radius:10px;">' + list.length + '</span></div>';
-  if (!list.length) return head + '<div style="font-size:12px;color:var(--text3);padding:2px 2px 10px;">No emails tagged to this deal yet.</div>';
+  if (!list.length) return head + '<div style="font-size:12px;color:var(--text3);padding:2px 2px 10px;">No emails on this deal yet. <a href="#" onclick="go(\'newsletter\',document.querySelector(\'[data-pg=newsletter]\'));nlSwitchView(\'inbox\');return false;">Bring your email in</a>.</div>';
   return head + list.slice(0, 50).map(function(e){
     return '<div onclick="ibOpenEmail(\'' + e.id + '\')" style="display:flex;gap:8px;padding:5px 0;border-bottom:1px solid var(--border);cursor:pointer;">'
       + '<div style="flex:1;min-width:0;"><div style="font-size:12px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + _calEsc(e.fromName || e.from) + (e.atts && e.atts.length ? ' <span style="font-weight:400;color:var(--text3);">📎' + e.atts.length + '</span>' : '') + (e.needsReply && !e.done ? ' <span style="font-size:10px;color:#B91C1C;">needs reply</span>' : '') + '</div>'
