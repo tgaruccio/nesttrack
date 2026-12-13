@@ -39290,13 +39290,14 @@ function aiRenderCard(fetch){
   if (!_ai.st) { targets.forEach(function(t){ t.innerHTML = '<div style="font-size:12.5px;color:var(--text3);padding:6px 0;">Checking…</div>'; }); return; }
   var connected = AI_APP_LIST.filter(aiHas);
   var row = function(app){
-    var c = _ai.st[app], d = AI_DIR[app];
+    var c = _ai.st[app], d = AI_DIR[app], added = !c && !!(_ai.st.added && _ai.st.added[app]);
     return '<div style="display:flex;align-items:center;gap:10px;padding:11px 12px;border:1px solid var(--border);border-radius:9px;background:var(--surface);margin-bottom:8px;">'
       + '<div style="flex:1;min-width:0;">'
       +   '<div style="font-size:13.5px;font-weight:600;">' + d.name + (app === 'claude' ? ' <span style="font-size:11px;font-weight:400;color:var(--text3);">· also edits your videos</span>' : '') + '</div>'
-      +   '<div style="font-size:11.5px;margin-top:2px;color:' + (c ? 'var(--green-dk)' : 'var(--text3)') + ';">' + (c ? '✓ Connected' + (_aiSince(c.since) ? ' since ' + _aiSince(c.since) : '') : 'Not connected') + '</div>'
+      +   '<div style="font-size:11.5px;margin-top:2px;color:' + (c ? 'var(--green-dk)' : 'var(--text3)') + ';">' + (c ? '✓ Connected' + (_aiSince(c.since) ? ' since ' + _aiSince(c.since) : '') : (added ? 'Disconnected — sign in again to reconnect' : 'Not connected')) + '</div>'
       + '</div>'
       + (c ? '<button class="btn btn-sm" onclick="aiDisconnect(\'' + app + '\', this)">Disconnect</button>'
+           : added ? '<button class="btn btn-sm btn-g" onclick="aiReconnect(\'' + app + '\')">Reconnect ' + d.name + '</button>'
            : (d.connect ? '<a class="btn btn-sm btn-g" href="' + d.connect + '" target="_blank" rel="noopener" onclick="_ai.waiting=1">Connect ' + d.name + '</a>'
                         : '<button class="btn btn-sm btn-g" onclick="_ai.waiting=1;var s=this.closest(\'.ai-row-wrap\').querySelector(\'.ai-steps\');s.style.display=s.style.display===\'none\'?\'\':\'none\';">Connect ' + d.name + '</button>'))
       + '</div>';
@@ -39334,6 +39335,20 @@ function aiRenderCard(fetch){
   if (typeof _aiAct !== 'undefined' && connected.length && document.getElementById('intg-aiact-body')) { if (_aiAct.open) aiActRender(!_aiAct.loaded); else if (!_aiAct.loaded) { _aiActLoad().then(function(){ var dt = document.getElementById('intg-dot-aiact'); if (dt) dt.textContent = _aiAct.items.length ? '· ' + _aiAct.items.length + ' recent' : ''; }).catch(function(){}); } else { var dt = document.getElementById('intg-dot-aiact'); if (dt) dt.textContent = _aiAct.items.length ? '· ' + _aiAct.items.length + ' recent' : ''; } }
 }
 window.aiRenderCard = aiRenderCard;
+// After a disconnect here, NestTrack is still added in that AI, which goes on believing it is
+// connected until it next tries to use it. So reconnecting sends it a small request: the request
+// fails to sign in, and the AI asks the agent to sign in again, which reconnects it.
+var AI_RECONNECT_MSG = 'Reconnect NestTrack: show me my NestTrack to-dos for today. If NestTrack asks me to sign in or connect, I will.';
+function aiReconnect(app){
+  var d = AI_DIR[app]; if (!d) return;
+  _ai.waiting = 1;
+  if (d.copyOnly) { aiCopyFor(app, AI_RECONNECT_MSG); return; }
+  try { if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(AI_RECONNECT_MSG).catch(function(){}); } catch(e){}
+  var w = null; try { w = window.open(d.chat + encodeURIComponent(AI_RECONNECT_MSG), '_blank'); } catch(e){}
+  try { _socToast('Send the message in ' + d.name + '. When it asks you to sign in to NestTrack, press Allow — then come back here.'); } catch(e){}
+  if (!w) { try { location.href = d.chat + encodeURIComponent(AI_RECONNECT_MSG); } catch(e){} }
+}
+window.aiReconnect = aiReconnect;
 // ── "Your AI is missing new tools" ──
 // The worker records which version of NestTrack's tool list each assistant last loaded. When
 // it's behind, the agent is told how to refresh it; the note goes away once their AI reloads.
