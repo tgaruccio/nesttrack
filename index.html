@@ -39355,37 +39355,86 @@ function _ibSetupHtml(){
     + '<div><button class="btn btn-g" onclick="ibCreate(this)">Get my inbox address</button></div>'
     + '</div>';
 }
+// Setup: pick your email, press one button (copies the address and opens the right settings page),
+// follow two short steps there. The status line updates by itself until the first email arrives.
+var IB_PROV = {
+  gmail:   { name:'Gmail', open:'https://mail.google.com/mail/u/0/#settings/fwdandpop', btn:'Copy address & open Gmail',
+             steps:['Click <b>Add a forwarding address</b>, paste (⌘V / Ctrl+V), then <b>Next → Proceed → OK</b>.',
+                    '__GMAIL__',
+                    'Reload Gmail, choose <b>Forward a copy of incoming mail to</b> your NestTrack address, keep Gmail’s copy, and press <b>Save Changes</b> at the bottom.'] },
+  outlook: { name:'Outlook', open:'https://outlook.live.com/mail/0/options/mail/forwarding', btn:'Copy address & open Outlook',
+             alt:{ label:'Work or brokerage Microsoft account? Open it here', url:'https://outlook.office.com/mail/options/mail/forwarding' },
+             steps:['Turn on <b>Enable forwarding</b> and paste (⌘V / Ctrl+V) into the box.', 'Tick <b>Keep a copy of forwarded messages</b>, then <b>Save</b>.'] },
+  icloud:  { name:'iCloud', open:'https://www.icloud.com/mail/', btn:'Copy address & open iCloud Mail',
+             steps:['Click ⚙️ (top of the mailbox list) → <b>Settings</b> → <b>Forwarding</b>.', 'Tick <b>Forward my email to</b>, paste (⌘V / Ctrl+V), and <b>Save</b>.'] },
+  other:   { name:'Other', open:'', btn:'Copy address',
+             steps:['In your email’s settings, find <b>Forwarding</b> and paste the address.', 'If your office blocks forwarding outside the company, add this address as <b>BCC</b> on deal emails instead.'] }
+};
+function _ibWorking(){ return !!(_ib.addr && _ib.addr.count > 0); }
+function ibProv(k){ _ib.prov = k; ibRender(); }
+window.ibProv = ibProv;
+function ibCopyOpen(btn){
+  var a = _ib.addr && _ib.addr.address, p = IB_PROV[_ib.prov || 'gmail'];
+  var w = null; if (p.open) { try { w = window.open(p.open, '_blank'); } catch(e){} }
+  try { navigator.clipboard.writeText(a).catch(function(){}); } catch(e){}
+  if (btn) { btn.textContent = '✓ Copied — now paste it' + (p.open ? ' in ' + p.name : ''); }
+  _ibPoll(true);
+}
+window.ibCopyOpen = ibCopyOpen;
+// While setting up, check every 8 seconds for Gmail's confirmation and the first email.
+function _ibPoll(start){
+  if (start) _ib.pollUntil = Date.now() + 15*60*1000;
+  if (_ib.pollT) return;
+  _ib.pollT = setInterval(async function(){
+    var view = document.getElementById('nl-inbox-view');
+    if (Date.now() > (_ib.pollUntil||0) || !view || view.style.display === 'none' || document.visibilityState !== 'visible') { clearInterval(_ib.pollT); _ib.pollT = null; return; }
+    try {
+      var a = await _socialApi('/api/v1/inbox','POST',{ action:'address' });
+      var changed = JSON.stringify([a.count, a.gmail]) !== JSON.stringify([_ib.addr.count, _ib.addr.gmail]);
+      _ib.addr = a;
+      if (changed) { if (a.count) { await ibLoad(false); clearInterval(_ib.pollT); _ib.pollT = null; try { _socToast('✓ Your email is connected.'); } catch(e){} } ibRender(); }
+    } catch(e){}
+  }, 8000);
+}
+function _ibGmailStep(){
+  var g = _ib.addr.gmail;
+  if (!g) return '<span style="color:var(--text3);">⏳ Gmail sends a confirmation to NestTrack. NestTrack confirms it for you — this line updates by itself.</span>';
+  if (_ibWorking() && _ib.addr.lastAt > g.at) return '<span style="color:var(--green-dk);">✓ Confirmed.</span>';
+  if (g.auto) return '<span style="color:var(--green-dk);">✓ NestTrack confirmed it for you.</span>';
+  return '<span>Gmail needs one more click: </span>'
+    + (g.link && /^https:\/\/mail(-settings)?\.google\.com\//.test(g.link) ? '<a class="btn btn-sm btn-g" href="' + _calEsc(g.link) + '" target="_blank" rel="noopener" style="margin:0 6px 0 0;">Confirm forwarding</a>' : '')
+    + (g.code ? '<span style="color:var(--text3);">or type code <b style="color:var(--text);letter-spacing:.04em;">' + _calEsc(g.code) + '</b> in Gmail</span>' : '');
+}
 function _ibStepsHtml(){
-  var a = _calEsc(_ib.addr.address), g = _ib.addr.gmail;
-  var li = 'margin:3px 0;';
-  return '<details id="ib-setup" ' + (_ib.setupOpen || !_ib.addr.count ? 'open' : '') + ' style="border:1px solid var(--border);border-radius:var(--r);padding:10px 12px;background:var(--surface);">'
-    + '<summary style="cursor:pointer;font-size:13px;font-weight:600;">Forwarding setup</summary>'
-    + '<div style="display:flex;gap:8px;align-items:center;margin:10px 0;flex-wrap:wrap;"><code style="font-size:12.5px;padding:6px 9px;border:1px solid var(--border);border-radius:7px;word-break:break-all;">' + a + '</code><button class="btn btn-sm" onclick="_ibCopyAddr(this)">Copy</button></div>'
-    + '<div style="font-size:12.5px;color:var(--text2);line-height:1.55;">'
-    + '<div style="font-weight:700;margin-top:6px;">Gmail (and Google Workspace)</div><ol style="margin:2px 0 0 18px;padding:0;">'
-    + '<li style="' + li + '">Gmail on a computer → ⚙️ → <b>See all settings</b> → <b>Forwarding and POP/IMAP</b>.</li>'
-    + '<li style="' + li + '"><b>Add a forwarding address</b> → paste the address above → Next → Proceed.</li>'
-    + '<li style="' + li + '">Gmail sends a confirmation here. It shows at the top of this page: press <b>Confirm forwarding</b>.</li>'
-    + '<li style="' + li + '">Back in Gmail, reload, choose <b>Forward a copy of incoming mail to</b> this address, keep Gmail’s copy in the inbox, <b>Save Changes</b>.</li></ol>'
-    + '<div style="font-weight:700;margin-top:8px;">Outlook / Microsoft 365</div><ol style="margin:2px 0 0 18px;padding:0;">'
-    + '<li style="' + li + '">outlook.com → ⚙️ → <b>Mail</b> → <b>Forwarding</b> → <b>Enable forwarding</b>.</li>'
-    + '<li style="' + li + '">Paste the address, tick <b>Keep a copy of forwarded messages</b>, <b>Save</b>.</li></ol>'
-    + '<div style="font-weight:700;margin-top:8px;">iCloud</div><ol style="margin:2px 0 0 18px;padding:0;">'
-    + '<li style="' + li + '">icloud.com/mail → ⚙️ → <b>Settings</b> → <b>Forwarding</b> → forward to the address above → Save.</li></ol>'
-    + '<div style="font-weight:700;margin-top:8px;">Brokerage or other email</div>'
-    + '<div style="' + li + '">Look for <b>Forwarding</b> in its settings. If your office blocks forwarding outside the company, BCC this address on deal emails instead.</div>'
-    + '</div></details>';
+  var a = _calEsc(_ib.addr.address);
+  if (_ibWorking() && !_ib.setupOpen) {
+    return '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;color:var(--text3);">'
+      + '<span style="color:var(--green-dk);">✓ Email connected</span><span>· forwarding to</span><code style="font-size:11.5px;">' + a + '</code>'
+      + '<button class="btn btn-sm" onclick="_ibCopyAddr(this)" style="margin:0;">Copy</button>'
+      + '<a href="#" onclick="_ib.setupOpen=true;ibRender();return false;">Connect another email</a></div>';
+  }
+  var k = _ib.prov || 'gmail', p = IB_PROV[k];
+  var tabs = Object.keys(IB_PROV).map(function(x){ var on = x === k;
+    return '<button onclick="ibProv(\'' + x + '\')" style="flex:1;min-width:70px;border:1px solid ' + (on ? 'var(--green-dk)' : 'var(--border)') + ';background:' + (on ? 'var(--green-lt)' : 'var(--surface)') + ';color:' + (on ? 'var(--green-dk)' : 'var(--text2)') + ';border-radius:8px;padding:7px 6px;font-size:12.5px;font-weight:600;cursor:pointer;">' + IB_PROV[x].name + '</button>'; }).join('');
+  var n = 2;
+  var steps = p.steps.map(function(t){
+    var body = t === '__GMAIL__' ? _ibGmailStep() : t;
+    return '<div style="display:flex;gap:10px;align-items:flex-start;"><span style="flex-shrink:0;width:22px;height:22px;border-radius:50%;background:var(--surface2);border:1px solid var(--border);display:inline-flex;align-items:center;justify-content:center;font-size:11.5px;font-weight:700;">' + (n++) + '</span><div style="font-size:13px;line-height:1.55;padding-top:1px;">' + body + '</div></div>';
+  }).join('');
+  var status = _ibWorking() ? '<div style="font-size:12.5px;color:var(--green-dk);font-weight:600;">✓ Working — email is arriving.</div>'
+    : '<div style="font-size:12px;color:var(--text3);">⏳ Waiting for your first email. When you’re done, send yourself a quick test email.</div>';
+  return '<div class="card" style="gap:12px;border:1.5px solid var(--green-md);">'
+    + '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;"><div style="font-size:15px;font-weight:700;">Connect your email</div><span style="font-size:11.5px;color:var(--text3);">one time · about 30 seconds</span></div>'
+    + '<div style="display:flex;gap:6px;flex-wrap:wrap;">' + tabs + '</div>'
+    + '<div style="display:flex;gap:10px;align-items:flex-start;"><span style="flex-shrink:0;width:22px;height:22px;border-radius:50%;background:var(--green);color:#fff;display:inline-flex;align-items:center;justify-content:center;font-size:11.5px;font-weight:700;">1</span>'
+    + '<div style="display:flex;flex-direction:column;gap:5px;"><button class="btn btn-g" onclick="ibCopyOpen(this)" style="margin:0;">' + p.btn + (p.open ? ' ↗' : '') + '</button>'
+    + '<span style="font-size:11px;color:var(--text3);word-break:break-all;">' + a + '</span>'
+    + (p.alt ? '<a href="' + p.alt.url + '" target="_blank" rel="noopener" onclick="try{navigator.clipboard.writeText(_ib.addr.address)}catch(e){};_ibPoll(true);" style="font-size:11.5px;">' + p.alt.label + '</a>' : '') + '</div></div>'
+    + steps + status
+    + (_ibWorking() ? '<div><a href="#" onclick="_ib.setupOpen=false;ibRender();return false;" style="font-size:12px;">Done</a></div>' : '')
+    + '</div>';
 }
-function _ibGmailBanner(){
-  var g = _ib.addr && _ib.addr.gmail; if (!g) return '';
-  if (_ib.addr.lastAt && _ib.addr.lastAt > g.at + 60000) return '';      // mail has arrived since: it's confirmed
-  if (Date.now() - g.at > 7*86400000) return '';
-  return '<div style="border:1.5px solid #F59E0B;background:#FFFBEB;border-radius:var(--r);padding:10px 12px;font-size:12.5px;line-height:1.55;">'
-    + '<b>Gmail is waiting for you to confirm forwarding' + (g.forEmail ? ' from ' + _calEsc(g.forEmail) : '') + '.</b><br>'
-    + (g.link && /^https:\/\/mail(-settings)?\.google\.com\//.test(g.link) ? '<a class="btn btn-sm btn-g" href="' + _calEsc(g.link) + '" target="_blank" rel="noopener" style="margin:6px 0;display:inline-block;">Confirm forwarding</a><br>' : '')
-    + (g.code ? 'Or type this code in Gmail’s forwarding settings: <b style="font-size:14px;letter-spacing:.05em;">' + _calEsc(g.code) + '</b><br>' : '')
-    + 'Then finish step 4 below in Gmail.</div>';
-}
+function _ibGmailBanner(){ return ''; }
 function ibFilter(f){ _ib.filter = f; ibRender(); }
 window.ibFilter = ibFilter;
 function _ibVisible(){
@@ -39414,11 +39463,13 @@ function ibRender(){
     + '<button class="btn btn-sm" onclick="ibRefresh(this)">↻</button></div>';
   var list = _ibVisible();
   var rows = list.length ? list.map(_ibRowHtml).join('') : '<div style="font-size:13px;color:var(--text3);padding:18px 4px;text-align:center;">'
-    + (all.length ? 'Nothing here.' : 'No email yet. Once forwarding is set up, new email shows up here within a minute.') + '</div>';
-  root.innerHTML = '<div style="display:flex;flex-direction:column;gap:10px;">' + _ibGmailBanner() + head
+    + (all.length ? 'Nothing here.' : 'No email yet.') + '</div>';
+  var setupTop = !_ibWorking() || _ib.setupOpen;
+  root.innerHTML = '<div style="display:flex;flex-direction:column;gap:10px;">' + (setupTop ? _ibStepsHtml() : '') + head
     + '<div class="card" style="padding:0;overflow:hidden;">' + rows + '</div>'
     + (_ib.more ? '<div style="text-align:center;"><button class="btn btn-sm" onclick="ibMore(this)">Load older</button></div>' : '')
-    + _ibStepsHtml() + '</div>';
+    + (setupTop ? '' : _ibStepsHtml()) + '</div>';
+  if (!_ibWorking()) _ibPoll(!_ib.pollUntil);
   if (_ib.openId) ibShow(_ib.openId, true);
 }
 function _ibTagHtml(e){
