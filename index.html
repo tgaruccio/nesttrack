@@ -17789,7 +17789,10 @@ async function renderOwnerAdmin(){
       +'<button class="apx-btn apx-btn-primary" style="flex:1;" onclick="adminInviteLeader()">\u2795 Team Leader</button>'
       +'<button class="apx-btn apx-btn-blue" style="flex:1;" onclick="adminInviteOwnerLender()">\uD83C\uDFE6 Add Lender</button>'
     +'</div>'
-    +'<button class="apx-btn apx-btn-ghost" id="owner-usage-btn" style="width:100%;margin-top:8px;" onclick="ownerLoadUsage()">\uD83D\uDCCA '+(loaded?'Refresh usage':'Load usage')+'</button>'
+    +'<div style="display:flex;gap:8px;margin-top:8px;">'
+      +'<button class="apx-btn apx-btn-ghost" id="owner-usage-btn" style="flex:1;" onclick="ownerLoadUsage()">\uD83D\uDCCA '+(loaded?'Refresh usage':'Load usage')+'</button>'
+      +'<button class="apx-btn apx-btn-ghost" style="flex:1;" onclick="adminAgentsCsv()">\u2B07\uFE0F Export agents CSV</button>'
+    +'</div>'
     +'<input id="admin-search" placeholder="\uD83D\uDD0D Search people\u2026" oninput="adminFilter(this.value)" style="width:100%;box-sizing:border-box;font-size:13.5px;padding:12px 14px;border:1.5px solid #e6e9ef;border-radius:12px;font-family:inherit;margin-top:10px;background:#fbfcfe;outline:none;"/>'
     +'<div id="admin-tree" style="margin-top:12px;">'+yourTeam+leadersHtml+lendersHtml+'</div>'
   +'</div>';
@@ -17878,6 +17881,30 @@ function _plRow(label,sub,amount,color){
     +'<div style="font-weight:700;font-size:16px;color:'+color+';">$'+Number(amount||0).toLocaleString()+'</div></div>';
 }
 function adminTab(name){ window._adminTab=name; renderOwnerAdmin(); }
+// Every agent on the platform (not you) as a CSV the contact importer reads: First Name,
+// Last Name, Email and Phone match its column guesses, the rest come along as extra info.
+function adminAgentsCsv(){
+  if(typeof isPlatformOwner!=='function' || !isPlatformOwner()) return;
+  var myId=(userProfile&&userProfile.agentId)||'';
+  var agents=(DEFAULT_AGENTS||[]).filter(function(a){ return a && a.id!==myId && (a.email||a.name); });
+  if(!agents.length){ alert('There are no other agents to export yet.'); return; }
+  var byId={}; (DEFAULT_AGENTS||[]).forEach(function(a){ if(a) byId[a.id]=a; });
+  var rows=[['First Name','Last Name','Email','Phone','Role','Team','Brokerage'].join(',')].concat(agents.map(function(a){
+    var parts=String(a.name||'').trim().split(/\s+/);
+    var first=parts.shift()||'', last=parts.join(' ');
+    var role=(typeof agentTeamRole==='function')?agentTeamRole(a):'member';
+    var tid=(typeof agentTeamId==='function')?agentTeamId(a):'';
+    var team=role==='leader'?(a.name||''):((byId[tid]&&byId[tid].name)||'');
+    return [first,last,a.email||'',a.phone||'',role==='leader'?'Team Leader':'Member',team,a.brokerage||a.company||''].map(_csvCell).join(',');
+  }));
+  var blob=new Blob(['\ufeff'+rows.join('\r\n')],{type:'text/csv;charset=utf-8'});
+  var el=document.createElement('a'); el.href=URL.createObjectURL(blob);
+  el.download='nesttrack-agents-'+new Date().toISOString().slice(0,10)+'.csv';
+  document.body.appendChild(el); el.click();
+  setTimeout(function(){ URL.revokeObjectURL(el.href); el.remove(); },1000);
+  try { showDealToast('Exported '+agents.length+' agent'+(agents.length===1?'':'s')+'.',null,null); } catch(e){}
+}
+window.adminAgentsCsv=adminAgentsCsv;
 function adminLoadFinance(){ _finLedger='platform__'+((currentUser&&currentUser.uid)|| ''); _finPfx='admin-'; _finPlatform=true; loadFinances(); }
 function adminOnFinanceYearChange(){ var sel=document.getElementById('admin-finance-year'); if(sel)_financeYear=parseInt(sel.value)||_financeYear; _finLedger='platform__'+((currentUser&&currentUser.uid)|| ''); _finPfx='admin-'; _finPlatform=true; renderFinances(); }
 window.adminTab=adminTab; window._adminStat=_adminStat; window.adminLoadFinance=adminLoadFinance; window.adminOnFinanceYearChange=adminOnFinanceYearChange;
