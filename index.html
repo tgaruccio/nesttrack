@@ -3822,6 +3822,16 @@ textarea.pln-in.short{min-height:140px;}
         </summary>
         <div id="intg-ai-body" style="padding:0 14px 14px;"></div>
       </details>
+      <details class="intg-card" id="intg-aiact" ontoggle="if(this.open) aiActRender(true)" style="background:var(--surface2);border:1px solid var(--border);border-radius:var(--r);margin:-10px 0 18px;">
+        <summary style="list-style:none;cursor:pointer;padding:13px 14px;">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+            <div style="font-size:13.5px;font-weight:600;">🧾 What your AI changed</div>
+            <span id="intg-dot-aiact" style="font-size:10.5px;color:var(--text3);white-space:nowrap;"></span>
+          </div>
+          <div style="font-size:11.5px;color:var(--text2);line-height:1.5;margin-top:3px;">Every change your AI makes in NestTrack, with Undo.</div>
+        </summary>
+        <div id="intg-aiact-body" style="padding:0 14px 14px;"></div>
+      </details>
 
       <div style="font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:var(--text3);margin-bottom:8px;">Your day</div>
       <details class="intg-card" id="intg-cal" ontoggle="if(this.open) calRenderCard(true)" style="background:var(--surface2);border:1px solid var(--border);border-radius:var(--r);margin-bottom:8px;">
@@ -39642,6 +39652,98 @@ window.ibNotYet = ibNotYet;
 // Send = done: when you come back from your email after pressing Send or Reply, it's marked replied, with Undo.
 function _ibAwaitSend(id){ _ib.pendingSent = { id:id, at:Date.now() }; }
 window._ibAwaitSend = _ibAwaitSend;
+
+// ── What your AI changed ──
+// Every change the connector makes (deal dates, journeys, Smart Plans, finances) is listed
+// here with Undo. The worker keeps the list and does the undo, checking each item is yours.
+var _aiAct = { items: [], seenAt: 0, loaded: false };
+function _aiAgo(ms){
+  var s = Math.max(0, (Date.now() - ms) / 1000);
+  if (s < 60) return 'just now';
+  if (s < 3600) return Math.round(s/60) + ' min ago';
+  if (s < 86400) return Math.round(s/3600) + ' hr ago';
+  return new Date(ms).toLocaleDateString('en-US', { month:'short', day:'numeric' });
+}
+async function _aiActLoad(){
+  var j = await _socialApi('/api/v1/ai/actions', 'POST', { action:'list' });
+  _aiAct.items = j.items || []; _aiAct.seenAt = j.seenAt || 0; _aiAct.loaded = true;
+  return _aiAct;
+}
+async function aiActRender(fetch){
+  var body = document.getElementById('intg-aiact-body'); if (!body) return;
+  if (fetch || !_aiAct.loaded) {
+    if (!_aiAct.loaded) body.innerHTML = '<div style="font-size:12px;color:var(--text3);">Loading…</div>';
+    try { await _aiActLoad(); } catch(e){ body.innerHTML = '<div style="font-size:12px;color:var(--text3);">' + partnerEsc(e.message) + '</div>'; return; }
+    try { _socialApi('/api/v1/ai/actions', 'POST', { action:'seen' }); _aiAct.seenAt = Date.now(); } catch(e){}
+  }
+  var dot = document.getElementById('intg-dot-aiact');
+  if (dot) dot.textContent = _aiAct.items.length ? _aiAct.items.length + ' change' + (_aiAct.items.length === 1 ? '' : 's') : '';
+  if (!_aiAct.items.length) {
+    body.innerHTML = '<div style="font-size:12.5px;color:var(--text2);line-height:1.6;">Nothing yet. When you ask your AI to change something — “move the Smith closing to the 30th”, “put Jane on my buyer plan”, “add a $5,000 commission” — it shows up here, and you can undo it with one tap.</div>';
+    return;
+  }
+  body.innerHTML = _aiAct.items.map(function(it){
+    return '<div style="display:flex;align-items:center;gap:10px;padding:9px 0;border-top:1px solid var(--border);' + (it.undone ? 'opacity:.55;' : '') + '">'
+      + '<div style="flex:1;min-width:0;"><div style="font-size:13px;line-height:1.4;' + (it.undone ? 'text-decoration:line-through;' : '') + '">' + partnerEsc(it.text) + '</div>'
+      + '<div style="font-size:11px;color:var(--text3);margin-top:2px;">' + _aiAgo(it.at) + (it.undone ? ' · undone' : '') + '</div></div>'
+      + (it.canUndo ? '<button class="btn btn-sm" style="margin:0;flex-shrink:0;" onclick="aiActUndo(\'' + it.id + '\', this)">Undo</button>' : '')
+      + '</div>';
+  }).join('');
+}
+window.aiActRender = aiActRender;
+async function aiActUndo(id, btn){
+  if (btn) { btn.disabled = true; btn.textContent = 'Undoing…'; }
+  try {
+    var j = await _socialApi('/api/v1/ai/actions', 'POST', { action:'undo', id:id });
+    var it = _aiAct.items.find(function(x){ return x.id === id; });
+    if (it && j.item) Object.assign(it, j.item);
+    aiActRender(false);
+    try { _socToast('Undone. Reload NestTrack if that page is open somewhere else.'); } catch(e){}
+    _aiActRefreshLists();
+  } catch(e){
+    if (btn) { btn.disabled = false; btn.textContent = 'Undo'; }
+    try { _socToast(e.message); } catch(x){}
+  }
+}
+window.aiActUndo = aiActUndo;
+function aiActOpen(){
+  try { go('agent', document.querySelector('[data-pg=agent]')); } catch(e){}
+  setTimeout(function(){
+    try { switchAgentTab('profile'); } catch(e){}
+    setTimeout(function(){
+      var d = document.getElementById('intg-aiact'); if (!d) return;
+      d.open = true; aiActRender(true);
+      d.scrollIntoView({ behavior:'smooth', block:'start' });
+    }, 300);
+  }, 200);
+}
+window.aiActOpen = aiActOpen;
+// The lists on screen were loaded before the change; refresh the ones the AI can touch.
+function _aiActRefreshLists(){
+  try { if (typeof loadDeals === 'function' && typeof _dealsLoaded !== 'undefined' && _dealsLoaded) { _dealsLoaded = false; loadDeals().then(function(){ try { filterDeals(_activeFilter); } catch(e){} }); } } catch(e){}
+  try { if (typeof loadFinances === 'function' && document.getElementById(_finPfx + 'finance-body')) loadFinances(); } catch(e){}
+  try { if (typeof loadBuyersForAgent === 'function' && typeof myBuyers !== 'undefined' && myBuyers && myBuyers.length) loadBuyersForAgent(); } catch(e){}
+}
+// Coming back to NestTrack after asking your AI for something: one note saying what changed.
+var _aiActLastCheck = 0;
+async function _aiActCheck(){
+  if (Date.now() - _aiActLastCheck < 30000) return;
+  if (!(typeof userProfile !== 'undefined' && userProfile && (userProfile.role === 'agent' || userProfile.role === 'lender'))) return;
+  _aiActLastCheck = Date.now();
+  try {
+    await _aiActLoad();
+    var fresh = _aiAct.items.filter(function(x){ return !x.undone && x.at > _aiAct.seenAt; });
+    if (!fresh.length) return;
+    _aiActRefreshLists();
+    var d = document.getElementById('intg-aiact');
+    if (d && d.open) { aiActRender(false); return; }
+    showDealToast('🤖 Your AI made ' + (fresh.length === 1 ? 'a change: ' + partnerEsc(fresh[0].text) : fresh.length + ' changes'), 'See', aiActOpen);
+    _aiAct.seenAt = Date.now();
+    _socialApi('/api/v1/ai/actions', 'POST', { action:'seen' }).catch(function(){});
+  } catch(e){}
+}
+document.addEventListener('visibilitychange', function(){ if (document.visibilityState === 'visible') setTimeout(_aiActCheck, 1200); });
+setTimeout(function _aiActBoot(){ if (typeof userProfile !== 'undefined' && userProfile && userProfile.role) _aiActCheck(); else setTimeout(_aiActBoot, 4000); }, 6000);
 function _ibBar(text, onUndo, ms){
   var bar = document.getElementById('ib-undo2'); if (bar) bar.remove();
   bar = document.createElement('div'); bar.id = 'ib-undo2';
