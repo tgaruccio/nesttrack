@@ -3146,6 +3146,7 @@ textarea.pln-in.short{min-height:140px;}
   </div>
 
   <div id="nl-compose-view">
+  <div id="nl-ai-draft" style="display:none;"></div>
   <!-- Audience -->
   <div class="card" style="gap:10px;">
     <div style="font-size:13px;font-weight:600;">Audience</div>
@@ -11452,6 +11453,7 @@ function go(page, el) {
       // Restore myBuyers so clients page isn't affected
       myBuyers = savedMyBuyers;
       updateNlCount();
+      if (typeof nlAiDraftCheck === 'function') nlAiDraftCheck();
     });
   }
   if (page === 'home') {
@@ -39653,6 +39655,60 @@ window.ibNotYet = ibNotYet;
 function _ibAwaitSend(id){ _ib.pendingSent = { id:id, at:Date.now() }; }
 window._ibAwaitSend = _ibAwaitSend;
 
+// ── An email your AI drafted ──
+// The connector leaves one draft at agents/<id>/config/aiEmailDraft. Email shows it as a card;
+// Open puts it in Compose with the audience picked, and the agent sends it from there.
+var _nlAiDraft = null;
+var NL_AUD_LABEL = { all:'all contacts', active:'active clients', pipeline:'pipeline', nurture:'nurture', past:'past clients', buyers:'buyers', sellers:'sellers', segment:'a segment' };
+function _nlAiDraftRef(){ var aid = (userProfile && userProfile.agentId) || ''; return aid ? fb.doc(fb.db, 'agents', aid, 'config', 'aiEmailDraft') : null; }
+async function nlAiDraftCheck(){
+  var box = document.getElementById('nl-ai-draft'); if (!box) return;
+  var ref = _nlAiDraftRef(); if (!ref) return;
+  try { var snap = await fb.getDoc(ref); _nlAiDraft = snap.exists() ? snap.data() : null; } catch(e){ _nlAiDraft = null; }
+  if (!_nlAiDraft || _nlAiDraft.opened || !_nlAiDraft.subject) { box.style.display = 'none'; return; }
+  var d = _nlAiDraft, who = d.audience === 'segment' ? 'segment “' + (d.segment || '') + '”' : (NL_AUD_LABEL[d.audience] || 'all contacts');
+  box.style.display = '';
+  box.innerHTML = '<div class="card" style="gap:8px;border:1.5px solid var(--green-md);background:var(--green-lt);">'
+    + '<div style="font-size:13px;font-weight:700;">✨ Your AI drafted an email</div>'
+    + '<div style="font-size:13px;line-height:1.5;"><b>' + partnerEsc(d.subject) + '</b><br><span style="color:var(--text2);">To ' + partnerEsc(who) + ' · ' + _aiAgo(d.at || Date.now()) + '</span></div>'
+    + '<div style="display:flex;gap:8px;flex-wrap:wrap;"><button class="btn btn-sm btn-g" style="margin:0;" onclick="nlAiDraftOpen()">Open it in Compose</button>'
+    + '<button class="btn btn-sm" style="margin:0;" onclick="nlAiDraftDismiss()">Dismiss</button></div>'
+    + '<div style="font-size:11.5px;color:var(--text3);">Nothing has been sent. Look it over, then press Send at the bottom.</div></div>';
+}
+window.nlAiDraftCheck = nlAiDraftCheck;
+async function nlAiDraftOpen(){
+  var d = _nlAiDraft; if (!d) return;
+  nlSwitchView('compose');
+  _nlContainerId = 'nl-blocks';
+  if (_nlComposeHasContent() && !confirm('Replace what’s in Compose with the email your AI drafted?')) return;
+  var s = document.getElementById('nl-subject'); if (s) s.value = d.subject || '';
+  _nlTplLoadBlocks({ blocks: d.blocks || [] });
+  var r = document.querySelector('input[name="nl-audience"][value="' + (d.audience || 'all') + '"]');
+  if (r) { r.checked = true; try { r.dispatchEvent(new Event('change', { bubbles:true })); } catch(e){} }
+  if (d.audience === 'segment') {
+    var sel = document.getElementById('nl-segment-select'), pick = document.getElementById('nl-segment-pick');
+    if (pick) pick.style.display = '';
+    if (sel) { var want = String(d.segment || '').toLowerCase(); Array.prototype.forEach.call(sel.options, function(o){ if (String(o.value).toLowerCase() === want || String(o.text).toLowerCase() === want) sel.value = o.value; }); }
+  }
+  try { updateNlCount(); } catch(e){}
+  try { await fb.updateDoc(_nlAiDraftRef(), { opened: true }); } catch(e){}
+  _nlAiDraft.opened = true;
+  var box = document.getElementById('nl-ai-draft'); if (box) box.style.display = 'none';
+  try { window.scrollTo(0, 0); } catch(e){}
+  try { _socToast('Your AI’s draft is in Compose. Check it, then press Send at the bottom.'); } catch(e){}
+}
+window.nlAiDraftOpen = nlAiDraftOpen;
+async function nlAiDraftDismiss(){
+  try { await fb.updateDoc(_nlAiDraftRef(), { opened: true }); } catch(e){}
+  if (_nlAiDraft) _nlAiDraft.opened = true;
+  var box = document.getElementById('nl-ai-draft'); if (box) box.style.display = 'none';
+}
+window.nlAiDraftDismiss = nlAiDraftDismiss;
+function nlAiDraftGo(){ try { go('newsletter', document.querySelector('[data-pg=newsletter]')); } catch(e){} }
+window.nlAiDraftGo = nlAiDraftGo;
+function cmaAiGo(){ try { go('cma', document.querySelector('[data-pg=cma]')); } catch(e){} }
+window.cmaAiGo = cmaAiGo;
+
 // ── What your AI changed ──
 // Every change the connector makes (deal dates, journeys, Smart Plans, finances) is listed
 // here with Undo. The worker keeps the list and does the undo, checking each item is yours.
@@ -39737,7 +39793,9 @@ async function _aiActCheck(){
     _aiActRefreshLists();
     var d = document.getElementById('intg-aiact');
     if (d && d.open) { aiActRender(false); return; }
-    showDealToast('🤖 Your AI made ' + (fresh.length === 1 ? 'a change: ' + partnerEsc(fresh[0].text) : fresh.length + ' changes'), 'See', aiActOpen);
+    var _isDraft = fresh.length === 1 && /^Drafted an email/.test(fresh[0].text);
+    var _isCma = fresh.length === 1 && /^Drafted a CMA/.test(fresh[0].text);
+    showDealToast('🤖 Your AI made ' + (fresh.length === 1 ? 'a change: ' + partnerEsc(fresh[0].text) : fresh.length + ' changes'), _isDraft || _isCma ? 'Open' : 'See', _isDraft ? nlAiDraftGo : (_isCma ? cmaAiGo : aiActOpen));
     _aiAct.seenAt = Date.now();
     _socialApi('/api/v1/ai/actions', 'POST', { action:'seen' }).catch(function(){});
   } catch(e){}
@@ -44146,6 +44204,7 @@ async function cmaLoad(id){
     _cmaAutoInclude();
     cmaManualToggle(false);
     _cmaDrawAll();
+    if (_cma.aiDraft) _cmaSay('cma-gen-status', _cma.write ? 'Drafted by your AI. Check the comps and wording, then Save or Send — the link shows the report once it\'s saved here.' : 'Drafted by your AI. Check the comps, then press Generate.');
     cmaLoadList();
     window.scrollTo(0, 0);
   } catch(e) { if (typeof showToast === 'function') showToast((e && e.message) || 'That report could not be opened.'); }
