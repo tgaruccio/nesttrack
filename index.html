@@ -14434,6 +14434,7 @@ window._paiClose = _paiClose;
 
 async function partnerAiOpen(){
   _paiClose();
+  try { await aiStatus(); } catch(e){}
   var lastArea=''; try { lastArea = localStorage.getItem('nt_pai_area') || ''; } catch(e) {}
   var ov=document.createElement('div');
   ov.id='pai-overlay';
@@ -14463,13 +14464,17 @@ async function partnerAiOpen(){
       +'<div style="font-size:11.5px;color:var(--text3);margin-bottom:6px;line-height:1.45;">If you already have some, it only finds the rest. Ask for 2 when you have 1 and it finds 1 more. It never changes partners you added.</div>'
       +'<div style="max-height:300px;overflow-y:auto;border:0.5px solid var(--border);border-radius:8px;padding:0 10px;">'+catRows+'</div>'
       +'<div id="pai-err" style="display:none;margin-top:10px;font-size:12.5px;color:#A32D2D;background:#FCEBEB;border-radius:8px;padding:9px 11px;"></div>'
-      +'<button class="btn btn-g" id="pai-go" onclick="partnerAiRun()" style="width:100%;margin-top:14px;">Find businesses</button>'
-      +'<div style="font-size:11px;color:var(--text3);margin-top:8px;text-align:center;">You’ll review everything before it goes on your list.</div>'
+      +(aiApp()
+        ? '<div style="display:flex;margin-top:14px;"><button class="btn btn-g" id="pai-go" onclick="partnerAiAsk()" data-ai-key="partners" data-ai="✨ Find with {AI}" style="flex:1;margin:0;">✨ Find with AI</button></div>'
+          +'<div style="font-size:11px;color:var(--text3);margin-top:8px;text-align:center;">Your AI searches the web and adds them to your list, marked AI-found until you check them.</div>'
+        : '<button class="btn btn-g" id="pai-go" onclick="partnerAiRun()" style="width:100%;margin-top:14px;">Find businesses</button>'
+          +'<div style="font-size:11px;color:var(--text3);margin-top:8px;text-align:center;">You’ll review everything before it goes on your list.</div>')
     +'</div></div>';
   ov.addEventListener('click', function(e){ if(e.target===ov) _paiClose(); });
   document.body.appendChild(ov);
   ov.querySelectorAll('.pai-on,.pai-n').forEach(function(el){ el.addEventListener('input', _paiTotal); el.addEventListener('change', _paiTotal); });
   _paiTotal();
+  if (aiApp()) { var lim0=document.getElementById('pai-limit'); if (lim0) lim0.textContent='Runs on your own AI — no monthly limit.'; return; }
   try {
     var s = await _socialApi('/api/v1/partners/ai-status','GET');
     _pai.left = s.left;
@@ -14533,6 +14538,62 @@ async function partnerAiRun(){
   _paiReview();
 }
 window.partnerAiRun = partnerAiRun;
+
+// With the agent's own AI connected, the search runs there (on their plan) and the results are
+// saved straight into their partner list with NestTrack's add_partners tool.
+function partnerAiAsk(){
+  var err=document.getElementById('pai-err');
+  function fail(m){ if(err){ err.textContent=m; err.style.display='block'; } }
+  if (err) err.style.display='none';
+  var area=(document.getElementById('pai-area').value||'').trim();
+  var crit=(document.getElementById('pai-crit').value||'').trim();
+  var picked=_paiPicked();
+  if (!area) return fail('Type the area to search, like a city and state.');
+  if (!picked.length) return fail('Turn on at least one category.');
+  var cats=picked.filter(function(c){ return c.need>0; });
+  if (!cats.length) return fail('You already have that many in each category you picked. Raise a number to find more.');
+  var total=cats.reduce(function(a,c){ return a+c.need; },0);
+  if (total>40) return fail('That’s '+total+' businesses. Ask for 40 or fewer at a time.');
+  try { localStorage.setItem('nt_pai_area', area); } catch(e) {}
+  var have=_paiExisting().filter(function(p){ return cats.some(function(c){ return c.cat===p.cat; }); }).map(function(p){ return p.name; }).filter(Boolean).slice(0,150);
+  var text='Find local businesses for my real estate referral partner list in NestTrack. Area: '+area+'.'
+    +(crit?' What I want: '+crit+'.':'')
+    +' Find:\n'+cats.map(function(c){ return '- '+c.cat+': '+c.need; }).join('\n')
+    +(have.length?'\nAlready on my list, skip these: '+have.join('; ')+'.':'')
+    +'\nSearch the web for real businesses that are open and serve that area. Only include ones you can point to a source for, with their phone and website when shown, and a short note on what they do. Do not make anything up; if you find fewer, that is fine.'
+    +' Then save them with NestTrack\'s add_partners tool (category = the category name above, source = the page you found them on) and tell me how many you added.';
+  _pai.waitSince=Date.now(); _pai.waitCount=_paiExisting().length;
+  aiOpenChat(text, { app: aiAppFor('partners') });
+  var body=document.getElementById('pai-body');
+  if (body) body.innerHTML='<div style="text-align:center;padding:30px 10px;">'
+    +'<div style="font-size:26px;margin-bottom:10px;">✨</div>'
+    +'<div style="font-size:14px;font-weight:600;margin-bottom:4px;">'+partnerEsc(aiName(aiAppFor('partners')))+' is searching '+partnerEsc(area)+'</div>'
+    +'<div style="font-size:12.5px;color:var(--text3);line-height:1.5;">Press send there if it didn’t send on its own. The businesses show up in your list here when it’s done, marked AI-found. You can close this.</div>'
+    +'<button class="btn" onclick="_paiClose()" style="width:100%;margin-top:14px;">Close</button></div>';
+  _paiWatch();
+}
+window.partnerAiAsk = partnerAiAsk;
+var _paiWatchT=null;
+function _paiWatch(){
+  clearInterval(_paiWatchT);
+  var until=Date.now()+30*60*1000;
+  _paiWatchT=setInterval(async function(){
+    if (Date.now()>until) { clearInterval(_paiWatchT); return; }
+    if (document.visibilityState!=='visible') return;
+    try {
+      await loadAgentPartners((userProfile&&userProfile.agentId)||'');
+      var n=_paiExisting().length;
+      if (n>_pai.waitCount) {
+        clearInterval(_paiWatchT);
+        var got=n-_pai.waitCount;
+        try { renderAgentPartnersEditor(); } catch(e){}
+        try { if (typeof _siteSyncToolsSoon==='function') _siteSyncToolsSoon(); } catch(e){}
+        _paiClose();
+        showDealToast('✨ Your AI added '+got+' partner'+(got===1?'':'s')+' — marked AI-found until you check them.', null, null);
+      }
+    } catch(e){}
+  }, 10000);
+}
 
 function _paiReview(){
   var body=document.getElementById('pai-body'); if(!body) return;
