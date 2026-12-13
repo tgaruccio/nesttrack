@@ -14266,6 +14266,8 @@ function renderAgentPartnersEditor(containerId) {
     + '<div style="font-size:14px;font-weight:600;flex:1;">'+(leader?'Team Partner List':'My Partners')+'</div>'
     + '<button class="btn btn-sm" onclick="partnerAiOpen()" style="background:#EEF2FF;color:#3730A3;border-color:#C7D2FE;">✨ Fill with AI</button>'
     + '<button class="btn btn-sm btn-g" onclick="openAddPartnerModal()">+ Add Partner</button>'
+    + '<button class="btn btn-sm" onclick="partnerCsvExport()" title="Download your partner list as a spreadsheet">⬇ Export</button>'
+    + '<label class="btn btn-sm" title="Add partners from a spreadsheet (CSV)" style="cursor:pointer;margin:0;">⬆ Import<input type="file" accept=".csv,text/csv" onchange="partnerCsvImport(event)" style="display:none;"></label>'
     + '</div>'
     + '<div style="font-size:11.5px;color:var(--text3);margin:-6px 0 14px;line-height:1.5;">'
     + (leader
@@ -14431,6 +14433,77 @@ function _paiExisting(){
 function _paiHave(cat){ return _paiExisting().filter(function(p){ return p.cat===cat; }).length; }
 function _paiClose(){ var o=document.getElementById('pai-overlay'); if(o) o.remove(); }
 window._paiClose = _paiClose;
+
+// ── Partners ⇄ CSV: share a list with anyone, or bring one in ──
+var PARTNER_CSV_COLS = ['Category','Name','Company','Phone','Email','Website','Note','Top Pick'];
+function _csvCell(v){ v = String(v == null ? '' : v); return /[",\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }
+function partnerCsvExport(){
+  var list = (agentPartners || []).filter(function(p){ return p && p.name; });
+  if (!list.length) { alert('There are no partners to export yet.'); return; }
+  var rows = [PARTNER_CSV_COLS.join(',')].concat(list.map(function(p){
+    return [p.cat, p.name, p.co, p.phone, p.email, p.web, p.note, p.topPick ? 'yes' : ''].map(_csvCell).join(',');
+  }));
+  var blob = new Blob(['\ufeff' + rows.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+  var a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'nesttrack-partners-' + new Date().toISOString().slice(0,10) + '.csv';
+  document.body.appendChild(a); a.click();
+  setTimeout(function(){ URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+  try { showDealToast('Exported ' + list.length + ' partner' + (list.length===1?'':'s') + '.', null, null); } catch(e){}
+}
+window.partnerCsvExport = partnerCsvExport;
+function _csvParse(text){
+  var rows = [], row = [], cell = '', q = false;
+  text = String(text || '').replace(/^\ufeff/, '');
+  for (var i = 0; i < text.length; i++) {
+    var ch = text[i];
+    if (q) { if (ch === '"') { if (text[i+1] === '"') { cell += '"'; i++; } else q = false; } else cell += ch; continue; }
+    if (ch === '"') q = true;
+    else if (ch === ',') { row.push(cell); cell = ''; }
+    else if (ch === '\n' || ch === '\r') { if (ch === '\r' && text[i+1] === '\n') i++; row.push(cell); rows.push(row); row = []; cell = ''; }
+    else cell += ch;
+  }
+  if (cell !== '' || row.length) { row.push(cell); rows.push(row); }
+  return rows.filter(function(r){ return r.some(function(c){ return String(c).trim(); }); });
+}
+async function partnerCsvImport(ev){
+  var f = ev && ev.target && ev.target.files && ev.target.files[0];
+  if (ev && ev.target) ev.target.value = '';
+  if (!f) return;
+  if (f.size > 2 * 1024 * 1024) { alert('That file is too large. A partner list should be well under 2 MB.'); return; }
+  var rows = _csvParse(await f.text());
+  if (rows.length < 2) { alert('That file has no rows to import. The first row should be the column names (Category, Name, Phone…).'); return; }
+  // Columns found by name, so a sheet from another app works as long as it has a Name column.
+  var head = rows[0].map(function(h){ return String(h).toLowerCase().replace(/[^a-z]/g, ''); });
+  var col = function(){ for (var k = 0; k < arguments.length; k++) { var i = head.indexOf(arguments[k]); if (i !== -1) return i; } return -1; };
+  var cI = col('category','cat','type','trade','service'), nI = col('name','businessname','contact','contactname','partner'), coI = col('company','business','companyname'),
+      pI = col('phone','phonenumber','mobile','cell'), eI = col('email','emailaddress'), wI = col('website','web','url','site'), noI = col('note','notes','description'), tI = col('toppick','top','favorite');
+  if (nI === -1 && coI === -1) { alert('Couldn’t find a Name column. Make sure the first row has column names, including Name.'); return; }
+  var have = {}, havePh = {};
+  (agentPartners || []).forEach(function(p){ have[String(p.name||'').toLowerCase().replace(/[^a-z0-9]/g,'')] = 1; var d = String(p.phone||'').replace(/\D/g,'').slice(-10); if (d.length === 10) havePh[d] = 1; });
+  var g = function(r, i){ return i === -1 ? '' : String(r[i] == null ? '' : r[i]).trim(); };
+  var now = Date.now(), add = [], dup = 0;
+  rows.slice(1).forEach(function(r, i){
+    var name = g(r, nI) || g(r, coI); if (!name) return;
+    var key = name.toLowerCase().replace(/[^a-z0-9]/g,''), ph = g(r, pI), d = ph.replace(/\D/g,'').slice(-10);
+    if (have[key] || (d.length === 10 && havePh[d])) { dup++; return; }
+    have[key] = 1; if (d.length === 10) havePh[d] = 1;
+    var catRaw = g(r, cI), cat = (ALL_PARTNER_CATS.find(function(c){ return c.toLowerCase() === catRaw.toLowerCase(); }) || catRaw || 'Other');
+    add.push({ id:'p'+now+'_'+i, cat:cat.slice(0,60), name:name.slice(0,100), co:(nI !== -1 ? g(r, coI) : '').slice(0,100), phone:ph.slice(0,30), email:g(r, eI).slice(0,120),
+               web:g(r, wI).slice(0,300), note:g(r, noI).slice(0,300), topPick:/^(y|yes|true|1|x)$/i.test(g(r, tI)) });
+  });
+  if (!add.length) { alert(dup ? 'Everyone in that file is already on your list.' : 'No partners were found in that file.'); return; }
+  var leader = _partnerIsLeaderView() || (typeof isTeamLeader==='function' && isTeamLeader());
+  if (!confirm('Add ' + add.length + ' partner' + (add.length===1?'':'s') + ' to ' + (leader ? 'your team list' : 'your list') + '?' + (dup ? '\n\n' + dup + ' already on your list will be skipped.' : ''))) return;
+  try {
+    if (leader) { _teamPartners = (_teamPartners||[]).concat(add); await _saveTeamPartners(); }
+    else { _personalPartners = (_personalPartners||[]).concat(add); await _savePersonalPartners(); }
+  } catch(e){ alert('Could not save: ' + ((e && e.message) || 'unknown error')); return; }
+  _rebuildAgentPartners();
+  renderAgentPartnersEditor();
+  try { showDealToast('Imported ' + add.length + ' partner' + (add.length===1?'':'s') + '.', null, null); } catch(e){}
+}
+window.partnerCsvImport = partnerCsvImport;
 
 async function partnerAiOpen(){
   _paiClose();
