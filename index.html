@@ -40072,11 +40072,11 @@ async function nlAiDraftCheck(){
     + '<div style="font-size:11.5px;color:var(--text3);">Nothing has been sent. Look it over, then press Send at the bottom.</div></div>';
 }
 window.nlAiDraftCheck = nlAiDraftCheck;
-async function nlAiDraftOpen(){
+async function nlAiDraftOpen(noAsk){
   var d = _nlAiDraft; if (!d) return;
   nlSwitchView('compose');
   _nlContainerId = 'nl-blocks';
-  if (_nlComposeHasContent() && !confirm('Replace what’s in Compose with the email your AI drafted?')) return;
+  if (noAsk !== true && _nlComposeHasContent() && !confirm('Replace what’s in Compose with the email your AI drafted?')) return;
   var s = document.getElementById('nl-subject'); if (s) s.value = d.subject || '';
   _nlTplLoadBlocks({ blocks: d.blocks || [] });
   var r = document.querySelector('input[name="nl-audience"][value="' + (d.audience || 'all') + '"]');
@@ -40111,12 +40111,18 @@ function nlDraftWithAi(){
   var text = 'Help me write an email to my contacts in NestTrack. It goes to ' + who + '.'
     + (subj ? ' I was thinking of the subject "' + subj + '".' : '')
     + ' Ask me what I want to say if I have not told you yet. Then write it in my voice: a short subject line and a friendly, plain message — no greeting line, NestTrack adds "Hi {first}," for me. Use {first} if you want their first name in the message.'
-    + ' When I am happy with it, save it with NestTrack\'s draft_email tool (audience ' + (aud === 'one' ? 'all' : aud) + (seg ? ', segment "' + seg + '"' : '') + '). It shows up in my Email Compose screen. Do not send anything.';
-  _nlAiWait = { since: Date.now(), until: Date.now() + 40 * 60 * 1000 };
+    + ' As soon as you have written it, save it right away with NestTrack\'s draft_email tool (audience ' + (aud === 'one' ? 'all' : aud) + (seg ? ', segment "' + seg + '"' : '') + ') — do not wait for me to approve it first, it is only a draft and it fills in my Email Compose screen. If I ask for changes, save it again with draft_email. Do not send anything.';
+  _nlAiWait = { since: Date.now(), until: Date.now() + 40 * 60 * 1000, snap: _nlComposeSnap() };
   _nlAiWatch();
   aiOpenChat(text, { app: aiAppFor('email') });
 }
 window.nlDraftWithAi = nlDraftWithAi;
+// What Compose held when "Draft it with AI" was pressed. If it is unchanged when the draft
+// arrives, the draft fills it in without asking: they asked for it from this screen.
+function _nlComposeSnap(){
+  try { saveNlBlockValues(); } catch(e){}
+  return ((document.getElementById('nl-subject') || {}).value || '') + '|' + JSON.stringify(_nlBlocks || []);
+}
 var _nlAiWatchT = null;
 function _nlAiWatch(){
   clearInterval(_nlAiWatchT);
@@ -40129,9 +40135,13 @@ async function _nlAiWatchTick(){
   try {
     var snap = await fb.getDoc(ref); var d = snap.exists() ? snap.data() : null;
     if (!d || d.opened || !(Number(d.at) > _nlAiWait.since)) return;
-    _nlAiDraft = d; _nlAiWait = null; clearInterval(_nlAiWatchT);
+    var w = _nlAiWait;
+    _nlAiDraft = d; clearInterval(_nlAiWatchT);
     var onEmail = !!(document.getElementById('page-newsletter') && document.getElementById('page-newsletter').classList.contains('active'));
-    if (onEmail && !_nlComposeHasContent()) { nlAiDraftOpen(); return; }
+    var same = w.snap != null && _nlComposeSnap() === w.snap;
+    // Keep watching after the first draft, so a revised draft from the AI fills in too.
+    _nlAiWait = { since: Number(d.at), until: w.until, snap: null };
+    if (onEmail && (same || !_nlComposeHasContent())) { await nlAiDraftOpen(true); _nlAiWait.snap = _nlComposeSnap(); _nlAiWatch(); return; }
     if (onEmail) { nlAiDraftCheck(); try { _socToast('Your AI’s draft is ready — tap “Open it in Compose”.'); } catch(e){} return; }
     showDealToast('✨ Your AI’s email draft is ready.', 'Open', function(){ nlAiDraftGo(); setTimeout(nlAiDraftOpen, 900); });
   } catch(e){}
