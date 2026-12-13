@@ -39588,6 +39588,27 @@ function ibQuickDelete(id){
   bar.querySelector('button').onclick = function(){ clearTimeout(_ibUndo.t); _ibUndo = null; bar.remove(); _ib.emails.splice(Math.min(idx, _ib.emails.length), 0, e); ibRender(); _ibBadge(); };
 }
 window.ibQuickDelete = ibQuickDelete;
+// Delete from a deal's Comms & email tab: same email, same Undo.
+function ibDealDelete(dealId, id){
+  var list = _ib.dealCache[dealId] || [], e = list.find(function(x){ return x.id === id; }); if (!e) return;
+  if (_ibUndo) { clearTimeout(_ibUndo.t); _ibUndo.commit(); }
+  var idx = list.indexOf(e); list.splice(idx, 1);
+  var el = document.getElementById('ib-deal-' + dealId); if (el) el.innerHTML = _ibDealListHtml(list);
+  var gi = _ib.emails.findIndex(function(x){ return x.id === id; }), ge = gi > -1 ? _ib.emails.splice(gi, 1)[0] : null;
+  var bar = document.getElementById('ib-undo'); if (bar) bar.remove();
+  bar = document.createElement('div'); bar.id = 'ib-undo';
+  bar.style.cssText = 'position:fixed;left:50%;bottom:calc(24px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:#111;color:#fff;border-radius:10px;padding:10px 14px;font-size:13px;display:flex;gap:14px;align-items:center;z-index:10070;box-shadow:0 8px 24px rgba(0,0,0,.25);';
+  bar.innerHTML = '<span>Email deleted</span><button style="background:none;border:none;color:#6EE7B7;font-weight:700;font-size:13px;cursor:pointer;">Undo</button>';
+  document.body.appendChild(bar);
+  var commit = function(){ _ibUndo = null; var b = document.getElementById('ib-undo'); if (b) b.remove(); _socialApi('/api/v1/inbox','POST',{ action:'delete', id:id }).catch(function(){}); delete _ib.full[id]; };
+  _ibUndo = { t: setTimeout(commit, 5000), commit: commit };
+  bar.querySelector('button').onclick = function(){
+    clearTimeout(_ibUndo.t); _ibUndo = null; bar.remove();
+    list.splice(Math.min(idx, list.length), 0, e); var el2 = document.getElementById('ib-deal-' + dealId); if (el2) el2.innerHTML = _ibDealListHtml(list);
+    if (ge) _ib.emails.splice(Math.min(gi, _ib.emails.length), 0, ge);
+  };
+}
+window.ibDealDelete = ibDealDelete;
 async function ibRefresh(btn){ if (btn) btn.disabled = true; try { _ib.addr = await _socialApi('/api/v1/inbox','POST',{ action:'address' }); await ibLoad(false); } catch(e){} ibRender(); }
 window.ibRefresh = ibRefresh;
 async function ibMore(btn){ if (btn) { btn.disabled = true; btn.textContent = 'Loading…'; } try { await ibLoad(true); } catch(e){} ibRender(); }
@@ -39764,10 +39785,11 @@ function _ibDealListHtml(list){
   var head = '<div style="display:flex;align-items:center;justify-content:space-between;padding:6px 0 4px;"><span style="font-size:12px;font-weight:600;color:var(--text2);">✉️ Email</span><span style="font-size:11px;background:var(--surface2);color:var(--text3);padding:2px 7px;border-radius:10px;">' + list.length + '</span></div>';
   if (!list.length) return head + '<div style="font-size:12px;color:var(--text3);padding:2px 2px 10px;">No emails on this deal yet. <a href="#" onclick="go(\'newsletter\',document.querySelector(\'[data-pg=newsletter]\'));nlSwitchView(\'inbox\');return false;">Bring your email in</a>.</div>';
   return head + list.slice(0, 50).map(function(e){
-    return '<div onclick="ibOpenEmail(\'' + e.id + '\')" style="display:flex;gap:8px;padding:5px 0;border-bottom:1px solid var(--border);cursor:pointer;">'
+    return '<div onclick="ibOpenEmail(\'' + e.id + '\')" style="display:flex;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid var(--border);cursor:pointer;">'
       + '<div style="flex:1;min-width:0;"><div style="font-size:12px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + _calEsc(e.fromName || e.from) + (e.atts && e.atts.length ? ' <span style="font-weight:400;color:var(--text3);">📎' + e.atts.length + '</span>' : '') + (e.needsReply && !e.done ? ' <span style="font-size:10px;color:#B91C1C;">needs reply</span>' : '') + '</div>'
       + '<div style="font-size:11.5px;color:var(--text2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + _calEsc(e.subject) + '</div></div>'
-      + '<span style="font-size:10.5px;color:var(--text3);flex-shrink:0;">' + _ibWhen(e.date) + '</span></div>';
+      + '<span style="font-size:10.5px;color:var(--text3);flex-shrink:0;">' + _ibWhen(e.date) + '</span>'
+      + '<button onclick="event.stopPropagation();ibDealDelete(\'' + _calEsc(e.dealId) + '\',\'' + e.id + '\')" title="Delete this email" style="flex-shrink:0;background:none;border:1px solid var(--border);border-radius:7px;width:26px;height:26px;cursor:pointer;font-size:12px;color:#B91C1C;">🗑</button></div>';
   }).join('') + '<div style="height:8px;"></div>';
 }
 
