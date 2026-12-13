@@ -39029,8 +39029,9 @@ function aiRenderCard(fetch){
   var dot = document.getElementById('intg-dot-ai');
   if (dot && _ai.st) {
     var on = AI_APP_LIST.filter(aiHas).map(aiName);
-    dot.textContent = on.length ? ('✓ ' + on.join(' + ')) : 'Not connected';
-    dot.style.color = on.length ? 'var(--green-dk)' : 'var(--text3)';
+    var stale = _aiStale();
+    dot.textContent = stale.length ? '⚠ Refresh needed' : (on.length ? ('✓ ' + on.join(' + ')) : 'Not connected');
+    dot.style.color = stale.length ? '#B45309' : (on.length ? 'var(--green-dk)' : 'var(--text3)');
   }
   var targets = ['intg-ai-body','ai-connect-body'].map(function(id){ return document.getElementById(id); }).filter(Boolean);
   if (!targets.length) return;
@@ -39061,7 +39062,7 @@ function aiRenderCard(fetch){
       + '</div>';
     return '<div class="ai-row-wrap">' + row('grok').replace(/margin-bottom:8px;/, 'margin-bottom:' + (steps ? '4px' : '8px') + ';') + steps + '</div>';
   };
-  var html = row('claude') + row('chatgpt') + grokRow();
+  var html = _aiRefreshHtml() + row('claude') + row('chatgpt') + grokRow();
   try { _wrapsDot(); } catch(e){}
   // Once an AI is connected, offer the daily wraps once, right here.
   if (connected.length && !(_ai.st.wraps && _ai.st.wraps.on)) html += '<div style="display:flex;align-items:center;gap:10px;padding:10px 12px;border:1px dashed var(--green-md);border-radius:9px;background:var(--surface);margin-bottom:8px;">'
@@ -39078,6 +39079,41 @@ function aiRenderCard(fetch){
   targets.forEach(function(t){ t.innerHTML = html; });
 }
 window.aiRenderCard = aiRenderCard;
+// ── "Your AI is missing new tools" ──
+// The worker records which version of NestTrack's tool list each assistant last loaded. When
+// it's behind, the agent is told how to refresh it; the note goes away once their AI reloads.
+var AI_REFRESH_HOW = {
+  claude: 'In Claude: <b>Settings → Connectors</b>, tap <b>⋮</b> next to NestTrack, then <b>Refresh tools list</b>. Start a new chat after.',
+  chatgpt: 'In ChatGPT: <b>Settings → Apps</b> (or Connectors), open NestTrack and tap <b>Refresh</b> if you see it. Start a new chat after.',
+  grok: 'In Grok: start a new chat with Grok Bot. If the new tools still aren’t there, remove NestTrack and add it again.'
+};
+function _aiStale(){ var t = (_ai.st && _ai.st.tools) || {}; return AI_APP_LIST.filter(function(a){ return aiHas(a) && t[a] === 'refresh'; }); }
+function _aiRefreshHtml(){
+  var stale = _aiStale(); if (!stale.length) return '';
+  return '<div style="border:1.5px solid #F59E0B;background:#FFFBEB;border-radius:9px;padding:11px 12px;margin-bottom:10px;font-size:12.5px;line-height:1.55;color:#78350F;">'
+    + '<div style="font-weight:700;margin-bottom:4px;">🔄 Your AI is missing new NestTrack tools</div>'
+    + stale.map(function(a){ return '<div style="margin-top:4px;">' + AI_REFRESH_HOW[a] + '</div>'; }).join('')
+    + '<div style="margin-top:6px;color:#92400E;">Still not showing? Disconnect below and connect again. This note goes away on its own once your AI has the new tools.</div>'
+    + '<button class="btn btn-sm" style="margin-top:8px;" onclick="aiStatus(true).then(function(){ aiRenderCard(false); })">I’ve refreshed — check again</button></div>';
+}
+function aiOpenCard(){
+  try { go('agent', document.querySelector('[data-pg=agent]')); } catch(e){}
+  setTimeout(function(){
+    try { switchAgentTab('profile'); } catch(e){}
+    setTimeout(function(){ var d = document.getElementById('intg-ai'); if (!d) return; d.open = true; aiRenderCard(true); d.scrollIntoView({ behavior:'smooth', block:'start' }); }, 300);
+  }, 200);
+}
+window.aiOpenCard = aiOpenCard;
+// Once a day, a note when they open NestTrack.
+async function _aiRefreshNudge(){
+  try {
+    await aiStatus();
+    var stale = _aiStale(); if (!stale.length) return;
+    var key = 'nt_ai_refresh_nudge', today = new Date().toDateString();
+    try { if (localStorage.getItem(key) === today) return; localStorage.setItem(key, today); } catch(e){}
+    showDealToast('🔄 New NestTrack tools are ready for ' + stale.map(aiName).join(' & ') + '. One tap to refresh them.', 'How', aiOpenCard);
+  } catch(e){}
+}
 async function aiPrefer(app){
   try { var r = await _socialApi('/api/v1/ai/prefer','POST',{ app:app }); if (_ai.st) _ai.st.preferred = r.preferred; aiRelabel(); aiRenderCard(false); }
   catch(e){ alert(e.message || 'Could not save that.'); }
@@ -39813,7 +39849,7 @@ async function _aiActCheck(){
   } catch(e){}
 }
 document.addEventListener('visibilitychange', function(){ if (document.visibilityState === 'visible') setTimeout(_aiActCheck, 1200); });
-setTimeout(function _aiActBoot(){ if (typeof userProfile !== 'undefined' && userProfile && userProfile.role) _aiActCheck(); else setTimeout(_aiActBoot, 4000); }, 6000);
+setTimeout(function _aiActBoot(){ if (typeof userProfile !== 'undefined' && userProfile && userProfile.role) { _aiActCheck(); if (userProfile.role === 'agent' || userProfile.role === 'lender') setTimeout(_aiRefreshNudge, 9000); } else setTimeout(_aiActBoot, 4000); }, 6000);
 function _ibBar(text, onUndo, ms){
   var bar = document.getElementById('ib-undo2'); if (bar) bar.remove();
   bar = document.createElement('div'); bar.id = 'ib-undo2';
