@@ -39333,6 +39333,7 @@ async function ibLoad(more){
   _ib.more = rows.length >= 100;
   _ib.loaded = true;
   _ibBadge();
+  setTimeout(_ibAutoParties, 400);
 }
 function _ibBadge(){
   var n = _ib.emails.filter(function(e){ return e.needsReply && !e.done && !e.bulk; }).length;
@@ -39566,7 +39567,7 @@ function _ibRowHtml(e){
     + '<div style="display:flex;align-items:center;gap:6px;padding:4px 16px 14px;flex-wrap:wrap;">'
     +   (e.bulk ? '' : _ibDealSelect(e))
     +   '<span style="flex:1;"></span>'
-    +   '<a href="' + _calEsc(_ibReplyUrl(e)) + '" target="_blank" rel="noopener" onclick="event.stopPropagation()" title="Reply" style="' + ico + '">↩ Reply</a>'
+    +   '<a href="' + _calEsc(_ibReplyUrl(e)) + '" target="_blank" rel="noopener" onclick="event.stopPropagation();_ibAwaitSend(\'' + e.id + '\')" title="Reply" style="' + ico + '">↩ Reply</a>'
     +   '<button onclick="event.stopPropagation();ibMark(\'' + e.id + '\',\'done\')" title="' + (e.done ? 'Mark not done' : 'Done') + '" style="' + ico + '">' + (e.done ? '↺' : '✓') + '</button>'
     +   '<button onclick="event.stopPropagation();ibQuickDelete(\'' + e.id + '\')" title="Delete" style="' + ico + 'color:#B91C1C;">🗑</button>'
     + '</div>'
@@ -39589,16 +39590,10 @@ function _ibDraftHtml(e){
     ? '<textarea id="ib-dr-' + e.id + '" style="width:100%;box-sizing:border-box;min-height:120px;font-size:14px;line-height:1.6;padding:8px 10px;border:1px solid var(--green-md);border-radius:8px;font-family:inherit;">' + _calEsc(e.draft || '') + '</textarea>'
       + '<div style="display:flex;gap:6px;margin-top:8px;"><button class="btn btn-sm btn-g" style="margin:0;" onclick="ibDraftSave(\'' + e.id + '\')">Save</button><button ' + b + ' onclick="delete _ibEditing[\'' + e.id + '\'];ibRender();">Cancel</button></div>'
     : '<div style="font-size:14px;line-height:1.6;white-space:pre-wrap;word-break:break-word;color:var(--text);">' + _calEsc(e.draft) + '</div>'
-      + (e.draftOpened
-        ? '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;align-items:center;background:var(--surface);border:1px solid var(--green-md);border-radius:8px;padding:8px 10px;">'
-          + '<span style="font-size:13px;font-weight:600;">Sent it?</span>'
-          + '<button class="btn btn-sm btn-g" style="margin:0;" onclick="ibReplied(\'' + e.id + '\')">✓ Yes, sent</button>'
-          + '<button ' + b + ' onclick="ibNotYet(\'' + e.id + '\')">Not yet</button>'
-          + '<span style="font-size:11.5px;color:var(--text3);">Your next wrap checks your Sent mail too.</span></div>'
-        : '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px;align-items:center;">'
+      + '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px;align-items:center;">'
           + '<button class="btn btn-sm btn-g" style="margin:0;" onclick="ibDraftSend(\'' + e.id + '\')">Send ↗</button>'
           + '<button ' + b + ' onclick="_ibEditing[\'' + e.id + '\']=1;ibRender();">Edit</button>'
-          + '<span style="flex:1;"></span><button onclick="ibDraftDiscard(\'' + e.id + '\')" title="Throw this draft away" style="background:none;border:none;color:var(--text3);font-size:12px;cursor:pointer;">Discard</button></div>');
+          + '<span style="flex:1;"></span><button onclick="ibDraftDiscard(\'' + e.id + '\')" title="Throw this draft away" style="background:none;border:none;color:var(--text3);font-size:12px;cursor:pointer;">Discard</button></div>';
   return '<div style="display:flex;gap:8px;align-items:flex-start;padding:0 16px 14px 26px;">'
     + '<span style="color:var(--green-dk);font-size:18px;line-height:1;margin-top:8px;">↳</span>'
     + '<div style="flex:1;min-width:0;background:var(--green-lt);border-left:3px solid var(--green-md);border-radius:8px;padding:10px 14px;">'
@@ -39618,8 +39613,8 @@ function ibDraftSend(id){
   try { window.open(url, '_blank'); } catch(x){ location.href = url; }
   _ibPatchLocal(id, { draftOpened:true });
   _socialApi('/api/v1/inbox','POST',{ action:'mark', id:id, draftOpened:true }).catch(function(){});
+  _ibAwaitSend(id);
   ibRender();
-  try { _socToast(e.draftInMail ? 'Your draft is waiting in that email. Press Send there, then tap “Yes, sent” here.' : 'Opened with your reply filled in. Press Send there, then tap “Yes, sent” here.'); } catch(x){}
 }
 window.ibDraftSend = ibDraftSend;
 async function ibDraftSave(id){
@@ -39644,6 +39639,106 @@ async function ibNotYet(id){
   _socialApi('/api/v1/inbox','POST',{ action:'mark', id:id, draftOpened:false }).catch(function(){});
 }
 window.ibNotYet = ibNotYet;
+// Send = done: when you come back from your email after pressing Send or Reply, it's marked replied, with Undo.
+function _ibAwaitSend(id){ _ib.pendingSent = { id:id, at:Date.now() }; }
+window._ibAwaitSend = _ibAwaitSend;
+function _ibBar(text, onUndo, ms){
+  var bar = document.getElementById('ib-undo2'); if (bar) bar.remove();
+  bar = document.createElement('div'); bar.id = 'ib-undo2';
+  bar.style.cssText = 'position:fixed;left:50%;bottom:calc(72px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:#111;color:#fff;border-radius:10px;padding:10px 14px;font-size:13px;display:flex;gap:14px;align-items:center;z-index:10070;box-shadow:0 8px 24px rgba(0,0,0,.25);max-width:calc(100vw - 32px);';
+  bar.innerHTML = '<span></span><button style="background:none;border:none;color:#6EE7B7;font-weight:700;font-size:13px;cursor:pointer;flex-shrink:0;">Undo</button>';
+  bar.firstChild.textContent = text;
+  document.body.appendChild(bar);
+  var t = setTimeout(function(){ bar.remove(); }, ms || 7000);
+  bar.querySelector('button').onclick = function(){ clearTimeout(t); bar.remove(); try { onUndo(); } catch(e){} };
+}
+async function _ibBackFromSend(){
+  var p = _ib.pendingSent; if (!p || Date.now() - p.at < 3000) return;
+  _ib.pendingSent = null;
+  var e = _ibFind(p.id); if (!e || e.repliedAt) return;
+  var prev = { needsReply: e.needsReply, done: e.done };
+  _ibPatchLocal(p.id, { done:true, needsReply:false, repliedAt:Date.now() }); ibRender();
+  _socialApi('/api/v1/inbox','POST',{ action:'mark', id:p.id, replied:true }).catch(function(){});
+  _ibBar('✓ Marked replied: ' + (e.subject || ''), function(){
+    _ibPatchLocal(p.id, { done:prev.done, needsReply:prev.needsReply, repliedAt:0 }); ibRender();
+    _socialApi('/api/v1/inbox','POST',{ action:'mark', id:p.id, replied:false, needsReply:prev.needsReply }).catch(function(){});
+  });
+}
+document.addEventListener('visibilitychange', function(){ if (document.visibilityState === 'visible') setTimeout(_ibBackFromSend, 300); });
+window.addEventListener('focus', function(){ setTimeout(_ibBackFromSend, 300); });
+
+// Auto-add people to deals: someone emails about a deal they aren't on → they're added, role guessed, with Undo.
+var IB_RELAY = /^(no-?reply|noreply|do-?not-?reply|notifications?|hit-reply|bounces?|mailer|postmaster)[@+]|@(dotloop\.com|docusign\.(net|com)|skyslope\.com|authentisign\.com|showingtime\.com|zillow\.com|realtor\.com|nesttrack\.io|nesttrackmail\.com)$/i;
+function _ibRole(email){
+  var dom = String(email).split('@')[1] || '';
+  return /title|escrow|abstract|closing/i.test(dom) ? 'Title' : /mortgage|lend|loan|bank|credit|financ|nexa/i.test(dom) ? 'Lender' : /inspect/i.test(dom) ? 'Inspector'
+    : /law|legal|attorney|esq/i.test(dom) ? 'Attorney' : /apprais/i.test(dom) ? 'Appraiser' : /realt|homes|properties|kw\.com|exp|compass|coldwell|century21|remax|howard|berkshire|real\.?broker|therealbrokerage/i.test(dom) ? 'Other Agent' : 'Other';
+}
+async function _ibAutoParties(){
+  if (typeof _deals === 'undefined' || !_deals || !_deals.length) return;
+  var key = 'nt_ib_autop_' + _ibAid(), seen = {};
+  try { (JSON.parse(localStorage.getItem(key) || '[]')).forEach(function(i){ seen[i] = 1; }); } catch(e){}
+  var me = String((typeof userProfile !== 'undefined' && userProfile && userProfile.email) || (typeof currentUser !== 'undefined' && currentUser && currentUser.email) || '').toLowerCase();
+  var adds = {};   // dealId -> [{party, emailId}]
+  _ib.emails.forEach(function(e){
+    if (seen[e.id] || e.bulk || !e.dealId || !e.from) return;
+    seen[e.id] = 1;
+    var from = String(e.from).toLowerCase();
+    if (from === me || IB_RELAY.test(from)) return;
+    var deal = _deals.find(function(d){ return d.id === e.dealId; }); if (!deal) return;
+    if ((deal.parties||[]).some(function(p){ return String(p.email||'').toLowerCase() === from; })) return;
+    if (String(deal.clientEmail||'').toLowerCase() === from) return;
+    var b = (typeof myBuyers!=='undefined' && myBuyers || []).find(function(x){ return x.uid === deal.clientUid; });
+    if (b && String(b.email||'').toLowerCase() === from) return;
+    var list = adds[deal.id] = adds[deal.id] || [];
+    if (list.some(function(x){ return x.party.email === from; })) return;
+    var role = _ibRole(from);
+    list.push({ party:{ role:role, name:String(e.fromName || from).replace(/\s*\(via [^)]*\)\s*$/i, '').slice(0, 80), email:from, phone:'', showClient: typeof _partyDefaultShow==='function' ? _partyDefaultShow(role) : false } });
+  });
+  try { localStorage.setItem(key, JSON.stringify(Object.keys(seen).slice(-3000))); } catch(e){}
+  var dealIds = Object.keys(adds).slice(0, 10);
+  for (var i = 0; i < dealIds.length; i++) {
+    var deal = _deals.find(function(d){ return d.id === dealIds[i]; }), list = adds[dealIds[i]];
+    var parties = (deal.parties||[]).concat(list.map(function(x){ return x.party; }));
+    try { await fb.updateDoc(_dealDoc(deal.id), { parties:parties }); deal.parties = parties; } catch(e){ continue; }
+    (function(deal, list){
+      _ibBar('Added ' + list.map(function(x){ return x.party.name + ' (' + x.party.role + ')'; }).join(', ') + ' to ' + _ibDealLabel(deal), async function(){
+        var drop = list.map(function(x){ return x.party.email; });
+        var keep = (deal.parties||[]).filter(function(p){ return drop.indexOf(String(p.email||'').toLowerCase()) === -1; });
+        try { await fb.updateDoc(_dealDoc(deal.id), { parties:keep }); deal.parties = keep; ibRender(); } catch(e){}
+      }, 9000);
+    })(deal, list);
+  }
+  if (dealIds.length) { ibSyncIndex(true); ibRender(); }
+}
+
+// Swipe on a phone: right = done, left = delete.
+(function(){
+  var sx = 0, sy = 0, row = null, dx = 0, on = false;
+  document.addEventListener('touchstart', function(ev){
+    var r = ev.target.closest && ev.target.closest('[id^="ib-row-"]');
+    if (!r || ev.target.closest('select,button,a,textarea,input,details') || r.querySelector('[id^="ib-det-"]').innerHTML) { row = null; return; }
+    row = r; sx = ev.touches[0].clientX; sy = ev.touches[0].clientY; dx = 0; on = false;
+  }, { passive:true });
+  document.addEventListener('touchmove', function(ev){
+    if (!row) return;
+    var x = ev.touches[0].clientX - sx, y = ev.touches[0].clientY - sy;
+    if (!on && Math.abs(x) > 12 && Math.abs(x) > Math.abs(y) * 1.5) on = true;
+    if (!on) return;
+    dx = x;
+    row.style.transition = 'none';
+    row.style.transform = 'translateX(' + dx + 'px)';
+    row.style.background = dx > 0 ? (dx > 90 ? '#DCFCE7' : 'var(--surface)') : (dx < -90 ? '#FEE2E2' : 'var(--surface)');
+  }, { passive:true });
+  document.addEventListener('touchend', function(){
+    if (!row) return;
+    var r = row, id = r.id.replace('ib-row-', ''); row = null;
+    r.style.transition = 'transform .2s'; r.style.transform = ''; r.style.background = '';
+    if (!on) return;
+    if (dx > 90) { var e = _ibFind(id); if (e && !e.done) ibMark(id, 'done'); }
+    else if (dx < -90) ibQuickDelete(id);
+  });
+})();
 // Keep the inbox current while it's on screen: whatever your AI files, tags or drafts shows up by itself.
 function _ibSig(list){ return JSON.stringify((list||[]).map(function(e){ return [e.id, e.dealId, e.draft, e.needsReply, e.done, e.repliedAt, e.draftOpened, e.atts && e.atts.length]; })); }
 async function _ibLive(){
@@ -39658,6 +39753,7 @@ async function _ibLive(){
     _ib.emails = rows.concat(_ib.emails.slice(rows.length).filter(function(e){ return !rows.some(function(x){ return x.id === e.id; }); }));
     _ib.dealCache = {};
     ibRender(); _ibBadge();
+    setTimeout(_ibAutoParties, 400);
   } catch(e){}
 }
 setInterval(_ibLive, 20000);
