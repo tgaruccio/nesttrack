@@ -39292,18 +39292,32 @@ window.aiRenderCard = aiRenderCard;
 // it's behind, the agent is told how to refresh it; the note goes away once their AI reloads.
 var AI_REFRESH_HOW = {
   claude: 'In Claude: <b>Settings → Connectors</b>, tap <b>⋮</b> next to NestTrack, then <b>Refresh tools list</b>. Start a new chat after.',
-  chatgpt: 'In ChatGPT: <b>Settings → Apps</b> (or Connectors), open NestTrack and tap <b>Refresh</b> if you see it. Start a new chat after.',
+  chatgpt: 'ChatGPT only uses the NestTrack tools OpenAI has approved, so new ones arrive once OpenAI approves NestTrack’s latest update. Nothing to do on your side.',
   grok: 'In Grok: start a new chat with Grok Bot. If the new tools still aren’t there, remove NestTrack and add it again.'
 };
-function _aiStale(){ var t = (_ai.st && _ai.st.tools) || {}; return AI_APP_LIST.filter(function(a){ return aiHas(a) && t[a] === 'refresh'; }); }
+// ChatGPT can't be refreshed by the agent: OpenAI reviews each new set of tools first. So it is
+// mentioned in the box, but never turns the card amber or nags.
+function _aiStaleAll(){ var t = (_ai.st && _ai.st.tools) || {}; return AI_APP_LIST.filter(function(a){ return aiHas(a) && t[a] === 'refresh'; }); }
+function _aiStale(){ return _aiStaleAll().filter(function(a){ return a !== 'chatgpt'; }); }
 function _aiRefreshHtml(){
-  var stale = _aiStale(); if (!stale.length) return '';
+  var stale = _aiStale(), gpt = _aiStaleAll().indexOf('chatgpt') !== -1;
+  if (!stale.length) return gpt ? '<div style="border:1px solid var(--border);background:var(--surface);border-radius:9px;padding:10px 12px;margin-bottom:10px;font-size:12px;line-height:1.5;color:var(--text2);">ℹ️ ' + AI_REFRESH_HOW.chatgpt + '</div>' : '';
   return '<div style="border:1.5px solid #F59E0B;background:#FFFBEB;border-radius:9px;padding:11px 12px;margin-bottom:10px;font-size:12.5px;line-height:1.55;color:#78350F;">'
     + '<div style="font-weight:700;margin-bottom:4px;">🔄 Your AI is missing new NestTrack tools</div>'
-    + stale.map(function(a){ return '<div style="margin-top:4px;">' + AI_REFRESH_HOW[a] + '</div>'; }).join('')
+    + stale.concat(gpt ? ['chatgpt'] : []).map(function(a){ return '<div style="margin-top:4px;">' + AI_REFRESH_HOW[a] + '</div>'; }).join('')
     + '<div style="margin-top:6px;color:#92400E;">Still not showing? Disconnect below and connect again. This note goes away on its own once your AI has the new tools.</div>'
-    + '<button class="btn btn-sm" style="margin-top:8px;" onclick="aiStatus(true).then(function(){ aiRenderCard(false); })">I’ve refreshed — check again</button></div>';
+    + '<button class="btn btn-sm" style="margin-top:8px;" onclick="aiRefreshCheck(this)">I’ve refreshed — check again</button></div>';
 }
+async function aiRefreshCheck(btn){
+  if (btn) { btn.disabled = true; btn.textContent = 'Checking…'; }
+  await aiStatus(true);
+  var stale = _aiStale(), ok = AI_APP_LIST.filter(function(a){ return aiHas(a) && stale.indexOf(a) === -1 && a !== 'chatgpt'; });
+  aiRenderCard(false);
+  try { _socToast(stale.length
+    ? stale.map(aiName).join(' & ') + ' still has the old list. Refresh it there, then start a new chat and ask it anything about NestTrack — it loads the new tools then.'
+    : (ok.length ? ok.map(aiName).join(' & ') + (ok.length === 1 ? ' is' : ' are') + ' up to date.' : 'All set.')); } catch(e){}
+}
+window.aiRefreshCheck = aiRefreshCheck;
 function aiOpenCard(){
   try { go('agent', document.querySelector('[data-pg=agent]')); } catch(e){}
   setTimeout(function(){
