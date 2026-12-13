@@ -39508,20 +39508,85 @@ function _ibTagHtml(e){
   if (e.dealId) return '<span style="display:inline-flex;align-items:center;gap:4px;font-size:11px;background:var(--green-lt);color:var(--green-dk);border:1px solid var(--green-md);border-radius:20px;padding:1px 8px;white-space:nowrap;max-width:220px;overflow:hidden;text-overflow:ellipsis;">🏠 ' + _calEsc(e.dealLabel || 'Deal') + (e.tagBy === 'ai' ? ' <b style="font-size:9.5px;">AI</b>' : '') + '</span>';
   return e.bulk ? '' : '<span style="font-size:11px;color:var(--text3);border:1px dashed var(--border);border-radius:20px;padding:1px 8px;white-space:nowrap;">No deal</span>';
 }
+// One row, three one-click actions: pick a deal, Reply, Delete (with Undo). Clicking the text opens it.
+function _ibReplyUrl(e){
+  var link = e.link || (e.msgId && /@/.test(e.msgId) ? 'https://mail.google.com/mail/u/0/#search/rfc822msgid%3A' + encodeURIComponent(e.msgId) : '');
+  if (link) return link;     // opens the email in Gmail/Outlook, Reply is right there with the thread
+  return 'mailto:' + encodeURIComponent(e.from) + '?subject=' + encodeURIComponent(/^re:/i.test(e.subject) ? e.subject : 'Re: ' + e.subject);
+}
+function _ibDealSelect(e){
+  var deals = _ibDeals();
+  var known = !e.dealId || deals.some(function(d){ return d.id === e.dealId; });
+  var opts = deals.map(function(d){ return '<option value="' + _calEsc(d.id) + '"' + (d.id === e.dealId ? ' selected' : '') + '>' + _calEsc(_ibDealLabel(d)) + '</option>'; }).join('')
+    + (!known ? '<option value="' + _calEsc(e.dealId) + '" selected>' + _calEsc(e.dealLabel || 'Deal') + '</option>' : '');
+  if (!e.dealId) return '<select onclick="event.stopPropagation()" onchange="event.stopPropagation();ibTag(\'' + e.id + '\', this.value)" title="Tie this email to a deal"'
+    + ' style="max-width:190px;font-size:11.5px;padding:3px 6px;border-radius:20px;border:1px dashed var(--border);background:var(--surface);color:var(--text2);cursor:pointer;">'
+    + '<option value="">🏠 Add to deal…</option>' + opts + '</select>';
+  // Tagged: the deal is a link straight to it; the small ▾ beside it changes or removes it.
+  return '<span style="display:inline-flex;align-items:center;border:1px solid var(--green-md);background:var(--green-lt);border-radius:20px;overflow:hidden;max-width:240px;">'
+    + '<a href="#" onclick="event.stopPropagation();ibGoDeal(\'' + _calEsc(e.dealId) + '\');return false;" title="Open this deal" style="font-size:11.5px;color:var(--green-dk);font-weight:600;padding:3px 4px 3px 9px;text-decoration:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">🏠 ' + _calEsc(e.dealLabel || 'Deal') + ' ↗</a>'
+    + '<select onclick="event.stopPropagation()" onchange="event.stopPropagation();ibTag(\'' + e.id + '\', this.value)" title="Change the deal" style="width:22px;border:none;border-left:1px solid var(--green-md);background:transparent;color:var(--green-dk);font-size:11px;padding:3px 0;cursor:pointer;appearance:auto;">'
+    + '<option value="' + _calEsc(e.dealId) + '" selected></option><option value="">— No deal —</option>' + opts.replace(' selected', '') + '</select></span>';
+}
+// Opens Deal Tracker on that deal, scrolled to it, on its Comms & email tab.
+function ibGoDeal(dealId){
+  try { go('agent', document.querySelector('[data-pg=agent]')); } catch(e){}
+  setTimeout(function(){
+    try { switchAgentTab('deals'); } catch(e){}
+    setTimeout(function(){
+      var card = document.getElementById('deal-card-' + dealId);
+      if (!card && typeof filterDeals === 'function') { try { filterDeals('all'); } catch(e){} card = document.getElementById('deal-card-' + dealId); }
+      if (!card) { try { _socToast('That deal isn’t in your Deal Tracker list right now.'); } catch(e){} return; }
+      try { dealTab(dealId, 'comms'); } catch(e){}
+      card.scrollIntoView({ behavior:'smooth', block:'start' });
+      card.style.transition = 'box-shadow .3s'; card.style.boxShadow = '0 0 0 3px var(--green-md)';
+      setTimeout(function(){ card.style.boxShadow = ''; }, 2200);
+    }, 350);
+  }, 200);
+}
+window.ibGoDeal = ibGoDeal;
 function _ibRowHtml(e){
   var bold = !e.done ? 'font-weight:600;' : 'color:var(--text3);';
+  var ico = 'display:inline-flex;align-items:center;justify-content:center;height:28px;min-width:28px;padding:0 8px;border:1px solid var(--border);border-radius:8px;background:var(--surface);font-size:12px;color:var(--text2);cursor:pointer;text-decoration:none;';
   return '<div id="ib-row-' + e.id + '" style="border-bottom:1px solid var(--border);">'
-    + '<div onclick="ibShow(\'' + e.id + '\')" style="display:flex;gap:10px;padding:10px 12px;cursor:pointer;align-items:flex-start;' + (e.done ? 'opacity:.65;' : '') + '">'
-    + '<div style="flex:1;min-width:0;">'
+    + '<div style="display:flex;gap:10px;padding:10px 12px;align-items:flex-start;' + (e.done ? 'opacity:.65;' : '') + '">'
+    + '<div onclick="ibShow(\'' + e.id + '\')" style="flex:1;min-width:0;cursor:pointer;">'
     +   '<div style="display:flex;gap:8px;align-items:center;min-width:0;"><span style="font-size:13px;' + bold + 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + _calEsc(e.fromName || e.from) + '</span>'
     +   (e.needsReply && !e.done ? '<span style="font-size:10.5px;background:#FEE2E2;color:#B91C1C;border-radius:10px;padding:1px 7px;white-space:nowrap;">Needs reply</span>' : '')
-    +   (e.atts && e.atts.length ? '<span style="font-size:11px;color:var(--text3);">📎' + e.atts.length + '</span>' : '') + '</div>'
+    +   (e.tagBy === 'ai' ? '<span style="font-size:10px;color:var(--text3);">AI</span>' : '')
+    +   (e.atts && e.atts.length ? '<span style="font-size:11px;color:var(--text3);">📎' + e.atts.length + '</span>' : '')
+    +   '<span style="margin-left:auto;font-size:11px;color:var(--text3);flex-shrink:0;">' + _ibWhen(e.date) + '</span></div>'
     +   '<div style="font-size:12.5px;' + bold + 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:1px;">' + _calEsc(e.subject) + '</div>'
     +   '<div style="font-size:12px;color:var(--text3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:1px;">' + _calEsc(e.snippet) + '</div>'
     + '</div>'
-    + '<div style="display:flex;flex-direction:column;align-items:flex-end;gap:5px;flex-shrink:0;"><span style="font-size:11px;color:var(--text3);">' + _ibWhen(e.date) + '</span>' + _ibTagHtml(e) + '</div>'
-    + '</div><div id="ib-det-' + e.id + '"></div></div>';
+    + '</div>'
+    + '<div style="display:flex;align-items:center;gap:6px;padding:0 12px 10px;flex-wrap:wrap;">'
+    +   (e.bulk ? '' : _ibDealSelect(e))
+    +   '<span style="flex:1;"></span>'
+    +   '<a href="' + _calEsc(_ibReplyUrl(e)) + '" target="_blank" rel="noopener" onclick="event.stopPropagation()" title="Reply" style="' + ico + '">↩ Reply</a>'
+    +   '<button onclick="event.stopPropagation();ibMark(\'' + e.id + '\',\'done\')" title="' + (e.done ? 'Mark not done' : 'Done') + '" style="' + ico + '">' + (e.done ? '↺' : '✓') + '</button>'
+    +   '<button onclick="event.stopPropagation();ibQuickDelete(\'' + e.id + '\')" title="Delete" style="' + ico + 'color:#B91C1C;">🗑</button>'
+    + '</div>'
+    + '<div id="ib-det-' + e.id + '"></div></div>';
 }
+// Delete at once, with 5 seconds to undo.
+var _ibUndo = null;
+function ibQuickDelete(id){
+  var e = _ibFind(id); if (!e) return;
+  if (_ibUndo) { clearTimeout(_ibUndo.t); _ibUndo.commit(); }
+  var idx = _ib.emails.indexOf(e);
+  _ib.emails.splice(idx, 1); if (_ib.openId === id) _ib.openId = '';
+  ibRender(); _ibBadge();
+  var bar = document.getElementById('ib-undo'); if (bar) bar.remove();
+  bar = document.createElement('div'); bar.id = 'ib-undo';
+  bar.style.cssText = 'position:fixed;left:50%;bottom:calc(24px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:#111;color:#fff;border-radius:10px;padding:10px 14px;font-size:13px;display:flex;gap:14px;align-items:center;z-index:10070;box-shadow:0 8px 24px rgba(0,0,0,.25);';
+  bar.innerHTML = '<span>Email deleted</span><button style="background:none;border:none;color:#6EE7B7;font-weight:700;font-size:13px;cursor:pointer;">Undo</button>';
+  document.body.appendChild(bar);
+  var commit = function(){ _ibUndo = null; var b = document.getElementById('ib-undo'); if (b) b.remove(); _socialApi('/api/v1/inbox','POST',{ action:'delete', id:id }).catch(function(){}); delete _ib.full[id]; _ib.dealCache = {}; };
+  _ibUndo = { t: setTimeout(commit, 5000), commit: commit };
+  bar.querySelector('button').onclick = function(){ clearTimeout(_ibUndo.t); _ibUndo = null; bar.remove(); _ib.emails.splice(Math.min(idx, _ib.emails.length), 0, e); ibRender(); _ibBadge(); };
+}
+window.ibQuickDelete = ibQuickDelete;
 async function ibRefresh(btn){ if (btn) btn.disabled = true; try { _ib.addr = await _socialApi('/api/v1/inbox','POST',{ action:'address' }); await ibLoad(false); } catch(e){} ibRender(); }
 window.ibRefresh = ibRefresh;
 async function ibMore(btn){ if (btn) { btn.disabled = true; btn.textContent = 'Loading…'; } try { await ibLoad(true); } catch(e){} ibRender(); }
@@ -39565,6 +39630,7 @@ async function ibShow(id, keep){
     + '<div style="font-size:12px;color:var(--text2);line-height:1.5;"><b>' + _calEsc(e.fromName) + '</b> &lt;' + _calEsc(e.from) + '&gt; · ' + new Date(e.date).toLocaleString([], { month:'short', day:'numeric', hour:'numeric', minute:'2-digit' })
     + (e.to ? '<br><span style="color:var(--text3);">To: ' + _calEsc(e.to) + (e.cc ? ' · Cc: ' + _calEsc(e.cc) : '') + '</span>' : '') + '</div>'
     + '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;"><span style="font-size:12px;font-weight:600;">Deal</span><select onchange="ibTag(\'' + e.id + '\', this.value)" style="flex:1;min-width:180px;max-width:360px;font-size:12.5px;">' + opt + '</select>'
+    + (e.dealId ? '<a href="#" onclick="ibGoDeal(\'' + _calEsc(e.dealId) + '\');return false;" style="font-size:12px;font-weight:600;">Open deal ↗</a>' : '')
     + (e.tagBy === 'auto' ? '<span style="font-size:11px;color:var(--text3);">matched automatically</span>' : e.tagBy === 'ai' ? '<span style="font-size:11px;color:var(--text3);">tagged by your AI</span>' : '') + '</div>'
     + (deal && !onDeal && e.from ? '<div id="ib-party-' + e.id + '" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:12.5px;background:var(--green-lt);border-radius:8px;padding:7px 9px;">'
       + '<span>' + _calEsc(e.fromName || e.from) + ' isn’t on this deal.</span><select id="ib-role-' + e.id + '" style="font-size:12px;width:auto;">'
@@ -39593,7 +39659,7 @@ async function ibTag(id, dealId){
     var r = await _socialApi('/api/v1/inbox','POST',{ action:'tag', id:id, dealId:dealId, dealLabel: d ? _ibDealLabel(d) : '' });
     _ibPatchLocal(id, { dealId:r.dealId, dealLabel:r.dealLabel || (d ? _ibDealLabel(d) : ''), tagBy: dealId ? 'manual' : '', suggestAdd:false });
     _ib.dealCache = {};
-    try { _socToast(dealId ? 'Tagged. Future email from this sender goes to that deal too.' : 'Untagged.'); } catch(e){}
+    try { _socToast(dealId ? '✓ Added to ' + (d ? _ibDealLabel(d) : 'the deal') : 'Removed from the deal'); } catch(e){}
   } catch(e){ alert(e.message || 'Could not tag it.'); }
   ibRender();
 }
