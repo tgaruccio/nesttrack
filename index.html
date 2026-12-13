@@ -3819,6 +3819,28 @@ textarea.pln-in.short{min-height:140px;}
         <div id="intg-ai-body" style="padding:0 14px 14px;"></div>
       </details>
 
+      <div style="font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:var(--text3);margin-bottom:8px;">Your day</div>
+      <details class="intg-card" id="intg-cal" ontoggle="if(this.open) calRenderCard(true)" style="background:var(--surface2);border:1px solid var(--border);border-radius:var(--r);margin-bottom:8px;">
+        <summary style="list-style:none;cursor:pointer;padding:13px 14px;">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+            <div style="font-size:13.5px;font-weight:600;">📅 Calendar</div>
+            <span id="intg-dot-cal" style="font-size:10.5px;color:var(--text3);white-space:nowrap;"></span>
+          </div>
+          <div style="font-size:11.5px;color:var(--text2);line-height:1.5;margin-top:3px;">Your calendar items show on your to-do list. Your AI reads them for your daily wraps.</div>
+        </summary>
+        <div id="intg-cal-body" style="padding:0 14px 14px;"></div>
+      </details>
+      <details class="intg-card" id="intg-wraps" ontoggle="if(this.open) wrapsRender(true)" style="background:var(--surface2);border:1px solid var(--border);border-radius:var(--r);margin-bottom:18px;">
+        <summary style="list-style:none;cursor:pointer;padding:13px 14px;">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+            <div style="font-size:13.5px;font-weight:600;">☀️ Daily wraps</div>
+            <span id="intg-dot-wraps" style="font-size:10.5px;color:var(--text3);white-space:nowrap;"></span>
+          </div>
+          <div style="font-size:11.5px;color:var(--text2);line-height:1.5;margin-top:3px;">A morning and afternoon rundown from your AI, saved to your dashboard.</div>
+        </summary>
+        <div id="intg-wraps-body" style="padding:0 14px 14px;"></div>
+      </details>
+
       <div style="font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:var(--text3);margin-bottom:8px;">Bring leads in</div>
       <div class="intg-grid" style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:18px;">
         <details class="intg-card" id="intg-lead" style="background:var(--surface2);border:1px solid var(--border);border-radius:var(--r);">
@@ -11056,7 +11078,7 @@ async function showApp() {
     // to show, so they sat on "Loading" indefinitely.
     var _bootLoads = [
       (async function(){ try { await loadBuyersForAgent(); } catch(e){ console.log('loadBuyers:', e && e.message); } })(),
-      (async function(){ try { await todoLoad(); } catch(e){ console.log('todoLoad:', e && e.message); } })(),
+      (async function(){ try { await todoLoad(); } catch(e){ console.log('todoLoad:', e && e.message); } try { injectCalendarTodos(); } catch(e){} })(),
       (async function(){ try { await scheduleLoad(); } catch(e){} try { injectScheduleBlocks(); } catch(e){} })()
     ];
     if (isAgent) _bootLoads.push((async function(){ try { await _ensureRosterForUser(); } catch(e){} try { _teamChatRenderMembers(); } catch(e){} })());
@@ -20400,7 +20422,7 @@ async function todoToggle(id) {
     completed.sort(function(a,b){ return (a.doneAt||0)-(b.doneAt||0); });
     var oldest = completed.slice(0, completed.length - 10);
     oldest.forEach(function(x){
-      if (String(x.id).indexOf('appt-') === 0 && (_todoDismissedAppt || []).indexOf(x.id) === -1) _todoDismissedAppt.push(x.id);
+      if ((String(x.id).indexOf('appt-') === 0 || String(x.id).indexOf('cal-') === 0) && (_todoDismissedAppt || []).indexOf(x.id) === -1) _todoDismissedAppt.push(x.id);
       _todos = _todos.filter(function(y){ return y.id !== x.id; });
     });
   }
@@ -20412,7 +20434,7 @@ window.todoToggle = todoToggle;
 
 async function todoDelete(id) {
   var realId = (window._todoMap && window._todoMap[id]) || id;
-  if (String(realId).indexOf('appt-') === 0 && (_todoDismissedAppt || []).indexOf(realId) === -1) _todoDismissedAppt.push(realId);
+  if ((String(realId).indexOf('appt-') === 0 || String(realId).indexOf('cal-') === 0) && (_todoDismissedAppt || []).indexOf(realId) === -1) _todoDismissedAppt.push(realId);
   _todos = _todos.filter(function(t){ return t.id !== realId; });
   await todoSave();
   todoRender();
@@ -20692,7 +20714,7 @@ function todoItemHTML(t, today) {
   var sid = t.id.replace(/[^a-zA-Z0-9_]/g, '_');
   var chkBg = t.done ? 'var(--green)' : 'var(--surface)';
   var chkBorder = t.done ? 'var(--green)' : 'var(--border)';
-  var calBtn = (t.date && !t.done)
+  var calBtn = (t.date && !t.done && !t.isCal)
     ? '<button onclick="todoDownloadICS(\''+sid+'\')" style="background:none;border:none;cursor:pointer;font-size:15px;padding:2px;" title="Add to calendar">&#128197;</button>'
     : '';
   var bellBtn = !t.done ? '<button onclick="todoSetReminder(\''+sid+'\')" style="background:none;border:none;cursor:pointer;font-size:15px;padding:2px;color:'+(t.reminderSet?'var(--green-dk)':'var(--text3)')+'" title="'+(t.reminderSet?'Reminder set':'Set reminder')+'">'+(t.reminderSet?'🔔':'🔕')+'</button>' : '';
@@ -39011,6 +39033,11 @@ function aiRenderCard(fetch){
     return '<div class="ai-row-wrap">' + row('grok').replace(/margin-bottom:8px;/, 'margin-bottom:' + (steps ? '4px' : '8px') + ';') + steps + '</div>';
   };
   var html = row('claude') + row('chatgpt') + grokRow();
+  try { _wrapsDot(); } catch(e){}
+  // Once an AI is connected, offer the daily wraps once, right here.
+  if (connected.length && !(_ai.st.wraps && _ai.st.wraps.on)) html += '<div style="display:flex;align-items:center;gap:10px;padding:10px 12px;border:1px dashed var(--green-md);border-radius:9px;background:var(--surface);margin-bottom:8px;">'
+    + '<div style="flex:1;min-width:0;font-size:12.5px;line-height:1.45;"><b>☀️ Daily wraps</b><br><span style="color:var(--text2);">A morning and afternoon rundown of your day, on your dashboard.</span></div>'
+    + '<button class="btn btn-sm btn-g" onclick="wrapsSetup(true)">Turn on</button></div>';
   if (connected.length > 1) html += '<div style="font-size:12.5px;margin:4px 0 8px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;"><span style="color:var(--text2);">AI buttons open:</span>'
     + connected.map(function(a){ return '<label style="display:flex;align-items:center;gap:5px;cursor:pointer;"><input type="radio" name="ai-pref-' + Math.random().toString(36).slice(2,6) + '" ' + (aiApp() === a ? 'checked' : '') + ' onchange="aiPrefer(\'' + a + '\')"> ' + AI_DIR[a].name + '</label>'; }).join('')
     + '</div>';
@@ -39035,8 +39062,206 @@ async function aiDisconnect(app, btn){
   await aiStatus(true);
 }
 window.aiDisconnect = aiDisconnect;
+// ─── CALENDAR: connect, and its items as to-dos ───────────────────────────────────────────
+// Google sign-in (read-only) or a calendar's private link (Apple, Outlook, any app). The worker
+// reads the calendar; each item in the next week becomes a to-do with a stable id ('cal-…'),
+// kept up to date when it moves and removed when it's deleted. Ticking one off is the agent's.
+var _cal = { st:null, waiting:0 };
+var CAL_TODO_DAYS = 7;
+function _calYmdLocal(d){ return d.getFullYear()+'-'+('0'+(d.getMonth()+1)).slice(-2)+'-'+('0'+d.getDate()).slice(-2); }
+function _calTz(){ try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch(e){ return ''; } }
+async function calStatus(force){
+  if (_cal.st && !force) return _cal.st;
+  try { _cal.st = await _socialApi('/api/v1/cal/status','GET'); } catch(e){ if (!_cal.st) _cal.st = { kind:'' }; }
+  var dot = document.getElementById('intg-dot-cal');
+  if (dot) { dot.textContent = _cal.st.kind ? '✓ ' + (_cal.st.label || 'Connected') : 'Not connected'; dot.style.color = _cal.st.kind ? 'var(--green-dk)' : 'var(--text3)'; }
+  return _cal.st;
+}
+window.calStatus = calStatus;
+async function injectCalendarTodos(force){
+  if (typeof currentUser === 'undefined' || !currentUser || !Array.isArray(_todos)) return;
+  if (!force) { try { if (Date.now() - (+(sessionStorage.getItem('nt_cal_sync')||0)) < 10*60*1000) return; } catch(e){} }
+  var start = new Date(); start.setHours(0,0,0,0);
+  var r;
+  try { r = await _socialApi('/api/v1/cal/events','POST',{ from:start.getTime(), to:start.getTime()+CAL_TODO_DAYS*86400000, tz:_calTz() }); }
+  catch(e){ return; }   // not connected, offline, or the calendar said no: leave the list alone
+  try { sessionStorage.setItem('nt_cal_sync', String(Date.now())); } catch(e){}
+  if (!r || !r.connected) return;
+  var winStart = _calYmdLocal(start), winEnd = _calYmdLocal(new Date(start.getTime() + CAL_TODO_DAYS*86400000 - 1));
+  var seen = {}, changed = false;
+  (r.events || []).forEach(function(ev){
+    var id = 'cal-' + ev.id, date, time = '';
+    seen[id] = 1;
+    if (ev.allDay) date = String(ev.start).slice(0,10);
+    else { var d = new Date(ev.start); date = _calYmdLocal(d); time = d.toLocaleTimeString('en-US',{ hour:'numeric', minute:'2-digit' }); }
+    if (date < winStart) date = winStart;   // a multi-day item that began before today
+    var text = '📅 ' + ev.title + (ev.where ? ' — ' + ev.where : '');
+    var cur = _todos.find(function(t){ return t.id === id; });
+    if (cur) {
+      if (!cur.done && (cur.text !== text || cur.date !== date || (cur.time||'') !== time)) { cur.text = text; cur.date = date; cur.time = time; changed = true; }
+      return;
+    }
+    if ((_todoDismissedAppt || []).indexOf(id) !== -1) return;
+    _todos.unshift({ id:id, text:text, date:date, time:time, done:false, createdAt:Date.now(), isCal:true, source:'calendar' });
+    changed = true;
+  });
+  var before = _todos.length;
+  _todos = _todos.filter(function(t){
+    if (!t.isCal || t.done) return true;
+    if (t.date && t.date < winStart) return false;                       // it already happened
+    return seen[t.id] || !(t.date >= winStart && t.date <= winEnd);     // deleted or moved off the calendar
+  });
+  if (_todos.length !== before) changed = true;
+  if ((_todoDismissedAppt || []).length > 600) _todoDismissedAppt = _todoDismissedAppt.slice(-600);
+  if (changed) { await todoSave(); todoRender(); }
+}
+window.injectCalendarTodos = injectCalendarTodos;
+
+async function calRenderCard(fetch){
+  var body = document.getElementById('intg-cal-body'); if (!body) return;
+  if (fetch || !_cal.st) { body.innerHTML = '<div style="font-size:12.5px;color:var(--text3);padding:6px 0;">Checking…</div>'; await calStatus(true); }
+  var s = _cal.st || {};
+  var help = 'font-size:11.5px;color:var(--text3);line-height:1.55;';
+  if (s.kind) {
+    body.innerHTML = '<div style="display:flex;align-items:center;gap:10px;padding:11px 12px;border:1px solid var(--border);border-radius:9px;background:var(--surface);">'
+      + '<div style="flex:1;min-width:0;"><div style="font-size:13.5px;font-weight:600;">' + _calEsc(s.label || 'Calendar') + '</div>'
+      + '<div style="font-size:11.5px;margin-top:2px;color:var(--green-dk);">✓ Connected' + (s.since && typeof _aiSince === 'function' && _aiSince(s.since) ? ' since ' + _aiSince(s.since) : '') + '</div></div>'
+      + '<button class="btn btn-sm" onclick="calDisconnect(this)">Disconnect</button></div>'
+      + '<div style="' + help + 'margin-top:8px;">The next 7 days show on your to-do list. Changes on your calendar update there within a few minutes.</div>';
+    return;
+  }
+  body.innerHTML = '<button class="btn btn-sm btn-g" onclick="calGoogle()">Connect Google Calendar</button>'
+    + '<div style="' + help + 'margin-top:6px;">Read-only. NestTrack never changes your calendar.</div>'
+    + '<details style="margin-top:12px;"><summary style="cursor:pointer;font-size:12.5px;font-weight:600;">Apple, Outlook or another calendar</summary>'
+    + '<div style="font-size:12px;color:var(--text2);line-height:1.6;margin-top:8px;">Paste your calendar’s private link:<ul style="margin:4px 0 8px 18px;padding:0;">'
+    + '<li><b>Apple:</b> on a Mac, Calendar → right-click the calendar → Share Calendar → tick Public Calendar → copy the link.</li>'
+    + '<li><b>Outlook:</b> Settings → Calendar → Shared calendars → Publish a calendar → Can view all details → Publish → copy the ICS link.</li>'
+    + '<li><b>Google:</b> Settings → your calendar → Integrate calendar → Secret address in iCal format.</li></ul></div>'
+    + '<div style="display:flex;gap:8px;"><input id="cal-ics-url" type="url" placeholder="https://… or webcal://…" style="flex:1;min-width:0;"/>'
+    + '<button class="btn btn-sm btn-g" onclick="calSaveIcs(this)">Save</button></div>'
+    + '<div style="' + help + 'margin-top:6px;">Treat this link like a password: anyone with it can see your calendar. NestTrack keeps it encrypted.</div>'
+    + '</details>';
+}
+window.calRenderCard = calRenderCard;
+function _calEsc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){ return { '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]; }); }
+async function calGoogle(){
+  var w = null; try { w = window.open('about:blank','_blank'); } catch(e){}
+  try {
+    var r = await _socialApi('/api/v1/cal/google/start','POST',{});
+    _cal.waiting = 1;
+    if (w && !w.closed) w.location.href = r.url; else window.location.href = r.url;
+  } catch(e){ try { if (w) w.close(); } catch(e2){} alert(e.message || 'Could not start the Google sign-in.'); }
+}
+window.calGoogle = calGoogle;
+async function calSaveIcs(btn){
+  var inp = document.getElementById('cal-ics-url'); var url = inp ? inp.value.trim() : '';
+  if (!url) { alert('Paste your calendar’s link first.'); return; }
+  if (btn) { btn.disabled = true; btn.textContent = 'Checking…'; }
+  try {
+    var r = await _socialApi('/api/v1/cal/ics','POST',{ url:url, tz:_calTz() });
+    try { _socToast('✓ ' + r.label + ' connected · ' + r.upcoming + ' item' + (r.upcoming === 1 ? '' : 's') + ' in the next 2 weeks'); } catch(e){}
+    await calRenderCard(true);
+    injectCalendarTodos(true);
+  } catch(e){ alert(e.message || 'That calendar could not be read.'); if (btn) { btn.disabled = false; btn.textContent = 'Save'; } }
+}
+window.calSaveIcs = calSaveIcs;
+async function calDisconnect(btn){
+  if (btn && btn.dataset.sure !== '1') { btn.dataset.sure = '1'; btn.textContent = 'Tap again to disconnect'; btn.style.color = '#A32D2D'; return; }
+  if (btn) { btn.disabled = true; btn.textContent = 'Disconnecting…'; }
+  try { await _socialApi('/api/v1/cal/disconnect','POST',{}); } catch(e){ alert(e.message || 'Could not disconnect.'); }
+  // Open calendar to-dos go with it; ones already checked off stay as a record.
+  var before = _todos.length;
+  _todos = _todos.filter(function(t){ return !(t.isCal && !t.done); });
+  if (_todos.length !== before) { try { await todoSave(); todoRender(); } catch(e){} }
+  await calRenderCard(true);
+}
+window.calDisconnect = calDisconnect;
+
+// ─── DAILY WRAPS: the agent's own AI runs them on its schedule ────────────────────────────
+// NestTrack keeps the settings; the AI's scheduled task calls get_wrap_settings for the steps.
+var WRAP_SRC = [['email','Email'],['texts','Business texts and calls (Quo / OpenPhone)'],['slack','Slack'],['imessage','iMessage (Claude on a Mac)']];
+function _wrapsOf(){ var w = (_ai.st && _ai.st.wraps) || {}; return { on: !!w.on, am: w.am == null ? '08:00' : w.am, pm: w.pm == null ? '16:00' : w.pm, src: Array.isArray(w.src) ? w.src : WRAP_SRC.map(function(x){ return x[0]; }) }; }
+function _wrap12(hm){ if (!hm) return ''; var p = hm.split(':'), h = +p[0]; return (h % 12 || 12) + ':' + p[1] + ' ' + (h < 12 ? 'AM' : 'PM'); }
+function _wrapsDot(){
+  var dot = document.getElementById('intg-dot-wraps'); if (!dot || !_ai.st) return;
+  var w = _wrapsOf();
+  dot.textContent = w.on ? '✓ On' : 'Off'; dot.style.color = w.on ? 'var(--green-dk)' : 'var(--text3)';
+}
+async function wrapsRender(fetch){
+  var body = document.getElementById('intg-wraps-body'); if (!body) return;
+  if (fetch || !_ai.st) { body.innerHTML = '<div style="font-size:12.5px;color:var(--text3);padding:6px 0;">Checking…</div>'; await aiStatus(true); try { await calStatus(true); } catch(e){} }
+  _wrapsDot();
+  var app = aiApp();
+  if (!app) {
+    body.innerHTML = '<div style="font-size:12.5px;color:var(--text2);line-height:1.55;margin-bottom:8px;">Daily wraps are written by your AI. Connect Claude, ChatGPT or Grok first.</div>'
+      + '<button class="btn btn-sm btn-g" onclick="aiConnectPanel()">Connect your AI</button>';
+    return;
+  }
+  var w = _wrapsOf(), name = aiName(app);
+  var calOn = !!(_cal.st && _cal.st.kind);
+  var row = 'display:flex;align-items:center;gap:8px;font-size:12.5px;margin:6px 0;';
+  body.innerHTML = (w.on ? '<div style="font-size:12.5px;color:var(--green-dk);margin-bottom:8px;">✓ On' + (w.am ? ' · ' + _wrap12(w.am) : '') + (w.pm ? ' · ' + _wrap12(w.pm) : '') + ' in ' + name + '</div>' : '')
+    + '<label style="' + row + '"><input type="checkbox" id="wr-am-on" ' + (w.am ? 'checked' : '') + '> Morning wrap at <input type="time" id="wr-am" value="' + (w.am || '08:00') + '" style="width:auto;"></label>'
+    + '<label style="' + row + '"><input type="checkbox" id="wr-pm-on" ' + (w.pm ? 'checked' : '') + '> Afternoon wrap at <input type="time" id="wr-pm" value="' + (w.pm || '16:00') + '" style="width:auto;"></label>'
+    + '<div style="font-size:12px;font-weight:600;margin:10px 0 2px;">Include, if connected in ' + name + ':</div>'
+    + WRAP_SRC.map(function(x){ return '<label style="' + row + '"><input type="checkbox" class="wr-src" value="' + x[0] + '" ' + (w.src.indexOf(x[0]) !== -1 ? 'checked' : '') + '> ' + x[1] + '</label>'; }).join('')
+    + '<div style="font-size:12px;color:var(--text2);margin:8px 0;">NestTrack deals, to-dos, follow-ups and appointments are always included. Calendar: '
+    + (calOn ? '<span style="color:var(--green-dk);">✓ connected</span>' : 'not connected (<a href="#" onclick="var c=document.getElementById(\'intg-cal\');if(c){c.open=true;c.scrollIntoView({behavior:\'smooth\',block:\'center\'});}return false;">connect it</a>)') + '.</div>'
+    + '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px;">'
+    +   '<button class="btn btn-sm btn-g" onclick="wrapsSetup()">' + (w.on ? 'Set up again in ' : 'Set up in ') + name + '</button>'
+    +   (w.on ? '<button class="btn btn-sm" onclick="wrapsOff(this)">Turn off</button>' : '')
+    + '</div>'
+    + '<div style="font-size:11.5px;color:var(--text3);line-height:1.55;margin-top:8px;">' + name + ' makes the schedule. '
+    + (AI_DIR[app] && AI_DIR[app].copyOnly ? 'The setup message is copied: paste it into Grok Bot and send.' : 'Press send there.')
+    + ' It runs the first wrap right away so you can see it. Your wraps land on your NestTrack dashboard. Nothing is ever sent for you.'
+    + (w.on ? ' Changed the times? Set up again, then delete the old wrap tasks in ' + name + '.' : '') + '</div>';
+}
+window.wrapsRender = wrapsRender;
+function _wrapsForm(){
+  var g = function(id){ return document.getElementById(id); };
+  if (!g('wr-am')) return _wrapsOf();
+  return { am: g('wr-am-on').checked ? (g('wr-am').value || '08:00') : '', pm: g('wr-pm-on').checked ? (g('wr-pm').value || '16:00') : '',
+           src: Array.prototype.slice.call(document.querySelectorAll('.wr-src')).filter(function(c){ return c.checked; }).map(function(c){ return c.value; }) };
+}
+function _wrapsPrompt(w){
+  var tz = _calTz(), lines = [];
+  lines.push('Set up my NestTrack daily wraps as scheduled tasks here' + (tz ? ', in my time zone (' + tz + ')' : '') + ':');
+  var n = 1;
+  if (w.am) lines.push((n++) + '. Every day at ' + _wrap12(w.am) + ': "Run my NestTrack morning wrap. Call NestTrack\'s get_wrap_settings with kind morning and follow the steps it returns."');
+  if (w.pm) lines.push((n++) + '. Every day at ' + _wrap12(w.pm) + ': "Run my NestTrack afternoon wrap. Call NestTrack\'s get_wrap_settings with kind afternoon and follow the steps it returns."');
+  var names = WRAP_SRC.filter(function(x){ return w.src.indexOf(x[0]) !== -1; }).map(function(x){ return x[1]; });
+  if (names.length) lines.push('I want the wraps to include: ' + names.join(', ') + '. If any of those aren\'t connected to you yet, tell me which ones and how to connect them.');
+  lines.push('Then run the ' + (w.am ? 'morning' : 'afternoon') + ' wrap once now so I can see it.');
+  return lines.join('\n');
+}
+async function wrapsSetup(quick){
+  var w = quick ? _wrapsOf() : _wrapsForm();
+  if (!w.am && !w.pm) { alert('Tick the morning wrap, the afternoon wrap, or both.'); return; }
+  var win = null, app = aiApp();
+  if (app && !(AI_DIR[app] && AI_DIR[app].copyOnly)) { try { win = window.open('about:blank','_blank'); } catch(e){} }
+  try { var r = await _socialApi('/api/v1/ai/wraps','POST',{ on:true, am:w.am, pm:w.pm, src:w.src }); if (_ai.st) _ai.st.wraps = r.wraps; }
+  catch(e){ try { if (win) win.close(); } catch(e2){} alert(e.message || 'Could not save your wrap settings.'); return; }
+  try { var ov = document.getElementById('ai-connect-ov'); if (ov) ov.remove(); } catch(e){}
+  await aiOpenChat(_wrapsPrompt(w), { win: win });
+  wrapsRender(false); aiRenderCard(false);
+}
+window.wrapsSetup = wrapsSetup;
+async function wrapsOff(btn){
+  if (btn && btn.dataset.sure !== '1') { btn.dataset.sure = '1'; btn.textContent = 'Tap again to turn off'; btn.style.color = '#A32D2D'; return; }
+  var w = _wrapsOf();
+  try { var r = await _socialApi('/api/v1/ai/wraps','POST',{ on:false, am:w.am, pm:w.pm, src:w.src }); if (_ai.st) _ai.st.wraps = r.wraps; }
+  catch(e){ alert(e.message || 'Could not save.'); return; }
+  try { _socToast('Wraps turned off. Also delete the wrap tasks in ' + aiName() + ' so it stops running them.'); } catch(e){}
+  wrapsRender(false); aiRenderCard(false);
+}
+window.wrapsOff = wrapsOff;
+
 // Coming back from connecting in another tab refreshes the buttons by itself.
-document.addEventListener('visibilitychange', function(){ if (document.visibilityState === 'visible' && (_ai.st || _ai.waiting)) aiStatus(true); });
+document.addEventListener('visibilitychange', function(){
+  if (document.visibilityState !== 'visible') return;
+  if (_ai.st || _ai.waiting) aiStatus(true);
+  if (_cal.waiting) { _cal.waiting = 0; calStatus(true).then(function(s){ if (s && s.kind) { calRenderCard(false); injectCalendarTodos(true); } }); }
+});
 var _plnVoices = ['Straight shooter','Warm and patient','High-energy','Calm numbers person'];
 var _plnMonthNames = ['January','February','March','April','May','June','July','August','September','October','November','December'];
 var _pln = { loaded:false, loading:false, err:'', month:'', profile:null, hasProfile:false, plan:null, formats:{}, perWeek:[2,3,5],
@@ -48081,6 +48306,12 @@ Once connected you can ask your AI about your to-dos, deals, appointments, clien
 Video editing (Edit with Claude) only works in Claude, because ChatGPT and Grok can't edit video. You can keep ChatGPT or Grok for everything else and connect Claude just for video.
 
 The help chat, Fill with AI on Preferred Partners, reading contracts and CMAs work without connecting anything.
+
+## Calendar and daily wraps
+
+Calendar: Profile > Settings > Integrations > Calendar. Press Connect Google Calendar (read-only; NestTrack never changes your calendar), or open "Apple, Outlook or another calendar" and paste the calendar's private link. Items from the next 7 days show on your to-do list with a calendar icon; they update when they move and disappear when deleted. Check them off like any to-do. Disconnect any time from the same card.
+
+Daily wraps: Profile > Settings > Integrations > Daily wraps. A morning and afternoon rundown written by your connected AI (Claude, ChatGPT or Grok) and saved to your dashboard. Pick the times and what to include (email, business texts, Slack, iMessage), then press Set up. Your AI opens with the setup written; press send and it creates the schedule and runs the first wrap. Email, Slack and texts are read from the apps you've connected inside your AI. Nothing is ever sent for you. To change times, press Set up again and delete the old wrap tasks in your AI. To stop, press Turn off and delete the wrap tasks in your AI.
 
 ## Plans, billing and policies
 
