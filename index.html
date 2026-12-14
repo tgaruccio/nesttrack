@@ -5565,15 +5565,19 @@ async function _firebaseInit() {
       // If we render BEFORE it finishes, isAgent is false and the user wrongly lands on the
       // client/home view. So we wait for the profile — but the wait must stay SHORTER than the
       // splash failsafe below, or the failsafe fires mid-load and shows a login screen to an
-      // already-authenticated user. Max here: 2 x 5s = 10s, failsafe at 15s.
+      // already-authenticated user (the failsafe stands down while _authInProgress is set).
+      // A slow load is waited on, not started again on top of itself: the old 5s timeout fired a
+      // second, parallel load on a phone's cold start, and both then ran out the clock. A load that
+      // finished but came back without a role gets one fresh try. Up to 15s in all.
       window._authInProgress = true;
-      var _loaded = false;
+      var _loaded = false, _bootStart = Date.now(), _pending = null;
       for (var _try = 0; _try < 2 && !_loaded; _try++) {
         try {
-          _loaded = await Promise.race([
-            loadUserProfile().then(function(){ return true; }),
-            new Promise(function(res){ setTimeout(function(){ res(false); }, 5000); })
-          ]);
+          if (!_pending) _pending = loadUserProfile().then(function(){ return 'done'; }, function(){ return 'done'; });
+          var _left = Math.max(1000, 15000 - (Date.now() - _bootStart));
+          var _r = await Promise.race([ _pending, new Promise(function(res){ setTimeout(function(){ res('wait'); }, _left); }) ]);
+          if (_r === 'done') { _pending = null; _loaded = true; }
+          else break;   // still loading after 15s: offer Retry
         } catch(e) { console.log('profile load attempt '+_try+':', e && e.message); }
         // If the load resolved but role still isn't set (partial read), treat as not-loaded so we retry.
         if (_loaded && !isAgent && !isLender && !(userProfile && userProfile.role)) _loaded = false;
@@ -6239,10 +6243,19 @@ async function loadUserProfile() {
   // Tom's own team is hardcoded, which masked all of it. The real login-speed wins were moving
   // the duplicate-merge to the background and gating the maintenance jobs — both kept. This
   // stays synchronous on purpose.
-  try { await loadTeamAgents(); } catch(e){}
-  try { await loadTeamLenders(); } catch(e){}
+  // The rosters and the profile are fetched side by side: on a phone's cold start each Firestore
+  // round trip can take seconds, and doing them one after another ran past the boot timeout
+  // ("Having trouble loading your profile" until Retry). All three still finish before anything below.
+  // Each step's time is noted, so a slow start can be read off the Retry screen.
+  var _bt0 = Date.now(), _btm = function(n){ return function(x){ (window._bootT = window._bootT || []).push(n + ' ' + ((Date.now() - _bt0) / 1000).toFixed(1) + 's'); return x; }; };
+  var _bootRes = await Promise.all([
+    loadTeamAgents().catch(function(){}).then(_btm('team')),
+    loadTeamLenders().catch(function(){}).then(_btm('lenders')),
+    fb.getDoc(fb.doc(fb.db, 'users', currentUser.uid)).then(function(s){ return { snap: s }; }, function(e){ return { err: e }; }).then(_btm('profile'))
+  ]);
   try {
-    const snap = await fb.getDoc(fb.doc(fb.db, 'users', currentUser.uid));
+    if (_bootRes[2].err) throw _bootRes[2].err;
+    const snap = _bootRes[2].snap;
     if (snap.exists()) {
       userProfile = snap.data();
       // The two roster loads above ran before the profile existed, so they had no team to ask for
@@ -6250,8 +6263,7 @@ async function loadUserProfile() {
       // (_ensureRosterForUser); clients never did, which left a client of any agent outside the
       // hardcoded list with a blank "Your Agent". Run them again now that the team is known.
       if (!(typeof isPlatformOwner === 'function' && isPlatformOwner())) {
-        try { await loadTeamAgents(); } catch(e){}
-        try { await loadTeamLenders(); } catch(e){}
+        await Promise.all([ loadTeamAgents().catch(function(){}), loadTeamLenders().catch(function(){}) ]);
       }
       if (userProfile.buyerContractDates) userProfile.buyerContractDates = Object.assign({}, userProfile.buyerContractDates);
       if (userProfile.sellerContractDates) userProfile.sellerContractDates = Object.assign({}, userProfile.sellerContractDates);
@@ -6321,11 +6333,19 @@ async function loadUserProfile() {
         _laPatch.pending = false;
         userProfile.portalAccess = true; userProfile.portalUid = currentUser.uid; userProfile.pending = false;
       }
-      try { await fb.updateDoc(fb.doc(fb.db, 'users', currentUser.uid), _laPatch); } catch(x){}
+      // Waiting on this write held up every boot until the server confirmed it, which on a phone's
+      // cold start can take seconds. Only wait when it changes something the security rules read
+      // (team identity, owner flag, portal access); a plain lastActive bump goes in the background.
+      var _snapD = snap.data() || {};
+      var _laNeedsWait = Object.keys(_laPatch).some(function(k){ return k !== 'lastActive' && _laPatch[k] !== _snapD[k]; });
+      if (_laNeedsWait) { try { await fb.updateDoc(fb.doc(fb.db, 'users', currentUser.uid), _laPatch); } catch(x){} }
+      else { fb.updateDoc(fb.doc(fb.db, 'users', currentUser.uid), _laPatch).catch(function(){}); }
+      _btm('saved')();
       _registerAgentPush();
       try { oneSignalRegister(); } catch(e){}
       try { _watchClaimableLeads(); } catch(e){}
       await applyManageAsOverride();
+      _btm('ready')();
     } else {
       // No profile yet - might be the first agent. Create as agent if email matches team
       const ag = DEFAULT_AGENTS.find(a => a.email && a.email.toLowerCase() === currentUser.email.toLowerCase());
@@ -6354,7 +6374,9 @@ function _authSplashRetry(){
   s.style.display = 'flex';
   s.innerHTML = '<div style="font-family:\'Fraunces\',serif;font-size:34px;font-weight:300;color:var(--green-dk,#0F6E56);letter-spacing:-1px;">Nest Track</div>'
     + '<div style="font-size:14px;color:var(--text2,#6B6B6B);text-align:center;max-width:280px;line-height:1.5;">Having trouble loading your profile. Check your connection and try again.</div>'
-    + '<button onclick="location.reload()" style="background:var(--green,#1D9E75);color:#fff;border:none;border-radius:8px;padding:10px 22px;font-size:14px;font-weight:600;cursor:pointer;font-family:inherit;">Retry</button>';
+    + '<button onclick="location.reload()" style="background:var(--green,#1D9E75);color:#fff;border:none;border-radius:8px;padding:10px 22px;font-size:14px;font-weight:600;cursor:pointer;font-family:inherit;">Retry</button>'
+    // Which startup steps finished, and when: a screenshot of this line shows where it got stuck.
+    + '<div style="font-size:10.5px;color:var(--text3,#999);text-align:center;max-width:300px;">' + (window._bootT && window._bootT.length ? window._bootT.join(' · ').replace(/[<>&]/g, '') : 'no startup steps finished') + '</div>';
 }
 window._authSplashRetry = _authSplashRetry;
 
