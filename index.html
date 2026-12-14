@@ -41681,8 +41681,10 @@ function _socAdDraftFrom(r){
   if(!(r.steps&&r.steps.length) && steps.length) steps[0].text='Thanks for the comment! '+steps[0].text;
   return { id:r.id||'', on:!!r.on, mode:r.mode==='word'?'word':'any', word:r.word||'', flow:r.flow==='ask'?'ask':'link', link:r.link||'',
            message:(r.flow==='ask'?'':r.message)||SOC_AD_LINKMSG, steps:steps, noMsg:r.noMsg||'No problem at all! If anything changes, just send me a message.', note:r.note||'',
-           thanks:r.thanks||SOC_AD_DONE, segment:r.segment||'', planId:r.planId||'' };
+           thanks:r.thanks||SOC_AD_DONE, segment:r.segment||'', planId:r.planId||'',
+           pub:r.publicReply!==false, pubLines:(r.publicLines&&r.publicLines.length?r.publicLines:SOC_AD_PUB).slice() };
 }
+var SOC_AD_PUB = ['Just sent it! Check your DMs 📩', 'Sent! 👀 Check your messages', 'In your inbox now 🙌'];
 // The agent's landing pages, for the link picker.
 function _socAdPagesLoad(){
   if(_socAd.pages || _socAd.pagesLoading) return;
@@ -41801,6 +41803,16 @@ function _socAdForm(pre, r){
           +_socAdPlans().map(function(p){ return '<option value="'+partnerEsc(p.id)+'"'+(p.id===d.planId?' selected':'')+'>'+partnerEsc(p.name||'Untitled')+'</option>'; }).join('')+'</select></label>'
         +'<div style="font-size:11px;color:var(--text3);margin-top:4px;">For follow-ups after the first message. Anyone already on that plan isn’t started again.</div></details>';
   }
+  // The public reply under their comment once the DM is sent ("Sent you a DM!"). One line, or several that rotate.
+  h+='<label style="display:flex;gap:7px;align-items:center;font-size:12.5px;font-weight:600;color:var(--text2);margin-top:12px;cursor:pointer;"><input type="checkbox" id="'+pre+'-pub"'+(d.pub?' checked':'')+' onchange="socAdF(\''+pre+'\',1)"/> Reply to their comment so others see it</label>';
+  if(d.pub){
+    h+='<div style="margin:6px 0 0 22px;">'+d.pubLines.map(function(t, i){
+        return '<div style="display:flex;gap:6px;align-items:center;margin-bottom:5px;"><input id="'+pre+'-pl-'+i+'" value="'+partnerEsc(t)+'" oninput="socAdF(\''+pre+'\')" style="flex:1;min-width:0;font-size:12.5px;padding:5px 8px;"/>'
+          +(d.pubLines.length>1?'<button class="soc-cm-l" title="Remove" onclick="socAdPub(\''+pre+'\','+i+',\'del\')" style="color:#B91C1C;">✕</button>':'')+'</div>';
+      }).join('')
+      +(d.pubLines.length<5?'<button class="soc-cm-l" onclick="socAdPub(\''+pre+'\',-1,\'add\')" style="font-weight:700;color:var(--green);">+ Add a reply</button>':'')
+      +'<div style="font-size:11px;color:var(--text3);margin-top:2px;">'+(d.pubLines.length>1?'These rotate, so the replies don’t all look the same.':'This one reply is used every time.')+' Posted only after the DM is sent.</div></div>';
+  }
   return h+'<div style="font-size:11px;color:var(--text3);line-height:1.45;margin-top:8px;">They get the DM within seconds, once per comment. Everyone shows under Contacts. Your other DMs are never touched.</div></div>';
 }
 var SOC_AD_STEPTEXT={ email:'What’s the best email for you?', phone:'What’s the best phone number for you?', name:'And what’s your name?', address:'What’s the address of your home?', yesno:'Would you like me to send it over?', custom:'' };
@@ -41819,8 +41831,19 @@ function socAdF(pre, redraw){
   if(v('thanks')!==null) d.thanks=v('thanks');
   if(v('seg')!==null) d.segment=v('seg');
   if(v('plan')!==null) d.planId=v('plan');
+  if(g('pub')) d.pub=!!g('pub').checked;
+  d.pubLines.forEach(function(t, i){ var x=g('pl-'+i); if(x) d.pubLines[i]=String(x.value||''); });
   if(redraw) _socAdRedrawForm(pre);
 }
+// Add or remove a public reply line (at least one stays).
+function socAdPub(pre, i, op){
+  var d=_socAd.draft && _socAd.draft[pre]; if(!d) return;
+  socAdF(pre);
+  if(op==='add' && d.pubLines.length<5) d.pubLines.push('');
+  else if(op==='del' && d.pubLines.length>1) d.pubLines.splice(i, 1);
+  _socAdRedrawForm(pre);
+}
+window.socAdPub=socAdPub;
 // Move, remove or add a question.
 function socAdStep(pre, i, op){
   var d=_socAd.draft && _socAd.draft[pre]; if(!d) return;
@@ -41851,7 +41874,8 @@ function _socAdRedrawForm(pre){
 function _socAdPayload(d){
   return { mode:d.mode, word:d.word, flow:d.flow, link:d.link, message:d.message,
            steps:d.steps.filter(function(s){ return String(s.text||'').trim(); }).map(function(s){ return { type:s.type, text:String(s.text).trim() }; }),
-           noMsg:d.noMsg, note:d.note, thanks:d.thanks, segment:d.segment, planId:d.planId };
+           noMsg:d.noMsg, note:d.note, thanks:d.thanks, segment:d.segment, planId:d.planId,
+           publicReply:!!d.pub, publicLines:d.pubLines.map(function(t){ return String(t||'').trim(); }).filter(Boolean) };
 }
 function _socAdRead(pre){ var d=_socAd.draft && _socAd.draft[pre]; return d ? _socAdPayload(d) : {}; }
 function socAdToggle(acct, post){
