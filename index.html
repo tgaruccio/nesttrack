@@ -42296,7 +42296,7 @@ function spOpenBuilder(){
   document.getElementById('sp-audience').value=_currentPlan.audience||'any';
   var _sb=document.getElementById('sp-share-btn'), _sv=document.getElementById('sp-save-btn');
   var _tgt=_spShareTarget();
-  if(_sb){ _sb.style.display=(_tgt && !_currentPlan._tplEdit)?'':'none'; _sb.innerHTML=_tgt==='team'?'Save &amp; share with my team':'Save &amp; share as template'; }
+  if(_sb){ _sb.style.display=(_tgt && !_currentPlan._tplEdit)?'':'none'; _sb.innerHTML=_tgt==='team'?'Save &amp; share with my team':'Save &amp; share\u2026'; }
   if(_sv) _sv.textContent=_currentPlan._tplEdit?'Save template':'Save Plan';
   spRenderTrigger();
   spRenderCanvas();
@@ -43335,7 +43335,7 @@ function _spRenderTemplates(lib){
   var card=document.getElementById('sp-tpl-lib-card'); if(!card) return;
   var share=_spShareTarget();
   function row(t, where){
-    var canRemove=(where==='platform' && share==='platform') || (where==='team' && share==='team');
+    var canRemove=(where==='platform' && share==='platform') || (where==='team' && !!share && _spTeamLeaderId()===((userProfile&&userProfile.agentId)||''));
     return '<div style="border:0.5px solid var(--border);border-radius:var(--r-sm);padding:12px 13px;margin-bottom:8px;display:flex;gap:10px;align-items:flex-start;">'
       +'<div style="flex:1;min-width:0;">'
         +'<div style="font-size:14px;font-weight:600;">'+partnerEsc(t.name||'Untitled')+'</div>'
@@ -43358,7 +43358,7 @@ function _spRenderTemplates(lib){
   }
   h+='<div style="font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:var(--text3);margin:10px 0 8px;">NestTrack templates</div>'
     +(lib.platform.length?lib.platform.map(function(t){ return row(t,'platform'); }).join(''):'<div style="font-size:12px;color:var(--text3);padding:8px 0;">None yet.</div>');
-  if(share) h+='<div style="font-size:11px;color:var(--text3);margin-top:10px;">To add one, build the plan, then tap <strong>Share</strong> on it in your list'+(share==='platform'?' \u2014 it goes to everyone on NestTrack.':' \u2014 it goes to your team.')+'</div>';
+  if(share) h+='<div style="font-size:11px;color:var(--text3);margin-top:10px;">To add one, build the plan, then tap <strong>Share</strong> on it in your list'+(share==='platform'?' \u2014 you pick everyone on NestTrack or just your team.':' \u2014 it goes to your team.')+'</div>';
   card.innerHTML=h;
 }
 function spUseTemplate(where, id){
@@ -43391,8 +43391,28 @@ async function spRemoveTemplate(where, id){
   } catch(e){ alert('Could not remove it: '+e.message); }
 }
 window.spRemoveTemplate=spRemoveTemplate;
+// The platform owner picks where a shared plan goes; a team leader always shares to their team.
+function _spPickShareDest(){
+  var t=_spShareTarget();
+  if(t!=='platform') return Promise.resolve(t||null);
+  return new Promise(function(resolve){
+    var ov=document.createElement('div');
+    ov.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,0.45);z-index:900;display:flex;align-items:center;justify-content:center;padding:16px;';
+    ov.innerHTML='<div style="background:var(--surface);border-radius:var(--r);max-width:360px;width:100%;padding:18px;">'
+      +'<div style="font-size:15px;font-weight:700;margin-bottom:4px;">Share this plan with\u2026</div>'
+      +'<div style="font-size:12px;color:var(--text3);margin-bottom:14px;">It shows up in their Templates list. Copies they make are theirs to change.</div>'
+      +'<button class="btn btn-g" data-d="platform" style="width:100%;margin-bottom:8px;">Everyone on NestTrack</button>'
+      +'<button class="btn" data-d="team" style="width:100%;margin-bottom:8px;">Just my team</button>'
+      +'<button class="btn" data-d="" style="width:100%;color:var(--text3);">Cancel</button></div>';
+    ov.addEventListener('click', function(e){
+      var b=e.target.closest('button[data-d]');
+      if(b || e.target===ov){ ov.remove(); resolve(b ? (b.getAttribute('data-d')||null) : null); }
+    });
+    document.body.appendChild(ov);
+  });
+}
 async function spSharePlan(planId){
-  var target=_spShareTarget(); if(!target) return;
+  var target=await _spPickShareDest(); if(!target) return;
   var p=(_smartPlans||[]).find(function(x){ return x.id===planId; }); if(!p) return;
   var desc=prompt('One line about what this plan is for (shown in the template list):', '');
   if(desc===null) return;
