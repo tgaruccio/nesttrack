@@ -38960,10 +38960,10 @@ function socDraw(){
     + '</div><div class="soc-add">'+addBtns+'</div><div class="soc-msg" id="soc-conn-msg"></div></div>';
 
   var mine = _soc.posts.filter(function(p){ return !_soc.filter || (p.channels||[]).some(function(c){ return c.id===_soc.filter; }); });
-  if(_soc.tab!=='planner' && _soc.tab!=='queue' && _soc.tab!=='sent') _soc.tab = _soc.tab==='drafts' ? 'queue' : 'sent';
+  if(_soc.tab!=='planner' && _soc.tab!=='queue' && _soc.tab!=='sent' && _soc.tab!=='contacts') _soc.tab = _soc.tab==='drafts' ? 'queue' : 'sent';
   var counts = { queue:0, sent:_socOpenTotal() };
   mine.forEach(function(p){ if(_socTabOf(p)==='queue') counts.queue++; });
-  var tabs = '<div class="soc-tabs">' + [['planner','Planner'],['queue','Queue'],['sent','Live']].map(function(t){
+  var tabs = '<div class="soc-tabs">' + [['planner','Planner'],['queue','Queue'],['sent','Live'],['contacts','Contacts']].map(function(t){
     var n=counts[t[0]];
     return '<button class="soc-tab'+(_soc.tab===t[0]?' on':'')+'" onclick="socTab(\''+t[0]+'\')"'+(t[0]==='sent'&&n?' title="Comments waiting on a reply"':'')+'>'+t[1]+(n?'<em'+(t[0]==='sent'?' style="background:#DC2626;color:#fff;"':'')+'>'+n+'</em>':'')+'</button>';
   }).join('') + '</div>';
@@ -38979,6 +38979,11 @@ function socDraw(){
     return;
   }
 
+  if(_soc.tab==='contacts'){
+    root.innerHTML = '<div class="soc-shell">'+rail+'<div style="min-width:0;">'+tabs+'<div id="soc-ct-root">'+_socCtHtml()+'</div></div></div>';
+    if(!_socCt.list && !_socCt.loading) socCtLoad();
+    return;
+  }
   if(_soc.tab==='sent'){
     root.innerHTML = '<div class="soc-shell">'+rail+'<div style="min-width:0;">'+tabs+'<div id="soc-live-root">'+_socLiveHtml()+'</div></div></div>';
     if(_soc.openNew){ _soc.openNew=false; socCompose(); }
@@ -41595,7 +41600,14 @@ function socNeedsReply(){ _soc.needsReply=!_soc.needsReply; socDraw(); }
 
 // ── Auto-DM: anyone who comments (or comments a word) on an Instagram post gets a DM ──
 var _socAd = { rules:null, accounts:{}, loading:false, open:{} };
-var SOC_AD_DEFAULT = 'Hey! Thanks for commenting. Here’s the info you asked for: ';
+var SOC_AD_DEFAULT = 'Hey, thanks for the comment! Want me to send it over? What’s the best email to send it to?';
+var SOC_AD_THANKS = 'Awesome, it’s on its way! Check your inbox in a few minutes.';
+function _socAdSegs(){
+  var s={}; try { (_managedSegments||[]).forEach(function(x){ if(x) s[x]=1; }); } catch(e){}
+  try { _agentSegments().forEach(function(x){ s[x]=1; }); } catch(e){}
+  return Object.keys(s).sort(function(a,b){ return a.toLowerCase()<b.toLowerCase()?-1:1; });
+}
+function _socAdPlans(){ try { return (_smartPlans||[]).filter(function(p){ return p && p.id && p.aiDraft!==true; }); } catch(e){ return []; } }
 async function _socAdLoad(){
   if(_socAd.loading) return; _socAd.loading=true;
   try { var j=await _socialApi('/api/v1/social/autodm'); _socAd.rules=j.rules||[]; _socAd.accounts=j.accounts||{}; } catch(e){ if(!_socAd.rules) _socAd.rules=[]; }
@@ -41631,11 +41643,24 @@ function _socAdForm(prefix, r, extra){
       +'<label style="display:flex;gap:5px;align-items:center;"><input type="radio" name="'+prefix+'-mode" value="word"'+(mode==='word'?' checked':'')+' onchange="'+extra+'"/> Only if they comment the word</label>'
       +'<input id="'+prefix+'-word" placeholder="send" value="'+partnerEsc(r.word||'')+'" oninput="'+extra+'" style="width:110px;padding:4px 8px;font-size:12.5px;"/></div>'
     +'<textarea id="'+prefix+'-msg" rows="3" oninput="'+extra+'" style="width:100%;box-sizing:border-box;border:1px solid var(--border);border-radius:8px;padding:8px 10px;font:inherit;font-size:13px;background:var(--surface);color:var(--text);" placeholder="The DM they get">'+partnerEsc(r.message||SOC_AD_DEFAULT)+'</textarea>'
-    +'<div style="font-size:11px;color:var(--text3);line-height:1.45;margin-top:4px;">They get it within seconds, once per comment, for 7 days after they comment. They land in your CRM with their Instagram handle, and if they write back you get a to-do.</div>';
+    +'<label style="display:flex;gap:6px;align-items:center;font-size:12.5px;margin-top:6px;"><input type="checkbox" id="'+prefix+'-ask"'+(r.askEmail!==false?' checked':'')+' onchange="'+extra+'"/> When they reply with their email, add them to my CRM</label>'
+    +'<details style="margin-top:6px;"'+((r.segment||r.planId||(r.thanks&&r.thanks!==SOC_AD_THANKS))?' open':'')+'><summary style="cursor:pointer;font-size:12px;color:var(--text2);">More options</summary>'
+      +'<div style="font-size:12px;color:var(--text2);margin:8px 0 3px;">Reply after they send their email</div>'
+      +'<input id="'+prefix+'-thanks" value="'+partnerEsc(r.thanks||SOC_AD_THANKS)+'" oninput="'+extra+'" style="width:100%;box-sizing:border-box;font-size:12.5px;padding:6px 8px;"/>'
+      +'<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">'
+        +'<label style="flex:1;min-width:150px;font-size:12px;color:var(--text2);">Add them to segment<select id="'+prefix+'-seg" onchange="'+extra+'" style="width:100%;margin-top:3px;font-size:12.5px;"><option value="">None</option>'
+          +_socAdSegs().map(function(s){ return '<option'+(s===r.segment?' selected':'')+'>'+partnerEsc(s)+'</option>'; }).join('')+'</select></label>'
+        +'<label style="flex:1;min-width:150px;font-size:12px;color:var(--text2);">Start Smart Plan<select id="'+prefix+'-plan" onchange="'+extra+'" style="width:100%;margin-top:3px;font-size:12.5px;"><option value="">None</option>'
+          +_socAdPlans().map(function(p){ return '<option value="'+partnerEsc(p.id)+'"'+(p.id===r.planId?' selected':'')+'>'+partnerEsc(p.name||'Untitled')+'</option>'; }).join('')+'</select></label>'
+      +'</div><div style="font-size:11px;color:var(--text3);margin-top:4px;">Use the plan to email them the guide. Anyone already on that plan isn’t started again.</div></details>'
+    +'<div style="font-size:11px;color:var(--text3);line-height:1.45;margin-top:6px;">They get the DM within seconds, once per comment. Everyone shows under Contacts. Your other DMs are never touched.</div>';
 }
 function _socAdRead(prefix){
-  var m=document.querySelector('input[name="'+prefix+'-mode"]:checked');
-  return { mode:m?m.value:'any', word:((document.getElementById(prefix+'-word')||{}).value||'').trim(), message:((document.getElementById(prefix+'-msg')||{}).value||'').trim() };
+  var m=document.querySelector('input[name="'+prefix+'-mode"]:checked'), v=function(s){ return ((document.getElementById(prefix+'-'+s)||{}).value||'').trim(); };
+  var ask=document.getElementById(prefix+'-ask');
+  var out={ mode:m?m.value:'any', word:v('word'), message:v('msg'), askEmail:ask?!!ask.checked:true };
+  if(document.getElementById(prefix+'-thanks')){ out.thanks=v('thanks'); out.segment=v('seg'); out.planId=v('plan'); }
+  return out;
 }
 function socAdToggle(acct, post){
   var k=acct+'|'+post;
@@ -41671,7 +41696,8 @@ function _socAdCompDraw(c, picked){
   if(!picked.some(function(k){ return k.type==='instagram'; })){ el.innerHTML=''; return; }
   if(c.autodm===undefined){
     var r=c.id ? (_socAd.rules||[]).filter(function(x){ return x.postId===c.id; })[0] : null;
-    c.autodm = r ? { id:r.id, on:r.on, mode:r.mode, word:r.word, message:r.message } : { on:false, mode:'any', word:'', message:SOC_AD_DEFAULT };
+    c.autodm = r ? { id:r.id, on:r.on, mode:r.mode, word:r.word, message:r.message, askEmail:r.askEmail, thanks:r.thanks, segment:r.segment, planId:r.planId }
+                 : { on:false, mode:'any', word:'', message:SOC_AD_DEFAULT, askEmail:true, thanks:SOC_AD_THANKS, segment:'', planId:'' };
   }
   var a=c.autodm;
   el.innerHTML='<label class="soc-webt" style="margin-top:10px;"><input type="checkbox"'+(a.on?' checked':'')+' onchange="socAdComp(\'on\',this.checked)"/><span>🤖 Auto-DM people who comment on Instagram</span></label>'
@@ -41683,6 +41709,41 @@ function socAdComp(field, val){
   Object.assign(c.autodm, _socAdRead('soc-adc'));
 }
 window.socAdToggle=socAdToggle; window.socAdSet=socAdSet; window.socAdComp=socAdComp;
+
+// ── Contacts: everyone an auto-DM reached. They move into the CRM once they send an email or phone. ──
+var _socCt = { list:null, loading:false, err:'' };
+async function socCtLoad(){
+  _socCt.loading=true; _socCt.err='';
+  try { _socCt.list=(await _socialApi('/api/v1/social/contacts')).contacts||[]; } catch(e){ _socCt.err=(e&&e.message)||'Could not load.'; if(!_socCt.list) _socCt.list=[]; }
+  _socCt.loading=false;
+  var el=document.getElementById('soc-ct-root'); if(el && _soc.tab==='contacts') el.innerHTML=_socCtHtml();
+}
+function _socCtHtml(){
+  if(_socCt.loading && !_socCt.list) return '<div class="soc-empty"><p>Loading…</p></div>';
+  var list=(_socCt.list||[]).filter(function(c){ return !_soc.filter || ('ig_'+c.igId)===_soc.filter; });
+  var head='<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin:14px 0 10px;">'
+    +'<div style="font-size:12px;color:var(--text3);">People who commented and got your auto-DM. Once they send an email or phone, they’re added to your CRM.</div>'
+    +'<button class="soc-draft" onclick="socCtLoad()"'+(_socCt.loading?' disabled':'')+'>'+(_socCt.loading?'Refreshing…':'Refresh')+'</button></div>';
+  if(_socCt.err) head+='<div class="soc-err" style="margin-bottom:10px;">'+partnerEsc(_socCt.err)+'</div>';
+  if(!list.length) return head+'<div class="soc-empty"><h3>No social contacts yet</h3><p>Turn on 🤖 Auto-DM for an Instagram post on the Live tab. Everyone who comments shows up here.</p></div>';
+  var st={ asked:['Asked for email','var(--surface2)','var(--text2)'], dm:['DM sent','var(--surface2)','var(--text2)'], replied:['Replied','#DBEAFE','#1E40AF'], crm:['✓ In your CRM','#DDF3E7','#0F5A3C'] };
+  return head+list.map(function(c){
+    var s=st[c.status]||st.dm, h=String(c.username||'').replace(/^@/,'');
+    var open=c.lastInAt && (Date.now()-c.lastInAt) < 24*3600000;
+    var until=open ? new Date(c.lastInAt+24*3600000).toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'}) : '';
+    return '<div class="soc-card" style="align-items:center;">'
+      +'<span class="soc-av ig" style="flex-shrink:0;">'+partnerEsc((h.charAt(0)||'?').toUpperCase())+'<i>ig</i></span>'
+      +'<div class="soc-body"><div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">'
+        +(h?'<a href="https://instagram.com/'+encodeURIComponent(h)+'" target="_blank" rel="noopener" style="font-weight:700;font-size:13px;">@'+partnerEsc(h)+'</a>':'<b style="font-size:13px;">Instagram user</b>')
+        +'<span class="soc-pill" style="margin:0;background:'+s[1]+';color:'+s[2]+';">'+s[0]+'</span>'
+        +(open?'<span class="soc-pill" style="margin:0;background:#FEF3C7;color:#92400E;">Can DM until '+partnerEsc(until)+'</span>':'')+'</div>'
+        +'<div style="font-size:12px;color:var(--text2);margin-top:3px;">Commented “'+partnerEsc(String(c.comment||'').slice(0,80))+'” · '+_socCmWhen(new Date(c.createdAt).toISOString())+' ago</div>'
+        +(c.email||c.phone?'<div style="font-size:12px;margin-top:2px;">'+partnerEsc(c.email||c.phone)+'</div>':'')
+        +(c.lastText?'<div style="font-size:12px;color:var(--text3);font-style:italic;margin-top:2px;">“'+partnerEsc(String(c.lastText).slice(0,120))+'”</div>':'')
+      +'</div></div>';
+  }).join('');
+}
+window.socCtLoad=socCtLoad;
 window.socCmToggle=socCmToggle; window.socCmLoad=socCmLoad; window.socCmReply=socCmReply; window.socCmAct=socCmAct; window.socCmAi=socCmAi; window.socCmAiAll=socCmAiAll; window.socNeedsReply=socNeedsReply;
 function socInsAi(){
   aiOpenChat('Look at how my recent social posts did in NestTrack (use the get_social_insights tool). Tell me in a few lines what my best posts have in common, then suggest three new post ideas built on what works, and offer to turn my best one into an Instagram carousel.', { app: aiAppFor('social') });
@@ -42433,7 +42494,8 @@ async function socSubmit(draft){
     if(c.plan && p.id) _plnLinked(c.plan, p, !!draft);
     // Auto-DM chosen on an Instagram post: saved against the post, so it starts when the post goes live.
     if(p.id && c.autodm && (c.autodm.on || c.autodm.id) && ids.some(function(x){ return String(x).indexOf('ig_')===0; })){
-      try { await _socAdSave({ id:c.autodm.id||undefined, postId:c.autodm.id?undefined:p.id, on:!!c.autodm.on, mode:c.autodm.mode, word:c.autodm.word, message:c.autodm.message }); }
+      try { await _socAdSave({ id:c.autodm.id||undefined, postId:c.autodm.id?undefined:p.id, on:!!c.autodm.on, mode:c.autodm.mode, word:c.autodm.word, message:c.autodm.message,
+              askEmail:c.autodm.askEmail!==false, thanks:c.autodm.thanks||'', segment:c.autodm.segment||'', planId:c.autodm.planId||'' }); }
       catch(e){ _socToast('The post is saved, but auto-DM did not turn on: '+((e&&e.message)||'try again from Live.')); }
     }
     _soc.tab = (draft || p.status==='scheduled'||p.status==='publishing') ? 'queue' : 'sent';
