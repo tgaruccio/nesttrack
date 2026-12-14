@@ -38904,7 +38904,7 @@ function socDraw(){
   var mine = _soc.posts.filter(function(p){ return !_soc.filter || (p.channels||[]).some(function(c){ return c.id===_soc.filter; }); });
   var counts = { queue:0, drafts:0, sent:0 };
   mine.forEach(function(p){ counts[_socTabOf(p)]++; });
-  var tabs = '<div class="soc-tabs">' + [['queue','Queue'],['drafts','Drafts'],['sent','Sent'],['planner','Planner']].map(function(t){
+  var tabs = '<div class="soc-tabs">' + [['queue','Queue'],['drafts','Drafts'],['sent','Sent'],['planner','Planner'],['insights','Insights']].map(function(t){
     return '<button class="soc-tab'+(_soc.tab===t[0]?' on':'')+'" onclick="socTab(\''+t[0]+'\')">'+t[1]+(counts[t[0]]?'<em>'+counts[t[0]]+'</em>':'')+'</button>';
   }).join('') + '</div>';
 
@@ -38913,6 +38913,13 @@ function socDraw(){
     if(_soc.timer){ clearInterval(_soc.timer); _soc.timer=null; }
     root.innerHTML = '<div class="soc-shell">'+rail+'<div style="min-width:0;">'+tabs+'<div id="pln-root">'+_plnHtml()+'</div></div></div>';
     if(!_pln.loaded && !_pln.loading) _plnLoad(); else _plnReconcile();
+    return;
+  }
+
+  if(_soc.tab==='insights'){
+    if(_soc.timer){ clearInterval(_soc.timer); _soc.timer=null; }
+    root.innerHTML = '<div class="soc-shell">'+rail+'<div style="min-width:0;">'+tabs+'<div id="soc-ins-root">'+_socInsHtml()+'</div></div></div>';
+    if(!_socIns.data && !_socIns.loading) socInsLoad(false);
     return;
   }
 
@@ -41297,6 +41304,72 @@ window.plnOpen=plnOpen; window.plnBack=plnBack; window.plnSet=plnSet; window.pln
 window.plnAddOpen=plnAddOpen; window.plnAddType=plnAddType; window.plnAddKey=plnAddKey; window.plnAddSave=plnAddSave;
 window.plnMore=plnMore; window.plnShow=plnShow; window.plnMenu=plnMenu; window.plnPart=plnPart; window.plnPartType=plnPartType; window.plnPartSave=plnPartSave; window.plnSchedule=plnSchedule; window.plnTodo=plnTodo; window.plnOpenFromTodo=plnOpenFromTodo; window.plnFilmedFromTodo=plnFilmedFromTodo; window.plnEditVideo=plnEditVideo; window.plnVField=plnVField; window.plnSaveVideo=plnSaveVideo; window.plnCopyPart=plnCopyPart;
 
+
+// ════════════════ SOCIAL INSIGHTS ════════════════
+// How recent Facebook and Instagram posts did, best first. The server keeps numbers for six
+// hours; Refresh asks Meta again. A metric Meta has not granted yet is simply not shown.
+var _socIns = { data:null, loading:false, err:'' };
+async function socInsLoad(force){
+  _socIns.loading=true; _socIns.err='';
+  var r=document.getElementById('soc-ins-root'); if(r) r.innerHTML=_socInsHtml();
+  try { _socIns.data=await _socialApi('/api/v1/social/insights'+(force?'?refresh=1':'')); }
+  catch(e){ _socIns.err=(e&&e.message)||'Could not load insights.'; }
+  _socIns.loading=false;
+  r=document.getElementById('soc-ins-root'); if(r) r.innerHTML=_socInsHtml();
+}
+window.socInsLoad=socInsLoad;
+function _socInsFmt(n){ if(n==null) return '—'; n=Number(n); return n>=10000?(Math.round(n/100)/10)+'k':(n>=1000?(Math.round(n/100)/10).toFixed(1).replace(/\.0$/,'')+'k':String(n)); }
+function _socInsHtml(){
+  if(_socIns.loading && !_socIns.data) return '<div class="soc-empty"><p>Getting your numbers from Facebook and Instagram…</p></div>';
+  if(_socIns.err) return '<div class="soc-empty"><h3>Insights didn’t load</h3><p>'+partnerEsc(_socIns.err)+'</p><button class="soc-draft" onclick="socInsLoad(true)">Try again</button></div>';
+  var d=_socIns.data; if(!d) return '';
+  var accts=(d.accounts||[]).filter(function(a){ return !_soc.filter || a.id===_soc.filter; });
+  if(!accts.length) return '<div class="soc-empty"><h3>No insights yet</h3><p>Insights come from a connected Facebook Page or Instagram account'+(_soc.filter?'. Pick “All channels” or one of those on the left.':'. Connect one on the left.')+'</p></div>';
+  var posts=[]; accts.forEach(function(a){ (a.posts||[]).forEach(function(p){ posts.push(Object.assign({ acct:a },p)); }); });
+  posts.sort(function(x,y){ return (y.score||0)-(x.score||0); });
+  var missing=accts.some(function(a){ return (a.missing||[]).length; });
+  var when=d.fetchedAt?new Date(d.fetchedAt).toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):'';
+  var h='<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin:14px 0 10px;">'
+    +'<div style="font-size:12px;color:var(--text3);">Last '+posts.length+' posts'+(when?' · updated '+partnerEsc(when):'')+'</div>'
+    +'<div style="display:flex;gap:6px;flex-wrap:wrap;">'
+      +'<span style="display:inline-flex;"><button class="soc-draft" data-ai-key="social" data-ai="✨ Ideas from my best posts with {AI}" onclick="socInsAi()">✨ Ideas from my best posts</button></span>'
+      +'<button class="soc-draft" onclick="socInsLoad(true)"'+(_socIns.loading?' disabled':'')+'>'+(_socIns.loading?'Refreshing…':'Refresh')+'</button></div></div>';
+  h+='<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-bottom:14px;">'
+    +accts.map(function(a){
+      var ps=a.posts||[], reach=null, inter=0;
+      ps.forEach(function(p){ var m=p.metrics||{}; if(m.views!=null||m.reach!=null) reach=(reach||0)+Math.max(m.views||0,m.reach||0); inter+=(m.likes||0)+(m.comments||0)+(m.saves||0)+(m.shares||0); });
+      return '<div style="border:1px solid var(--border);border-radius:var(--r-sm);padding:12px;background:var(--surface);">'
+        +'<div style="font-size:12px;font-weight:700;">'+partnerEsc(a.name)+' <span style="font-weight:500;color:var(--text3);">'+(a.type==='instagram'?'Instagram':'Facebook')+'</span></div>'
+        +(a.error?'<div style="font-size:11.5px;color:#B45309;margin-top:6px;">'+partnerEsc(a.error)+'</div>'
+          :'<div style="display:flex;gap:14px;margin-top:8px;">'
+            +'<div><div style="font-size:18px;font-weight:700;">'+_socInsFmt(a.followers)+'</div><div style="font-size:10.5px;color:var(--text3);">followers</div></div>'
+            +'<div><div style="font-size:18px;font-weight:700;">'+_socInsFmt(reach)+'</div><div style="font-size:10.5px;color:var(--text3);">reach / views</div></div>'
+            +'<div><div style="font-size:18px;font-weight:700;">'+_socInsFmt(inter)+'</div><div style="font-size:10.5px;color:var(--text3);">interactions</div></div></div>')
+        +'</div>';
+    }).join('')+'</div>';
+  if(missing) h+='<div style="font-size:11.5px;color:#92400E;background:#FEF3C7;border-radius:var(--r-sm);padding:9px 11px;margin-bottom:12px;">Reach and views need one more permission from Meta. Remove the account on the left and add it again to allow it. Likes and comments show either way.</div>';
+  h+=posts.length?posts.slice(0,40).map(function(p,i){
+    var m=p.metrics||{}, chips=[['views','views'],['reach','reached'],['likes','likes'],['comments','comments'],['saves','saves'],['shares','shares'],['clicks','clicks']]
+      .filter(function(c){ return m[c[0]]!=null && !(c[0]==='reach' && m.views!=null); })
+      .map(function(c){ return '<span style="font-size:11px;background:var(--surface2);border-radius:20px;padding:3px 8px;white-space:nowrap;"><b>'+_socInsFmt(m[c[0]])+'</b> '+c[1]+'</span>'; }).join('');
+    var dt=p.at?new Date(p.at).toLocaleDateString('en-US',{month:'short',day:'numeric'}):'';
+    return '<div style="display:flex;gap:12px;align-items:flex-start;padding:11px 0;border-top:1px solid var(--border);">'
+      +'<div style="font-size:12px;font-weight:700;color:var(--text3);width:18px;flex-shrink:0;padding-top:2px;">'+(i+1)+'</div>'
+      +(p.thumb?'<img src="'+partnerEsc(p.thumb)+'" alt="" loading="lazy" style="width:54px;height:54px;object-fit:cover;border-radius:8px;flex-shrink:0;background:var(--surface2);" onerror="this.style.visibility=\'hidden\'">'
+        :'<div style="width:54px;height:54px;border-radius:8px;flex-shrink:0;background:var(--surface2);"></div>')
+      +'<div style="flex:1;min-width:0;">'
+        +'<div style="font-size:11px;color:var(--text3);">'+partnerEsc(p.acct.name)+' · '+partnerEsc(p.kind||'')+(dt?' · '+partnerEsc(dt):'')+'</div>'
+        +'<div style="font-size:12.5px;line-height:1.4;margin:2px 0 6px;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;">'+partnerEsc(p.caption||'(no caption)')+'</div>'
+        +'<div style="display:flex;gap:5px;flex-wrap:wrap;">'+chips+'</div></div>'
+      +(p.link?'<a href="'+partnerEsc(p.link)+'" target="_blank" rel="noopener" style="font-size:11.5px;flex-shrink:0;">Open</a>':'')
+    +'</div>';
+  }).join(''):'<div class="soc-empty"><p>No posts found on these accounts yet.</p></div>';
+  return h;
+}
+function socInsAi(){
+  aiOpenChat('Look at how my recent social posts did in NestTrack (use the get_social_insights tool). Tell me in a few lines what my best posts have in common, then suggest three new post ideas built on what works, and offer to turn my best one into an Instagram carousel.', { app: aiAppFor('social') });
+}
+window.socInsAi=socInsAi;
 function socTab(t){ _soc.tab=t; socDraw(); }
 function socFilter(id){ _soc.filter=id; socDraw(); }
 window.socTab=socTab; window.socFilter=socFilter;
