@@ -1867,7 +1867,8 @@ setTimeout(function(){
         <option value="buyer">Buyers</option>
         <option value="seller">Sellers</option>
       </select>
-      <button class="btn btn-g" onclick="spSavePlan()">Save Plan</button>
+      <button class="btn" id="sp-share-btn" onclick="spSaveAndShare()" style="display:none;">Save &amp; share as template</button>
+      <button class="btn btn-g" id="sp-save-btn" onclick="spSavePlan()">Save Plan</button>
     </div>
     <div id="sp-trigger-box" style="max-width:560px;margin:0 auto 12px;padding:10px 12px;background:var(--surface2);border-radius:var(--r-sm);"></div>
     <div id="sp-canvas" style="max-width:560px;margin:0 auto;"></div>
@@ -42293,6 +42294,10 @@ function spOpenBuilder(){
   document.getElementById('sp-builder-view').style.display='block';
   document.getElementById('sp-name').value=_currentPlan.name||'';
   document.getElementById('sp-audience').value=_currentPlan.audience||'any';
+  var _sb=document.getElementById('sp-share-btn'), _sv=document.getElementById('sp-save-btn');
+  var _tgt=_spShareTarget();
+  if(_sb){ _sb.style.display=(_tgt && !_currentPlan._tplEdit)?'':'none'; _sb.innerHTML=_tgt==='team'?'Save &amp; share with my team':'Save &amp; share as template'; }
+  if(_sv) _sv.textContent=_currentPlan._tplEdit?'Save template':'Save Plan';
   spRenderTrigger();
   spRenderCanvas();
 }
@@ -42307,6 +42312,13 @@ function _spSegOpts(cur, off){
 }
 function spRenderTrigger(){
   var box=document.getElementById('sp-trigger-box'); if(!box || !_currentPlan) return;
+  var _tb=document.getElementById('sp-tpl-edit-banner'); if(_tb) _tb.remove();
+  if(_currentPlan._tplEdit){
+    var bn=document.createElement('div'); bn.id='sp-tpl-edit-banner';
+    bn.style.cssText='max-width:560px;margin:0 auto 10px;padding:10px 12px;background:#FEF3C7;border:1px solid #F59E0B;border-radius:var(--r-sm);font-size:12.5px;color:#92400E;line-height:1.5;';
+    bn.innerHTML='<strong>Editing the '+(_currentPlan._tplEdit.where==='team'?'team':'NestTrack')+' template.</strong> Saving updates it for '+(_currentPlan._tplEdit.where==='team'?'your team':'everyone')+'. Plans agents already copied stay as they are.';
+    box.parentNode.insertBefore(bn, box);
+  }
   var isDate=_currentPlan.triggerType==='date';
   var t=_currentPlan.trigger||{};
   var sel='font-size:13px;padding:6px 10px;border:1px solid var(--border);border-radius:var(--r-sm);background:var(--surface);color:var(--text);';
@@ -43116,6 +43128,7 @@ async function spSavePlan(){
     if(_t.field==='specific' && !/^\d{4}-\d{2}-\d{2}$/.test(_t.date||'')){ alert('Pick the date this plan starts on.'); return; }
     _currentPlan.autoSegment='';
   } else { _currentPlan.dateSegment=''; }
+  if(_currentPlan._tplEdit){ return await _spSaveTemplateEdit(); }
   if(_currentPlan.autoSegment && typeof _registerSegment==='function') _registerSegment(_currentPlan.autoSegment);
   _currentPlan.updatedAt=Date.now();
   if(_currentPlan._isNew){ _currentPlan.createdAt=Date.now(); _currentPlan.createdBy=_spAgentId(); }
@@ -43125,12 +43138,57 @@ async function spSavePlan(){
              senderFrom:(typeof agentFromField==='function'?agentFromField():''), senderReplyTo:(typeof agentReplyTo==='function'?(agentReplyTo()||''):''), senderSignature:(typeof agentSignatureHtml==='function'?agentSignatureHtml():''),
              updatedAt:_currentPlan.updatedAt, createdAt:_currentPlan.createdAt||Date.now(), createdBy:_currentPlan.createdBy||_spAgentId() };
   try {
-    await fb.setDoc(_spDoc(_currentPlan.id), save);
+    var _savedId=_currentPlan.id;
+    await fb.setDoc(_spDoc(_savedId), save);
     await loadSmartPlans();
     spCloseBuilder();
-  } catch(e){ alert('Failed to save plan: '+e.message); }
+    return _savedId;
+  } catch(e){ alert('Failed to save plan: '+e.message); return null; }
 }
 window.spSavePlan = spSavePlan;
+async function spSaveAndShare(){
+  var id=await spSavePlan();
+  if(id) await spSharePlan(id);
+}
+window.spSaveAndShare=spSaveAndShare;
+// Writes the builder back over the template it came from (platform owner or team leader only).
+async function _spSaveTemplateEdit(){
+  var te=_currentPlan._tplEdit, isDate=_currentPlan.triggerType==='date';
+  var desc=prompt('One line about what this plan is for (shown in the template list):', _currentPlan.desc||'');
+  if(desc===null) return null;
+  var item={ id:te.id, name:_currentPlan.name, desc:String(desc).trim().slice(0,200), audience:_currentPlan.audience||'any',
+    triggerType:isDate?'date':'segment', trigger:isDate?(_currentPlan.trigger||{}):null,
+    autoSegment:isDate?'':(_currentPlan.autoSegment||''), dateSegment:isDate?(_currentPlan.dateSegment||''):'',
+    steps:JSON.parse(JSON.stringify(_currentPlan.steps||[])).map(function(st){ delete st.id; delete st.triggerId; delete st.webhookUrl; return st; }) };
+  try {
+    var lib=await _spLoadTemplates();
+    if(te.where==='platform'){
+      var items=lib.platform.map(function(x){ return (x && x.id===te.id) ? item : x; });
+      if(!items.some(function(x){ return x && x.id===te.id; })) items.push(item);
+      await fb.setDoc(fb.doc(fb.db,'help_content','smart_plan_templates'), { items:items, updatedAt:Date.now() });
+    } else {
+      var aid=(userProfile&&userProfile.agentId)||'';
+      var t=lib.team.map(function(x){ return (x && x.id===te.id) ? item : x; });
+      await fb.setDoc(fb.doc(fb.db,'agents',aid,'config','planTemplates'), { items:t, updatedAt:Date.now() });
+    }
+    spCloseBuilder();
+    try { spToast('Template updated'); } catch(e){}
+    spOpenTemplates();
+    return te.id;
+  } catch(e){ alert('Could not save the template: '+e.message); return null; }
+}
+function spEditTemplate(where, id){
+  var lib=_spTplCache||{ platform:SP_STARTER_TEMPLATES, team:[] };
+  var t=((where==='team'?lib.team:lib.platform)||[]).find(function(x){ return x && x.id===id; }); if(!t) return;
+  var copy=JSON.parse(JSON.stringify(t));
+  _currentPlan={ id:_spId(), name:copy.name||'', desc:copy.desc||'', audience:copy.audience||'any', _isNew:true, _tplEdit:{ where:where, id:id },
+    triggerType:copy.triggerType==='date'?'date':'segment', trigger:copy.trigger||null,
+    autoSegment:copy.triggerType==='date'?'':(copy.autoSegment||''), dateSegment:copy.dateSegment||'',
+    steps:(copy.steps||[]).map(function(st){ st.id=_spId(); return st; }) };
+  var ov=document.getElementById('sp-tpl-lib'); if(ov) ov.remove();
+  spOpenBuilder();
+}
+window.spEditTemplate=spEditTemplate;
 
 // ════════════════ SMART PLAN TEMPLATES ════════════════
 // NestTrack templates come from help_content/smart_plan_templates (only the platform owner
@@ -43286,6 +43344,7 @@ function _spRenderTemplates(lib){
       +'</div>'
       +'<div style="display:flex;flex-direction:column;gap:5px;flex-shrink:0;">'
         +'<button class="btn btn-sm btn-g" onclick="spUseTemplate(\''+where+'\',\''+partnerEsc(t.id)+'\')">Use</button>'
+        +(canRemove?'<button class="btn btn-sm" onclick="spEditTemplate(\''+where+'\',\''+partnerEsc(t.id)+'\')">Edit</button>':'')
         +(canRemove?'<button class="btn btn-sm" style="color:#E24B4A;" onclick="spRemoveTemplate(\''+where+'\',\''+partnerEsc(t.id)+'\')">Remove</button>':'')
       +'</div></div>';
   }
