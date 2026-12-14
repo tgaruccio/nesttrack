@@ -38969,6 +38969,7 @@ function socDraw(){
   }).join('') + '</div>';
   // The numbers under each channel and on Live come from one saved fetch; start it once.
   if(!_socIns.data && !_socIns.loading && !_socIns.err) socInsLoad(false);
+  if(_socAd.rules===null && !_socAd.loading) _socAdLoad().then(function(){ if(_soc.tab==='sent') _socInsRedraw(); });
 
   if(_soc.tab==='planner'){
     // The list refresh would redraw the page under someone typing, so it rests while the planner is open.
@@ -41494,7 +41495,8 @@ function _socStatInner(a, p){
     .map(function(c){ return '<span class="soc-chip"><b>'+_socInsFmt(m[c[0]])+'</b> '+c[1]+'</span>'; }).join('');
   var n=m.comments||0, op=p.open||0, isOpen=!!_socCm.open[k];
   var btn='<button class="soc-cmbtn'+(op?' hot':'')+'" onclick="socCmToggle(\''+partnerEsc(a.id)+'\',\''+partnerEsc(p.id)+'\')">💬 '+(n?n+' comment'+(n===1?'':'s'):'Comments')+(op?' · '+op+' need'+(op===1?'s':'')+' reply':'')+' '+(isOpen?'▴':'▾')+'</button>';
-  return '<div class="soc-stat"><span class="soc-stat-a"><s style="background:'+_socTypeColor(a.type)+';"></s>'+partnerEsc(a.name)+'</span>'+chips+btn+'</div>'
+  return '<div class="soc-stat"><span class="soc-stat-a"><s style="background:'+_socTypeColor(a.type)+';"></s>'+partnerEsc(a.name)+'</span>'+chips+btn+_socAdBtn(a, p)+'</div>'
+    + _socAdPanel(a, p)
     + (isOpen?'<div class="soc-cms">'+_socCmHtml(a, p)+'</div>':'');
 }
 
@@ -41590,6 +41592,97 @@ function socCmAiAll(){
   aiOpenChat('Help me answer my social media comments in NestTrack. Use get_comments to find the ones waiting on a reply, draft a short, warm reply in my voice for each, show them to me, and post each one with reply_to_comment only after I say yes.', { app: aiAppFor('social') });
 }
 function socNeedsReply(){ _soc.needsReply=!_soc.needsReply; socDraw(); }
+
+// ── Auto-DM: anyone who comments (or comments a word) on an Instagram post gets a DM ──
+var _socAd = { rules:null, accounts:{}, loading:false, open:{} };
+var SOC_AD_DEFAULT = 'Hey! Thanks for commenting. Here’s the info you asked for: ';
+async function _socAdLoad(){
+  if(_socAd.loading) return; _socAd.loading=true;
+  try { var j=await _socialApi('/api/v1/social/autodm'); _socAd.rules=j.rules||[]; _socAd.accounts=j.accounts||{}; } catch(e){ if(!_socAd.rules) _socAd.rules=[]; }
+  _socAd.loading=false;
+}
+async function _socAdSave(body){
+  body.uid=(typeof _profileUid==='function')?_profileUid():'';
+  var j=await _socialApi('/api/v1/social/autodm','POST',body);
+  var r=j.rule; _socAd.rules=(_socAd.rules||[]).filter(function(x){ return x.id!==r.id; }).concat([r]);
+  if(j.subscribed===false) _socToast('Saved, but Instagram has not started sending comments to NestTrack yet: '+(j.subError||'check the account connection.'));
+  return r;
+}
+// The rule for one Instagram post on Live: by its Instagram id, or by the NestTrack post it came from.
+function _socAdRuleFor(a, p){
+  var rules=_socAd.rules||[];
+  var hit=rules.filter(function(r){ return r.mediaId && r.mediaId===p.id; })[0];
+  if(hit) return hit;
+  return rules.filter(function(r){
+    if(!r.postId || r.mediaId) return false;
+    var sp=(_soc.posts||[]).filter(function(x){ return x.id===r.postId; })[0];
+    return sp && (sp.channels||[]).some(function(c){ return c.id===a.id && c.postId===p.id; });
+  })[0] || null;
+}
+function _socAdBtn(a, p){
+  if(a.type!=='instagram') return '';
+  var r=_socAdRuleFor(a, p), on=r && r.on, k=a.id+'|'+p.id;
+  return '<button class="soc-cmbtn" style="margin-left:0;'+(on?'background:#DDF3E7;border-color:#9FD8BC;color:#0F5A3C;':'')+'" onclick="socAdToggle(\''+partnerEsc(a.id)+'\',\''+partnerEsc(p.id)+'\')">🤖 Auto-DM'+(on?' on'+(r.sent?' · '+r.sent+' sent':''):'')+' '+(_socAd.open[k]?'▴':'▾')+'</button>';
+}
+function _socAdForm(prefix, r, extra){
+  r=r||{}; var mode=r.mode==='word'?'word':'any';
+  return '<div style="display:flex;gap:14px;flex-wrap:wrap;font-size:12.5px;margin:4px 0 8px;">'
+      +'<label style="display:flex;gap:5px;align-items:center;"><input type="radio" name="'+prefix+'-mode" value="any"'+(mode==='any'?' checked':'')+' onchange="'+extra+'"/> Anyone who comments</label>'
+      +'<label style="display:flex;gap:5px;align-items:center;"><input type="radio" name="'+prefix+'-mode" value="word"'+(mode==='word'?' checked':'')+' onchange="'+extra+'"/> Only if they comment the word</label>'
+      +'<input id="'+prefix+'-word" placeholder="send" value="'+partnerEsc(r.word||'')+'" oninput="'+extra+'" style="width:110px;padding:4px 8px;font-size:12.5px;"/></div>'
+    +'<textarea id="'+prefix+'-msg" rows="3" oninput="'+extra+'" style="width:100%;box-sizing:border-box;border:1px solid var(--border);border-radius:8px;padding:8px 10px;font:inherit;font-size:13px;background:var(--surface);color:var(--text);" placeholder="The DM they get">'+partnerEsc(r.message||SOC_AD_DEFAULT)+'</textarea>'
+    +'<div style="font-size:11px;color:var(--text3);line-height:1.45;margin-top:4px;">They get it within seconds, once per comment, for 7 days after they comment. They land in your CRM with their Instagram handle, and if they write back you get a to-do.</div>';
+}
+function _socAdRead(prefix){
+  var m=document.querySelector('input[name="'+prefix+'-mode"]:checked');
+  return { mode:m?m.value:'any', word:((document.getElementById(prefix+'-word')||{}).value||'').trim(), message:((document.getElementById(prefix+'-msg')||{}).value||'').trim() };
+}
+function socAdToggle(acct, post){
+  var k=acct+'|'+post;
+  if(_socAd.open[k]) delete _socAd.open[k]; else _socAd.open[k]=1;
+  _socCmRedraw(acct, post);
+}
+function _socAdPanel(a, p){
+  var k=a.id+'|'+p.id; if(!_socAd.open[k]) return '';
+  var r=_socAdRuleFor(a, p), pre='soc-ad-'+_socKeyId(k), A=partnerEsc(a.id), P=partnerEsc(p.id);
+  var acc=_socAd.accounts && _socAd.accounts[a.id.slice(3)];
+  return '<div class="soc-cms">'+_socAdForm(pre, r, '')
+    +(r && r.lastError?'<div class="soc-err" style="margin-top:6px;">Last try didn’t send: '+partnerEsc(r.lastError)+'</div>':'')
+    +(acc && acc.subscribed===false?'<div class="soc-err" style="margin-top:6px;">Instagram isn’t sending comments to NestTrack yet: '+partnerEsc(acc.error||'')+'</div>':'')
+    +'<div style="display:flex;gap:6px;margin-top:8px;">'
+      +(r && r.on
+        ? '<button class="soc-new" style="padding:6px 14px;font-size:12px;" onclick="socAdSet(\''+A+'\',\''+P+'\',true)">Save</button><button class="soc-cm-l" style="color:#B91C1C;" onclick="socAdSet(\''+A+'\',\''+P+'\',false)">Turn off</button>'
+        : '<button class="soc-new" style="padding:6px 14px;font-size:12px;" onclick="socAdSet(\''+A+'\',\''+P+'\',true)">Turn on auto-DM</button>')
+    +'</div></div>';
+}
+async function socAdSet(acct, post, on){
+  var a=_socInsAcct(acct), p=a && (a.posts||[]).filter(function(x){ return x.id===post; })[0]; if(!a||!p) return;
+  var r=_socAdRuleFor(a, p), v=_socAdRead('soc-ad-'+_socKeyId(acct+'|'+post));
+  try {
+    await _socAdSave(Object.assign({ id:r?r.id:undefined, account:r?undefined:acct, mediaId:r?undefined:post, on:!!on }, v));
+    _socToast(on?'Auto-DM is on for this post.':'Auto-DM is off for this post.');
+    if(!on) delete _socAd.open[acct+'|'+post];
+  } catch(e){ _socToast((e&&e.message)||'That did not save.'); }
+  _socCmRedraw(acct, post);
+}
+// In the composer: shown when an Instagram account is ticked.
+function _socAdCompDraw(c, picked){
+  var el=document.getElementById('soc-ad'); if(!el) return;
+  if(!picked.some(function(k){ return k.type==='instagram'; })){ el.innerHTML=''; return; }
+  if(c.autodm===undefined){
+    var r=c.id ? (_socAd.rules||[]).filter(function(x){ return x.postId===c.id; })[0] : null;
+    c.autodm = r ? { id:r.id, on:r.on, mode:r.mode, word:r.word, message:r.message } : { on:false, mode:'any', word:'', message:SOC_AD_DEFAULT };
+  }
+  var a=c.autodm;
+  el.innerHTML='<label class="soc-webt" style="margin-top:10px;"><input type="checkbox"'+(a.on?' checked':'')+' onchange="socAdComp(\'on\',this.checked)"/><span>🤖 Auto-DM people who comment on Instagram</span></label>'
+    +(a.on?'<div style="margin:6px 0 4px;">'+_socAdForm('soc-adc', a, 'socAdComp()')+'</div>':'');
+}
+function socAdComp(field, val){
+  var c=_soc.c; if(!c || !c.autodm) return;
+  if(field==='on'){ c.autodm.on=!!val; var chs=_socChannels(); _socAdCompDraw(c, chs.filter(function(k){ return c.channels[k.id]; })); return; }
+  Object.assign(c.autodm, _socAdRead('soc-adc'));
+}
+window.socAdToggle=socAdToggle; window.socAdSet=socAdSet; window.socAdComp=socAdComp;
 window.socCmToggle=socCmToggle; window.socCmLoad=socCmLoad; window.socCmReply=socCmReply; window.socCmAct=socCmAct; window.socCmAi=socCmAi; window.socCmAiAll=socCmAiAll; window.socNeedsReply=socNeedsReply;
 function socInsAi(){
   aiOpenChat('Look at how my recent social posts did in NestTrack (use the get_social_insights tool). Tell me in a few lines what my best posts have in common, then suggest three new post ideas built on what works, and offer to turn my best one into an Instagram carousel.', { app: aiAppFor('social') });
@@ -41732,7 +41825,7 @@ function socCompose(post, slotMs, seed){
     +   '<div class="soc-lab">Photos or video</div><div class="soc-media" id="soc-media"></div>'
     +   '<input type="file" id="soc-file" multiple accept="image/*,video/mp4,video/quicktime,.mp4,.mov" style="display:none;" onchange="socFilesPicked(this)"/>'
     +   '<div class="soc-hint" id="soc-hint"></div>'
-    +   '<div id="soc-tt"></div><div id="soc-yt"></div><div id="soc-gb"></div>'
+    +   '<div id="soc-tt"></div><div id="soc-yt"></div><div id="soc-gb"></div><div id="soc-ad"></div>'
     +   '<div class="soc-lab">When</div>'
     +   '<div style="display:flex;align-items:center;flex-wrap:wrap;gap:6px;"><div class="soc-seg">'
     +     '<button id="soc-m-queue" onclick="socWhen(\'queue\')">Add to queue</button><button id="soc-m-next" onclick="socWhen(\'next\')">Post next</button>'
@@ -41864,6 +41957,7 @@ function socComposeDraw(light){
   var c=_soc.c; if(!c) return;
   var chs=_socChannels();
   var picked=chs.filter(function(k){ return c.channels[k.id]; });
+  if(!light) _socAdCompDraw(c, picked);
   var cnt=document.getElementById('soc-cnt'); if(cnt) cnt.textContent=c.caption.length+' / 2200';
   if(!light){
     var pick=document.getElementById('soc-pick');
@@ -42337,6 +42431,11 @@ async function socSubmit(draft){
     socCloseCompose(true);
     var p=out.post||{};
     if(c.plan && p.id) _plnLinked(c.plan, p, !!draft);
+    // Auto-DM chosen on an Instagram post: saved against the post, so it starts when the post goes live.
+    if(p.id && c.autodm && (c.autodm.on || c.autodm.id) && ids.some(function(x){ return String(x).indexOf('ig_')===0; })){
+      try { await _socAdSave({ id:c.autodm.id||undefined, postId:c.autodm.id?undefined:p.id, on:!!c.autodm.on, mode:c.autodm.mode, word:c.autodm.word, message:c.autodm.message }); }
+      catch(e){ _socToast('The post is saved, but auto-DM did not turn on: '+((e&&e.message)||'try again from Live.')); }
+    }
     _soc.tab = (draft || p.status==='scheduled'||p.status==='publishing') ? 'queue' : 'sent';
     _socToast(draft?'Draft saved.':(p.status==='scheduled'?'Scheduled for '+_socFmtWhen(p.scheduledAt)+'.':(p.status==='publishing'?'Sent. A video takes a few minutes to process before it shows on the profile.':(p.status==='done'?'Posted.':'Sent. Check the status in the list.'))));
     renderSocialPage();
