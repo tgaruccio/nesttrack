@@ -41394,6 +41394,11 @@ async function socInsLoad(force){
   catch(e){ _socIns.err=(e&&e.message)||'Could not load insights.'; }
   _socIns.loading=false;
   _socInsRedraw();
+  // Saved numbers older than a Facebook or Instagram post sent since: fetched fresh once, so the new post shows.
+  var d=_socIns.data;
+  if(!force && d && !_socIns.autoFresh && (_soc.posts||[]).some(function(p){ return (p.publishedAt||0) > (d.fetchedAt||0) && (p.channels||[]).some(function(c){ return (c.type==='instagram'||c.type==='facebook') && c.state==='done'; }); })){
+    _socIns.autoFresh=true; socInsLoad(true);
+  }
 }
 // Numbers arrived: redraw Social, unless someone is typing a reply.
 function _socInsRedraw(){
@@ -41477,7 +41482,16 @@ function _socLiveHtml(){
     return h+'<div class="soc-empty"><h3>'+(_soc.needsReply?'All caught up':'Nothing live yet')+'</h3><p>'+(_soc.needsReply?'Every comment on your recent posts has a reply.':'Posts that have gone out show up here with their numbers and comments.')+'</p>'+(_soc.needsReply?'':'<button class="soc-new" onclick="socCompose()">+ New post</button>')+'</div>';
   }
   return h+items.slice(0,60).map(function(it){
-    return '<div class="soc-live">'+(it.ext?_socExtCard(it.rows[0].a, it.rows[0].p):_socCard(it.post))+it.rows.map(function(r){ return _socStatRow(r.a, r.p); }).join('')+'</div>';
+    // An Instagram post from NestTrack that Meta's numbers don't include yet (posted since the last
+    // Refresh) still gets its Auto-DM, tied to the post itself.
+    var lite='';
+    if(it.post) (it.post.channels||[]).forEach(function(c){
+      if(c.type!=='instagram' || c.state!=='done' || it.rows.some(function(r){ return r.a.id===c.id; })) return;
+      var a={ id:c.id, type:'instagram', name:c.name||'Instagram' }, p={ id:'np_'+it.post.id, postId:it.post.id };
+      _socAd.lite[a.id+'|'+p.id]={ a:a, p:p };
+      lite+='<div id="soc-st-'+_socKeyId(a.id+'|'+p.id)+'">'+_socLiteInner(a, p)+'</div>';
+    });
+    return '<div class="soc-live">'+(it.ext?_socExtCard(it.rows[0].a, it.rows[0].p):_socCard(it.post))+it.rows.map(function(r){ return _socStatRow(r.a, r.p); }).join('')+lite+'</div>';
   }).join('');
 }
 // A Facebook or Instagram post made outside NestTrack, as a card like the others.
@@ -41511,9 +41525,15 @@ function _socStatInner(a, p){
 // ── Comments on a post: read, reply, hide, delete, or have the agent's own AI draft a reply ──
 var _socCm = { open:{}, data:{}, reply:{} };
 function _socCmRedraw(acct, post){
-  var a=_socInsAcct(acct), p=a && (a.posts||[]).filter(function(x){ return x.id===post; })[0];
   var el=document.getElementById('soc-st-'+_socKeyId(acct+'|'+post));
+  var lt=String(post).indexOf('np_')===0 ? _socAd.lite[acct+'|'+post] : null;
+  if(lt){ if(el) el.innerHTML=_socLiteInner(lt.a, lt.p); return; }
+  var a=_socInsAcct(acct), p=a && (a.posts||[]).filter(function(x){ return x.id===post; })[0];
   if(el && a && p) el.innerHTML=_socStatInner(a, p);
+}
+function _socLiteInner(a, p){
+  return '<div class="soc-stat"><span class="soc-stat-a"><s style="background:'+_socTypeColor(a.type)+';"></s>'+partnerEsc(a.name)+'</span>'
+    +'<span style="font-size:11px;color:var(--text3);">Numbers and comments show after the next Refresh</span>'+_socAdBtn(a, p)+'</div>'+_socAdPanel(a, p);
 }
 function _socSetOpen(acct, post, open){
   var a=_socInsAcct(acct); if(a) (a.posts||[]).forEach(function(p){ if(p.id===post) p.open=open||0; });
@@ -41602,7 +41622,7 @@ function socCmAiAll(){
 function socNeedsReply(){ _soc.needsReply=!_soc.needsReply; socDraw(); }
 
 // ── Auto-DM: anyone who comments (or comments a word) on an Instagram post gets a DM ──
-var _socAd = { rules:null, accounts:{}, loading:false, open:{} };
+var _socAd = { rules:null, accounts:{}, loading:false, open:{}, lite:{} };
 var SOC_AD_DEFAULT = 'Hey, thanks for the comment! Want me to send it over? What’s the best email to send it to?';
 var SOC_AD_THANKS = 'Awesome, it’s on its way! Check your inbox in a few minutes.';
 function _socAdSegs(){
@@ -41626,6 +41646,7 @@ async function _socAdSave(body){
 // The rule for one Instagram post on Live: by its Instagram id, or by the NestTrack post it came from.
 function _socAdRuleFor(a, p){
   var rules=_socAd.rules||[];
+  if(p.postId) return rules.filter(function(r){ return r.postId===p.postId; })[0] || null;
   var hit=rules.filter(function(r){ return r.mediaId && r.mediaId===p.id; })[0];
   if(hit) return hit;
   return rules.filter(function(r){
@@ -41805,12 +41826,13 @@ function _socAdPanel(a, p){
     +'</div></div>';
 }
 async function socAdSet(acct, post, on){
-  var a=_socInsAcct(acct), p=a && (a.posts||[]).filter(function(x){ return x.id===post; })[0]; if(!a||!p) return;
+  var lt=String(post).indexOf('np_')===0 ? _socAd.lite[acct+'|'+post] : null;
+  var a=lt ? lt.a : _socInsAcct(acct), p=lt ? lt.p : (a && (a.posts||[]).filter(function(x){ return x.id===post; })[0]); if(!a||!p) return;
   var pre='soc-ad-'+_socKeyId(acct+'|'+post);
   socAdF(pre);
   var r=_socAdRuleFor(a, p), v=_socAdRead(pre);
   try {
-    await _socAdSave(Object.assign({ id:r?r.id:undefined, account:r?undefined:acct, mediaId:r?undefined:post, on:!!on }, v));
+    await _socAdSave(Object.assign(r ? { id:r.id } : (lt ? { postId:p.postId } : { account:acct, mediaId:post }), { on:!!on }, v));
     _socToast(on?'Auto-DM is on for this post.':'Auto-DM is off for this post.');
     if(!on) delete _socAd.open[acct+'|'+post];
     if(_socAd.draft) delete _socAd.draft[pre];
