@@ -22389,9 +22389,9 @@ async function backfillSegmentPlan(seg){
   var p=plans[0];
   var targets=(allBuyers||[]).filter(function(b){
     return (b.segment||'').trim().toLowerCase()===seg.trim().toLowerCase()
-      && !(b.smartPlanId && b.smartPlanStatus==='active');
+      && _spEnrollPatch(b, p, '').where!=='already';
   });
-  if(!targets.length){ alert('Everyone in "'+seg+'" is already enrolled in an active plan.'); return; }
+  if(!targets.length){ alert('Everyone in "'+seg+'" is already on "'+(p.name||'this plan')+'".'); return; }
   if(!confirm('Enroll '+targets.length+' contact'+(targets.length!==1?'s':'')+' in "'+seg+'" into the plan "'+(p.name||'Smart Plan')+'"?\n\nThis starts the plan for people already in the segment.')) return;
   var today=(typeof spTodayET==='function')?spTodayET():new Date().toISOString().split('T')[0];
   var agentId=(userProfile&&userProfile.agentId)|| '';
@@ -22399,9 +22399,10 @@ async function backfillSegmentPlan(seg){
   for(var i=0;i<targets.length;i++){
     var b=targets[i];
     try{
-      var patch={ smartPlanId:p.id, smartPlanName:p.name||'', smartPlanOwner:agentId, smartPlanStatus:'active', smartPlanStep:0, smartPlanNextDue:today, smartPlanEnrolledAt:today };
-      await fb.updateDoc(fb.doc(fb.db,'users',b.uid), patch);
-      b.smartPlanId=p.id; b.smartPlanName=p.name||''; b.smartPlanOwner=agentId; b.smartPlanStatus='active'; b.smartPlanStep=0; b.smartPlanNextDue=today; b.smartPlanEnrolledAt=today;
+      var _e=_spEnrollPatch(b, p, today);
+      if(!_e.patch) continue;
+      await fb.updateDoc(fb.doc(fb.db,'users',b.uid), _e.patch);
+      _e.apply(b);
       done++;
     }catch(e){ failed++; }
   }
@@ -22516,25 +22517,18 @@ async function saveContactSegment(uid){
     var buyer=(allBuyers||[]).find(function(b){ return b.uid===uid; });
     // Auto-enroll into a segment-triggered Smart Plan — same behavior as CSV import.
     // Only enroll if this segment has a triggered plan AND the contact isn't already in an active plan.
-    var enrolledMsg='';
+    var enrolledMsg='', _en=null;
     if(seg && typeof _plansForSegment==='function'){
       var plans=_plansForSegment(seg);
-      var alreadyActive = buyer && buyer.smartPlanId && buyer.smartPlanStatus==='active';
-      if(plans.length && !alreadyActive){
-        var p=plans[0];
+      if(plans.length){
+        // Starts the segment's plan even when they are already on another one; it runs alongside.
         var today=(typeof spTodayET==='function')?spTodayET():new Date().toISOString().split('T')[0];
-        var agentId=(userProfile&&userProfile.agentId)|| '';
-        patch.smartPlanId=p.id;
-        patch.smartPlanName=p.name||'';
-        patch.smartPlanOwner=agentId;
-        patch.smartPlanStatus='active';
-        patch.smartPlanStep=0;
-        patch.smartPlanNextDue=today;
-        patch.smartPlanEnrolledAt=today;
-        enrolledMsg=' \u00b7 enrolled in '+(p.name||'Smart Plan');
+        _en=_spEnrollPatch(buyer, plans[0], today);
+        if(_en.patch){ Object.assign(patch, _en.patch); enrolledMsg=' \u00b7 enrolled in '+(plans[0].name||'Smart Plan'); }
       }
     }
     await fb.updateDoc(fb.doc(fb.db,'users',uid), patch);
+    if(buyer && _en && _en.where==='extra') _en.apply(buyer);
     if(buyer){ buyer.segment=seg; if(patch.smartPlanId){ buyer.smartPlanId=patch.smartPlanId; buyer.smartPlanName=patch.smartPlanName; buyer.smartPlanOwner=patch.smartPlanOwner; buyer.smartPlanStatus='active'; buyer.smartPlanStep=0; buyer.smartPlanNextDue=patch.smartPlanNextDue; buyer.smartPlanEnrolledAt=patch.smartPlanEnrolledAt; } }
     if(status){ status.textContent=(seg?'\u2713 Saved':'\u2713 Cleared')+enrolledMsg; status.style.display='block'; setTimeout(function(){ status.style.display='none'; },2500); }
     if(typeof renderBuyers==='function') renderBuyers();
@@ -22712,10 +22706,11 @@ async function _bulkEnrollPlan(uid, planId){
   var plans=(typeof _smartPlans!=='undefined'&&_smartPlans)?_smartPlans:[];
   var plan=plans.find(function(x){return x.id===planId;}); if(!plan) throw new Error('plan not found');
   var today=(typeof _spTodayStr==='function')?_spTodayStr():new Date().toISOString().split('T')[0];
-  var patch={ smartPlanId:plan.id, smartPlanName:plan.name||'Plan', smartPlanOwner:(typeof _spAgentId==='function'?_spAgentId():((userProfile&&userProfile.agentId)|| '')), smartPlanStatus:'active', smartPlanStep:0, smartPlanNextDue:today, smartPlanEnrolledAt:today };
-  await fb.updateDoc(fb.doc(fb.db,'users',uid), patch);
   var b=(allBuyers||[]).find(function(x){return x.uid===uid;});
-  if(b) Object.assign(b, patch);
+  var en=_spEnrollPatch(b, plan, today);
+  if(!en.patch) return;
+  await fb.updateDoc(fb.doc(fb.db,'users',uid), en.patch);
+  if(b) en.apply(b);
 }
 
 async function applyBulkAction(type){
@@ -46792,14 +46787,16 @@ function _spDateRowsHtml(b){
     var due=String(e.nextDue||''), dl='';
     try { if(due){ var dt=new Date(due.indexOf('T')>-1?due:(due+'T12:00:00')); if(!isNaN(dt)) dl=dt.toLocaleDateString('en-US',{month:'short',day:'numeric'}); } } catch(x){}
     out+='<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:8px;">'
-      +'<div style="font-size:12px;color:var(--text);"><span style="font-size:11px;font-weight:700;color:#6D28D9;">\uD83D\uDCC5 DATE PLAN</span> '+partnerEsc(e.planName||'Plan')
+      +'<div style="font-size:12px;color:var(--text);"><span style="font-size:11px;font-weight:700;color:#6D28D9;">'+(e.kind==='manual'?'\uD83D\uDCE3 SMART PLAN':'\uD83D\uDCC5 DATE PLAN')+'</span> '+partnerEsc(e.planName||'Plan')
       +(dl?' <span style="color:var(--text3);">\u00b7 next step '+partnerEsc(dl)+'</span>':'')+'</div>'
       +'<button class="btn btn-sm" style="color:#E24B4A;" onclick="spStopDatePlan(\''+b.uid+'\',\''+id+'\')">Stop</button></div>';
   });
   return out;
 }
 async function spStopDatePlan(uid, planId){
-  if(!confirm('Stop this date plan for them? It starts again next year unless it was set to run just once.')) return;
+  var _bb=(allBuyers||myBuyers||[]).find(function(x){ return x.uid===uid; });
+  var _isDate=!(_bb && _bb.datePlans && _bb.datePlans[planId] && _bb.datePlans[planId].kind==='manual');
+  if(!confirm(_isDate?'Stop this date plan for them? It starts again next year unless it was set to run just once.':'Stop this Smart Plan for them?')) return;
   var b=(allBuyers||myBuyers||[]).find(function(x){ return x.uid===uid; });
   try {
     var patch={}; patch['datePlans.'+planId+'.status']='stopped';
@@ -46821,6 +46818,7 @@ function _spContactRowMain(b){
         +'<button class="btn btn-sm btn-g" onclick="spFireNow(\''+b.uid+'\',this)">⚡ Fire now</button>'
         +'<button class="btn btn-sm btn-g" onclick="spMoveToFollowUp(\''+b.uid+'\')">✋ They replied</button>'
         +'<button class="btn btn-sm" style="color:#E24B4A;" onclick="spStopForContact(\''+b.uid+'\')">Stop</button>'
+        +'<button class="btn btn-sm" onclick="spOpenAssign(\''+b.uid+'\')" title="Put them on another plan too">+ Add plan</button>'
       +'</div>'
       +'<div style="font-size:10.5px;color:var(--text3);width:100%;margin-top:2px;">Steps auto-fire on schedule (usually within a minute of being due) — or tap <strong>Fire now</strong> to run the next step immediately.</div>'
       +'</div>';
@@ -48309,25 +48307,39 @@ async function spOpenAssign(uid){
 }
 window.spOpenAssign = spOpenAssign;
 
+// A client can be on several plans. The first one uses the original smartPlan* fields (so Fire
+// now, They replied and older code keep working); any more run beside it in datePlans.{planId},
+// the same track date plans use. The same plan never runs twice on one person at once.
+// Returns { where:'primary'|'extra'|'already', patch, apply(b) }.
+function _spEnrollPatch(b, plan, today){
+  b = b || {};
+  var agentId=_spAgentId();
+  var extras=b.datePlans||{};
+  if((b.smartPlanId===plan.id && b.smartPlanStatus==='active') || (extras[plan.id] && extras[plan.id].status==='active'))
+    return { where:'already', patch:null, apply:function(){} };
+  if(!(b.smartPlanId && b.smartPlanStatus==='active')){
+    var p1={ smartPlanId:plan.id, smartPlanName:plan.name||'Plan', smartPlanOwner:agentId, smartPlanStatus:'active',
+             smartPlanStep:0, smartPlanNextDue:today, smartPlanEnrolledAt:today };
+    return { where:'primary', patch:p1, apply:function(x){ Object.assign(x, p1); } };
+  }
+  var entry={ owner:agentId, planName:plan.name||'Plan', status:'active', step:0, nextDue:new Date().toISOString(),
+              startedAt:today, kind:plan.triggerType==='date'?'date':'manual' };
+  var p2={}; p2['datePlans.'+plan.id]=entry; p2.datePlanActive=true;
+  return { where:'extra', patch:p2, apply:function(x){ x.datePlans=x.datePlans||{}; x.datePlans[plan.id]=entry; x.datePlanActive=true; } };
+}
+window._spEnrollPatch=_spEnrollPatch;
 async function spAssignToContact(uid, planId){
   var ov=document.getElementById('sp-assign-overlay'); if(ov) ov.remove();
   var plan=_smartPlans.find(function(x){return x.id===planId;}); if(!plan) return;
-  var today=_spTodayStr();
-  var patch={
-    smartPlanId: plan.id,
-    smartPlanName: plan.name||'Plan',
-    smartPlanOwner: _spAgentId(),
-    smartPlanStatus: 'active',
-    smartPlanStep: 0,
-    smartPlanNextDue: today,       // runner fires from here, consuming any leading wait
-    smartPlanEnrolledAt: today
-  };
+  var b=(allBuyers||myBuyers||[]).find(function(x){return x.uid===uid;});
+  var en=_spEnrollPatch(b, plan, _spTodayStr());
+  if(en.where==='already'){ try { spToast('Already on '+(plan.name||'that plan')); } catch(e){} return; }
   try {
-    await fb.updateDoc(fb.doc(fb.db,'users',uid), patch);
-    var b=(allBuyers||myBuyers||[]).find(function(x){return x.uid===uid;});
-    if(b) Object.assign(b, patch);
+    await fb.updateDoc(fb.doc(fb.db,'users',uid), en.patch);
+    if(b) en.apply(b);
     var row=document.getElementById('sp-contact-row-'+uid);
     if(row && b) row.innerHTML=spContactRowHtml(b);
+    if(en.where==='extra'){ try { spToast('Added '+(plan.name||'the plan')+' \u2014 it runs alongside their other plan'); } catch(e){} }
   } catch(e){ alert('Failed to assign plan: '+e.message); }
 }
 window.spAssignToContact = spAssignToContact;
@@ -48362,9 +48374,14 @@ async function spMoveToFollowUp(uid){
   var b=(allBuyers||[]).concat(myBuyers||[]).find(function(x){return x.uid===uid;});
   var today=_fuTodayStr();
   var patch={ smartPlanStatus:'stopped', followUp:true, followUpCadence:'hot', followUpNextDue:today };
+  // They wrote back: every plan they are on stops, so nothing automated lands mid-conversation.
+  var _ex=(b && b.datePlans)||{};
+  Object.keys(_ex).forEach(function(k){ if(_ex[k] && _ex[k].status==='active') patch['datePlans.'+k+'.status']='stopped'; });
+  if(Object.keys(_ex).length) patch.datePlanActive=false;
   try {
     await fb.updateDoc(fb.doc(fb.db,'users',uid), patch);
-    if(b){ Object.assign(b,patch); var row=document.getElementById('sp-contact-row-'+uid); if(row) row.innerHTML=spContactRowHtml(b); }
+    if(b){ Object.keys(_ex).forEach(function(k){ if(_ex[k] && _ex[k].status==='active') _ex[k].status='stopped'; }); if(Object.keys(_ex).length) b.datePlanActive=false;
+      Object.keys(patch).forEach(function(k){ if(k.indexOf('datePlans.')!==0) b[k]=patch[k]; }); var row=document.getElementById('sp-contact-row-'+uid); if(row) row.innerHTML=spContactRowHtml(b); }
     if(typeof renderFollowUpDeck==='function') try{ renderFollowUpDeck(); }catch(e){}
     if(typeof renderBuyers==='function') try{ renderBuyers(); }catch(e){}
     spToast('✓ ' + ((b&&b.firstName)||'Contact') + ' added to your follow-up list');
