@@ -41487,10 +41487,10 @@ function _socLiveHtml(){
     // Refresh) still gets its Auto-DM, tied to the post itself.
     var lite='';
     if(it.post) (it.post.channels||[]).forEach(function(c){
-      if(c.type!=='instagram' || c.state!=='done' || it.rows.some(function(r){ return r.a.id===c.id; })) return;
-      // Only recent posts: older ones are past Meta's list and past Instagram's 7-day reply window.
+      if((c.type!=='instagram' && c.type!=='facebook') || c.state!=='done' || it.rows.some(function(r){ return r.a.id===c.id; })) return;
+      // Only recent posts: older ones are past Meta's list and past the 7-day private-reply window.
       if(Date.now()-(it.post.publishedAt||0) > 7*86400000) return;
-      var a={ id:c.id, type:'instagram', name:c.name||'Instagram' }, p={ id:'np_'+it.post.id, postId:it.post.id };
+      var a={ id:c.id, type:c.type, name:c.name||(c.type==='facebook'?'Facebook':'Instagram') }, p={ id:'np_'+it.post.id, postId:it.post.id };
       _socAd.lite[a.id+'|'+p.id]={ a:a, p:p };
       lite+='<div id="soc-st-'+_socKeyId(a.id+'|'+p.id)+'">'+_socLiteInner(a, p)+'</div>';
     });
@@ -41647,23 +41647,23 @@ async function _socAdSave(body){
   body.uid=(typeof _profileUid==='function')?_profileUid():'';
   var j=await _socialApi('/api/v1/social/autodm','POST',body);
   var r=j.rule; _socAd.rules=(_socAd.rules||[]).filter(function(x){ return x.id!==r.id; }).concat([r]);
-  if(j.subscribed===false) _socToast('Saved, but Instagram has not started sending comments to NestTrack yet: '+(j.subError||'check the account connection.'));
+  if(j.subscribed===false) _socToast('Saved, but Meta has not started sending comments to NestTrack yet: '+(j.subError||'check the account connection.'));
   return r;
 }
 // The rule for one Instagram post on Live: by its Instagram id, or by the NestTrack post it came from.
 function _socAdRuleFor(a, p){
   var rules=_socAd.rules||[];
   if(p.postId) return rules.filter(function(r){ return r.postId===p.postId; })[0] || null;
-  var hit=rules.filter(function(r){ return r.mediaId && r.mediaId===p.id; })[0];
+  var hit=rules.filter(function(r){ return (r.mediaId && r.mediaId===p.id) || (r.mediaIds||[]).indexOf(p.id)!==-1; })[0];
   if(hit) return hit;
   return rules.filter(function(r){
-    if(!r.postId || r.mediaId) return false;
+    if(!r.postId) return false;
     var sp=(_soc.posts||[]).filter(function(x){ return x.id===r.postId; })[0];
     return sp && (sp.channels||[]).some(function(c){ return c.id===a.id && c.postId===p.id; });
   })[0] || null;
 }
 function _socAdBtn(a, p){
-  if(a.type!=='instagram') return '';
+  if(a.type!=='instagram' && a.type!=='facebook') return '';
   var r=_socAdRuleFor(a, p), on=r && r.on, k=a.id+'|'+p.id;
   return '<button class="soc-cmbtn" style="margin-left:0;'+(on?'background:#DDF3E7;border-color:#9FD8BC;color:#0F5A3C;':'')+'" onclick="socAdToggle(\''+partnerEsc(a.id)+'\',\''+partnerEsc(p.id)+'\')">🤖 Auto-DM'+(on?' on'+(r.sent?' · '+r.sent+' sent':''):'')+' '+(_socAd.open[k]?'▴':'▾')+'</button>';
 }
@@ -41865,7 +41865,7 @@ function _socAdPanel(a, p){
   var acc=_socAd.accounts && _socAd.accounts[a.id.slice(3)];
   return '<div class="soc-cms" style="padding-top:10px;">'+_socAdForm(pre, r)
     +(r && r.lastError?'<div class="soc-err" style="margin-top:6px;">Last try didn’t send: '+partnerEsc(r.lastError)+'</div>':'')
-    +(acc && acc.subscribed===false?'<div class="soc-err" style="margin-top:6px;">Instagram isn’t sending comments to NestTrack yet: '+partnerEsc(acc.error||'')+'</div>':'')
+    +(acc && acc.subscribed===false?'<div class="soc-err" style="margin-top:6px;">'+(a&&a.type==='facebook'?'Facebook':'Instagram')+' isn’t sending comments to NestTrack yet: '+partnerEsc(acc.error||'')+'</div>':'')
     +'<div style="display:flex;gap:6px;margin-top:10px;">'
       +(r && r.on
         ? '<button class="soc-new" style="padding:6px 14px;font-size:12px;" onclick="socAdSet(\''+A+'\',\''+P+'\',true)">Save</button><button class="soc-cm-l" style="color:#B91C1C;" onclick="socAdSet(\''+A+'\',\''+P+'\',false)">Turn off</button>'
@@ -41889,14 +41889,15 @@ async function socAdSet(acct, post, on){
 // In the composer: shown when an Instagram account is ticked.
 function _socAdCompDraw(c, picked){
   var el=document.getElementById('soc-ad'); if(!el) return;
-  if(!picked.some(function(k){ return k.type==='instagram'; })){ el.innerHTML=''; return; }
+  var adNets=picked.filter(function(k){ return k.type==='instagram' || k.type==='facebook'; }).map(function(k){ return k.type==='instagram'?'Instagram':'Facebook'; }).filter(function(n,i,a){ return a.indexOf(n)===i; });
+  if(!adNets.length){ el.innerHTML=''; return; }
   _socAd.draft=_socAd.draft||{};
   if(c.autodm===undefined){
     var r=c.id ? (_socAd.rules||[]).filter(function(x){ return x.postId===c.id; })[0] : null;
     c.autodm=_socAdDraftFrom(r);
   }
   _socAd.draft['soc-adc']=c.autodm;
-  el.innerHTML='<label class="soc-webt" style="margin-top:10px;"><input type="checkbox"'+(c.autodm.on?' checked':'')+' onchange="socAdComp(\'on\',this.checked)"/><span>🤖 Auto-DM people who comment on Instagram</span></label>'
+  el.innerHTML='<label class="soc-webt" style="margin-top:10px;"><input type="checkbox"'+(c.autodm.on?' checked':'')+' onchange="socAdComp(\'on\',this.checked)"/><span>🤖 Auto-DM people who comment on '+adNets.join(' and ')+'</span></label>'
     +(c.autodm.on?'<div style="margin:6px 0 4px;">'+_socAdForm('soc-adc', null)+'</div>':'');
 }
 function socAdComp(field, val){
@@ -41916,21 +41917,24 @@ async function socCtLoad(){
 }
 function _socCtHtml(){
   if(_socCt.loading && !_socCt.list) return '<div class="soc-empty"><p>Loading…</p></div>';
-  var list=(_socCt.list||[]).filter(function(c){ return !_soc.filter || ('ig_'+c.igId)===_soc.filter; });
+  var list=(_socCt.list||[]).filter(function(c){ return !_soc.filter || ((c.src==='facebook'?'fb_':'ig_')+c.igId)===_soc.filter; });
   var head='<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin:14px 0 10px;">'
     +'<div style="font-size:12px;color:var(--text3);">People who commented and got your auto-DM. Once they send an email or phone, they’re added to your CRM.</div>'
     +'<button class="soc-draft" onclick="socCtLoad()"'+(_socCt.loading?' disabled':'')+'>'+(_socCt.loading?'Refreshing…':'Refresh')+'</button></div>';
   if(_socCt.err) head+='<div class="soc-err" style="margin-bottom:10px;">'+partnerEsc(_socCt.err)+'</div>';
-  if(!list.length) return head+'<div class="soc-empty"><h3>No social contacts yet</h3><p>Turn on 🤖 Auto-DM for an Instagram post on the Live tab. Everyone who comments shows up here.</p></div>';
+  if(!list.length) return head+'<div class="soc-empty"><h3>No social contacts yet</h3><p>Turn on 🤖 Auto-DM for an Instagram or Facebook post on the Live tab. Everyone who comments shows up here.</p></div>';
   var st={ asked:['Asked for email','var(--surface2)','var(--text2)'], dm:['DM sent','var(--surface2)','var(--text2)'], replied:['Replied','#DBEAFE','#1E40AF'], crm:['✓ In your CRM','#DDF3E7','#0F5A3C'] };
   return head+list.map(function(c){
-    var s=st[c.status]||st.dm, h=String(c.username||'').replace(/^@/,'');
+    var s=st[c.status]||st.dm, isFb=c.src==='facebook', h=isFb?String(c.username||'').trim():String(c.username||'').replace(/^@/,'');
     var open=c.lastInAt && (Date.now()-c.lastInAt) < 24*3600000;
     var until=open ? new Date(c.lastInAt+24*3600000).toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'}) : '';
+    // Facebook gives a name, not a profile link: the conversation is in the Page's Messenger inbox.
+    var who=isFb ? '<b style="font-size:13px;">'+partnerEsc(h||'Facebook user')+'</b>'
+      : (h?'<a href="https://instagram.com/'+encodeURIComponent(h)+'" target="_blank" rel="noopener" style="font-weight:700;font-size:13px;">@'+partnerEsc(h)+'</a>':'<b style="font-size:13px;">Instagram user</b>');
     return '<div class="soc-card" style="align-items:center;">'
-      +'<span class="soc-av ig" style="flex-shrink:0;">'+partnerEsc((h.charAt(0)||'?').toUpperCase())+'<i>ig</i></span>'
+      +'<span class="soc-av '+(isFb?'fb':'ig')+'" style="flex-shrink:0;">'+partnerEsc((h.charAt(0)||'?').toUpperCase())+'<i>'+(isFb?'fb':'ig')+'</i></span>'
       +'<div class="soc-body"><div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">'
-        +(h?'<a href="https://instagram.com/'+encodeURIComponent(h)+'" target="_blank" rel="noopener" style="font-weight:700;font-size:13px;">@'+partnerEsc(h)+'</a>':'<b style="font-size:13px;">Instagram user</b>')
+        +who
         +'<span class="soc-pill" style="margin:0;background:'+s[1]+';color:'+s[2]+';">'+s[0]+'</span>'
         +(open?'<span class="soc-pill" style="margin:0;background:#FEF3C7;color:#92400E;">Can DM until '+partnerEsc(until)+'</span>':'')+'</div>'
         +'<div style="font-size:12px;color:var(--text2);margin-top:3px;">Commented “'+partnerEsc(String(c.comment||'').slice(0,80))+'” · '+_socCmWhen(new Date(c.createdAt).toISOString())+' ago</div>'
@@ -42704,8 +42708,8 @@ async function socSubmit(draft){
     socCloseCompose(true);
     var p=out.post||{};
     if(c.plan && p.id) _plnLinked(c.plan, p, !!draft);
-    // Auto-DM chosen on an Instagram post: saved against the post, so it starts when the post goes live.
-    if(p.id && c.autodm && (c.autodm.on || c.autodm.id) && ids.some(function(x){ return String(x).indexOf('ig_')===0; })){
+    // Auto-DM chosen on an Instagram or Facebook post: saved against the post, so it starts when the post goes live.
+    if(p.id && c.autodm && (c.autodm.on || c.autodm.id) && ids.some(function(x){ return /^(ig|fb)_/.test(String(x)); })){
       try { await _socAdSave(Object.assign({ id:c.autodm.id||undefined, postId:c.autodm.id?undefined:p.id, on:!!c.autodm.on }, _socAdPayload(c.autodm))); }
       catch(e){ _socToast('The post is saved, but auto-DM did not turn on: '+((e&&e.message)||'try again from Live.')); }
     }
