@@ -41636,45 +41636,127 @@ function _socAdBtn(a, p){
   var r=_socAdRuleFor(a, p), on=r && r.on, k=a.id+'|'+p.id;
   return '<button class="soc-cmbtn" style="margin-left:0;'+(on?'background:#DDF3E7;border-color:#9FD8BC;color:#0F5A3C;':'')+'" onclick="socAdToggle(\''+partnerEsc(a.id)+'\',\''+partnerEsc(p.id)+'\')">🤖 Auto-DM'+(on?' on'+(r.sent?' · '+r.sent+' sent':''):'')+' '+(_socAd.open[k]?'▴':'▾')+'</button>';
 }
-function _socAdForm(prefix, r, extra){
-  r=r||{}; var mode=r.mode==='word'?'word':'any';
-  return '<div style="display:flex;gap:14px;flex-wrap:wrap;font-size:12.5px;margin:4px 0 8px;">'
-      +'<label style="display:flex;gap:5px;align-items:center;"><input type="radio" name="'+prefix+'-mode" value="any"'+(mode==='any'?' checked':'')+' onchange="'+extra+'"/> Anyone who comments</label>'
-      +'<label style="display:flex;gap:5px;align-items:center;"><input type="radio" name="'+prefix+'-mode" value="word"'+(mode==='word'?' checked':'')+' onchange="'+extra+'"/> Only if they comment the word</label>'
-      +'<input id="'+prefix+'-word" placeholder="send" value="'+partnerEsc(r.word||'')+'" oninput="'+extra+'" style="width:110px;padding:4px 8px;font-size:12.5px;"/></div>'
-    +'<textarea id="'+prefix+'-msg" rows="3" oninput="'+extra+'" style="width:100%;box-sizing:border-box;border:1px solid var(--border);border-radius:8px;padding:8px 10px;font:inherit;font-size:13px;background:var(--surface);color:var(--text);" placeholder="The DM they get">'+partnerEsc(r.message||SOC_AD_DEFAULT)+'</textarea>'
-    +'<label style="display:flex;gap:6px;align-items:center;font-size:12.5px;margin-top:6px;"><input type="checkbox" id="'+prefix+'-ask"'+(r.askEmail!==false?' checked':'')+' onchange="'+extra+'"/> When they reply with their email, add them to my CRM</label>'
-    +'<details style="margin-top:6px;"'+((r.segment||r.planId||(r.thanks&&r.thanks!==SOC_AD_THANKS))?' open':'')+'><summary style="cursor:pointer;font-size:12px;color:var(--text2);">More options</summary>'
-      +'<div style="font-size:12px;color:var(--text2);margin:8px 0 3px;">Reply after they send their email</div>'
-      +'<input id="'+prefix+'-thanks" value="'+partnerEsc(r.thanks||SOC_AD_THANKS)+'" oninput="'+extra+'" style="width:100%;box-sizing:border-box;font-size:12.5px;padding:6px 8px;"/>'
-      +'<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">'
-        +'<label style="flex:1;min-width:150px;font-size:12px;color:var(--text2);">Add them to segment<select id="'+prefix+'-seg" onchange="'+extra+'" style="width:100%;margin-top:3px;font-size:12.5px;"><option value="">None</option>'
-          +_socAdSegs().map(function(s){ return '<option'+(s===r.segment?' selected':'')+'>'+partnerEsc(s)+'</option>'; }).join('')+'</select></label>'
-        +'<label style="flex:1;min-width:150px;font-size:12px;color:var(--text2);">Start Smart Plan<select id="'+prefix+'-plan" onchange="'+extra+'" style="width:100%;margin-top:3px;font-size:12.5px;"><option value="">None</option>'
-          +_socAdPlans().map(function(p){ return '<option value="'+partnerEsc(p.id)+'"'+(p.id===r.planId?' selected':'')+'>'+partnerEsc(p.name||'Untitled')+'</option>'; }).join('')+'</select></label>'
-      +'</div><div style="font-size:11px;color:var(--text3);margin-top:4px;">Use the plan to email them the guide. Anyone already on that plan isn’t started again.</div></details>'
-    +'<div style="font-size:11px;color:var(--text3);line-height:1.45;margin-top:6px;">They get the DM within seconds, once per comment. Everyone shows under Contacts. Your other DMs are never touched.</div>';
+// The auto-DM settings, the same on a Live card and in New post. What is being edited lives in
+// _socAd.draft[prefix], so switching between "Send a link" and "Ask first" keeps what was typed.
+var SOC_AD_LINKMSG = 'Here you go! 👉 {link}';
+var SOC_AD_DONE = 'Perfect, it’s on its way! 👉 {link}';
+var SOC_AD_Q = { email:'What’s the best email to send it to?', phone:'What’s the best phone number for you?', name:'And what’s your name?', address:'What’s the address of your home?' };
+function _socAdDraftFrom(r){
+  r=r||{};
+  return { id:r.id||'', on:!!r.on, mode:r.mode==='word'?'word':'any', word:r.word||'', flow:r.flow==='ask'?'ask':'link', link:r.link||'',
+           message:(r.flow==='ask'?'':r.message)||SOC_AD_LINKMSG, asks:(r.asks&&r.asks.length)?r.asks.slice():['email'], customQ:r.customQ||'',
+           questions:Object.assign({}, r.questions||{}), thanks:r.thanks||SOC_AD_DONE, segment:r.segment||'', planId:r.planId||'' };
 }
-function _socAdRead(prefix){
-  var m=document.querySelector('input[name="'+prefix+'-mode"]:checked'), v=function(s){ return ((document.getElementById(prefix+'-'+s)||{}).value||'').trim(); };
-  var ask=document.getElementById(prefix+'-ask');
-  var out={ mode:m?m.value:'any', word:v('word'), message:v('msg'), askEmail:ask?!!ask.checked:true };
-  if(document.getElementById(prefix+'-thanks')){ out.thanks=v('thanks'); out.segment=v('seg'); out.planId=v('plan'); }
-  return out;
+// The agent's landing pages, for the link picker.
+function _socAdPagesLoad(){
+  if(_socAd.pages || _socAd.pagesLoading) return;
+  _socAd.pagesLoading=true;
+  (async function(){
+    var out=[];
+    try {
+      var agentId=(typeof _lpAgentId==='function')?_lpAgentId():(userProfile&&userProfile.agentId);
+      var snap=await fb.getDocs(fb.query(fb.collection(fb.db,'landing_pages'), fb.where('agentId','==',agentId)));
+      snap.forEach(function(d){
+        var x=d.data()||{}, t=x.template||''; if(!t || t==='widget' || !LP_TEMPLATES[t]) return;
+        var id=d.id, slug='';
+        if(t==='signup'){ var pfx=agentId+'_signup_'; if(id.indexOf(pfx)===0) slug=id.slice(pfx.length); else if(id!==agentId+'_signup') return; }
+        else if(id!==agentId+'_'+t) return;
+        var url=_lpFileUrl(t)+'?a='+encodeURIComponent(agentId)+'&t='+t+(slug?'&p='+encodeURIComponent(slug):'');
+        out.push({ url:url, name:x.pageName||x.headline||(LP_TEMPLATES[t].name||'Landing page') });
+      });
+    } catch(e){ console.log('autodm pages:', e && e.message); }
+    out.sort(function(a,b){ return a.name.localeCompare(b.name); });
+    _socAd.pages=out; _socAd.pagesLoading=false;
+    // Redraw any open settings so the pages show up.
+    Object.keys(_socAd.draft||{}).forEach(function(pre){ _socAdRedrawForm(pre); });
+  })();
 }
+function _socAdLinkPick(pre, d){
+  _socAdPagesLoad();
+  var pages=_socAd.pages||[], inList=pages.some(function(p){ return p.url===d.link; });
+  var sel='<select id="'+pre+'-lp" onchange="socAdF(\''+pre+'\',1)" style="width:100%;font-size:13px;padding:6px 8px;">'
+    +'<option value="">'+(_socAd.pagesLoading?'Loading your landing pages…':'Pick one of your landing pages')+'</option>'
+    +pages.map(function(p){ return '<option value="'+partnerEsc(p.url)+'"'+(p.url===d.link?' selected':'')+'>'+partnerEsc(p.name)+'</option>'; }).join('')
+    +'<option value="__paste__"'+(d.link&&!inList?' selected':'')+'>Paste a link instead…</option></select>';
+  var paste=(d.link&&!inList)||d.paste ? '<input id="'+pre+'-link" value="'+partnerEsc(inList?'':d.link)+'" placeholder="https://…" oninput="socAdF(\''+pre+'\')" style="width:100%;box-sizing:border-box;margin-top:6px;font-size:13px;padding:6px 8px;"/>' : '';
+  return sel+paste;
+}
+function _socAdForm(pre, r){
+  _socAd.draft=_socAd.draft||{};
+  var d=_socAd.draft[pre] || (_socAd.draft[pre]=_socAdDraftFrom(r));
+  var lab='font-size:12px;font-weight:600;color:var(--text2);margin:10px 0 4px;';
+  var card=function(v, t, s){ var on=d.flow===v; return '<label style="flex:1;min-width:170px;display:flex;gap:8px;align-items:flex-start;cursor:pointer;border:1.5px solid '+(on?'var(--green)':'var(--border)')+';background:'+(on?'var(--green-lt)':'var(--surface)')+';border-radius:10px;padding:9px 11px;">'
+    +'<input type="radio" name="'+pre+'-flow" value="'+v+'"'+(on?' checked':'')+' onchange="socAdF(\''+pre+'\',1)" style="margin-top:3px;"/><span><b style="font-size:13px;">'+t+'</b><br><span style="font-size:11.5px;color:var(--text3);">'+s+'</span></span></label>'; };
+  var h='<div id="'+pre+'-wrap">'
+    +'<div style="display:flex;gap:8px;flex-wrap:wrap;">'+card('link','Send a link','They get your landing page or link right away.')+card('ask','Ask a few questions first','Get their email, phone, name or address, then send the link.')+'</div>'
+    +'<div style="'+lab+'">Who gets it</div>'
+    +'<div style="display:flex;gap:14px;flex-wrap:wrap;align-items:center;font-size:12.5px;">'
+      +'<label style="display:flex;gap:5px;align-items:center;"><input type="radio" name="'+pre+'-mode" value="any"'+(d.mode==='any'?' checked':'')+' onchange="socAdF(\''+pre+'\')"/> Anyone who comments</label>'
+      +'<label style="display:flex;gap:5px;align-items:center;"><input type="radio" name="'+pre+'-mode" value="word"'+(d.mode==='word'?' checked':'')+' onchange="socAdF(\''+pre+'\')"/> Only if they comment</label>'
+      +'<input id="'+pre+'-word" placeholder="house" value="'+partnerEsc(d.word)+'" oninput="socAdF(\''+pre+'\')" style="width:100px;padding:4px 8px;font-size:12.5px;"/></div>';
+  if(d.flow==='link'){
+    h+='<div style="'+lab+'">The link they get</div>'+_socAdLinkPick(pre, d)
+      +'<div style="'+lab+'">The DM</div><textarea id="'+pre+'-msg" rows="2" oninput="socAdF(\''+pre+'\')" style="width:100%;box-sizing:border-box;border:1px solid var(--border);border-radius:8px;padding:8px 10px;font:inherit;font-size:13px;background:var(--surface);color:var(--text);">'+partnerEsc(d.message)+'</textarea>'
+      +'<div style="font-size:11px;color:var(--text3);">{link} becomes your link. Anyone who fills out the landing page comes into your CRM like any other lead.</div>';
+  } else {
+    var box=function(k, t){ return '<label style="display:flex;gap:5px;align-items:center;"><input type="checkbox" id="'+pre+'-a-'+k+'"'+(d.asks.indexOf(k)!==-1?' checked':'')+' onchange="socAdF(\''+pre+'\')"/> '+t+'</label>'; };
+    h+='<div style="'+lab+'">What to ask</div><div style="display:flex;gap:14px;flex-wrap:wrap;font-size:12.5px;">'+box('email','Email')+box('phone','Phone')+box('name','Name')+box('address','Address of their home')+'</div>'
+      +'<div style="'+lab+'">What they get at the end</div>'+_socAdLinkPick(pre, d)
+      +'<div style="font-size:11px;color:var(--text3);margin-top:4px;">NestTrack asks one question at a time, then sends the link in the DM and by email. They land in your CRM with everything they told you.</div>'
+      +'<details style="margin-top:8px;"><summary style="cursor:pointer;font-size:12px;color:var(--text2);">More options</summary>'
+        +['email','phone','name','address'].map(function(k){ return '<div style="'+lab+'">Question for '+(k==='address'?'their home':k)+'</div><input id="'+pre+'-q-'+k+'" value="'+partnerEsc(d.questions[k]||SOC_AD_Q[k])+'" oninput="socAdF(\''+pre+'\')" style="width:100%;box-sizing:border-box;font-size:12.5px;padding:6px 8px;"/>'; }).join('')
+        +'<div style="'+lab+'">Your own question (asked last)</div><input id="'+pre+'-cq" value="'+partnerEsc(d.customQ)+'" placeholder="When are you hoping to move?" oninput="socAdF(\''+pre+'\')" style="width:100%;box-sizing:border-box;font-size:12.5px;padding:6px 8px;"/>'
+        +'<div style="'+lab+'">Last message</div><input id="'+pre+'-thanks" value="'+partnerEsc(d.thanks)+'" oninput="socAdF(\''+pre+'\')" style="width:100%;box-sizing:border-box;font-size:12.5px;padding:6px 8px;"/>'
+        +'<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">'
+          +'<label style="flex:1;min-width:150px;font-size:12px;color:var(--text2);">Add them to segment<select id="'+pre+'-seg" onchange="socAdF(\''+pre+'\')" style="width:100%;margin-top:3px;font-size:12.5px;"><option value="">None</option>'
+            +_socAdSegs().map(function(s){ return '<option'+(s===d.segment?' selected':'')+'>'+partnerEsc(s)+'</option>'; }).join('')+'</select></label>'
+          +'<label style="flex:1;min-width:150px;font-size:12px;color:var(--text2);">Start Smart Plan<select id="'+pre+'-plan" onchange="socAdF(\''+pre+'\')" style="width:100%;margin-top:3px;font-size:12.5px;"><option value="">None</option>'
+            +_socAdPlans().map(function(p){ return '<option value="'+partnerEsc(p.id)+'"'+(p.id===d.planId?' selected':'')+'>'+partnerEsc(p.name||'Untitled')+'</option>'; }).join('')+'</select></label>'
+        +'</div><div style="font-size:11px;color:var(--text3);margin-top:4px;">For follow-ups after the first email. Anyone already on that plan isn’t started again.</div></details>';
+  }
+  return h+'<div style="font-size:11px;color:var(--text3);line-height:1.45;margin-top:8px;">They get the DM within seconds, once per comment. Everyone shows under Contacts. Your other DMs are never touched.</div></div>';
+}
+// Read the form into its draft; redraw when the choice changes what is shown.
+function socAdF(pre, redraw){
+  var d=_socAd.draft && _socAd.draft[pre]; if(!d) return;
+  var g=function(id){ return document.getElementById(pre+'-'+id); }, v=function(id){ var e=g(id); return e ? String(e.value||'').trim() : null; };
+  var fl=document.querySelector('input[name="'+pre+'-flow"]:checked'); if(fl) d.flow=fl.value;
+  var md=document.querySelector('input[name="'+pre+'-mode"]:checked'); if(md) d.mode=md.value;
+  if(v('word')!==null) d.word=v('word');
+  var lp=g('lp');
+  if(lp){ if(lp.value==='__paste__'){ d.paste=true; if(v('link')!==null) d.link=v('link'); else if((_socAd.pages||[]).some(function(p){ return p.url===d.link; })) d.link=''; } else if(lp.value){ d.paste=false; d.link=lp.value; } else if(!g('link')) d.link=''; else d.link=v('link')||''; }
+  if(v('msg')!==null) d.message=v('msg');
+  if(g('a-email')){ d.asks=['email','phone','name','address'].filter(function(k){ var e=g('a-'+k); return e && e.checked; }); }
+  ['email','phone','name','address'].forEach(function(k){ var t=v('q-'+k); if(t!==null){ if(t && t!==SOC_AD_Q[k]) d.questions[k]=t; else delete d.questions[k]; } });
+  if(v('cq')!==null) d.customQ=v('cq');
+  if(v('thanks')!==null) d.thanks=v('thanks');
+  if(v('seg')!==null) d.segment=v('seg');
+  if(v('plan')!==null) d.planId=v('plan');
+  if(redraw) _socAdRedrawForm(pre);
+}
+function _socAdRedrawForm(pre){
+  var w=document.getElementById(pre+'-wrap'); if(!w) return;
+  var tmp=document.createElement('div'); tmp.innerHTML=_socAdForm(pre, null); w.replaceWith(tmp.firstChild);
+}
+// What is saved: the draft, with the custom question added to what is asked when it is filled in.
+function _socAdPayload(d){
+  var asks=d.asks.slice(); if(d.flow==='ask' && d.customQ && asks.indexOf('custom')===-1) asks.push('custom');
+  return { mode:d.mode, word:d.word, flow:d.flow, link:d.link, message:d.message, asks:asks, customQ:d.customQ, questions:d.questions, thanks:d.thanks, segment:d.segment, planId:d.planId };
+}
+function _socAdRead(pre){ var d=_socAd.draft && _socAd.draft[pre]; return d ? _socAdPayload(d) : {}; }
 function socAdToggle(acct, post){
   var k=acct+'|'+post;
-  if(_socAd.open[k]) delete _socAd.open[k]; else _socAd.open[k]=1;
+  if(_socAd.open[k]) delete _socAd.open[k]; else { _socAd.open[k]=1; if(_socAd.draft) delete _socAd.draft['soc-ad-'+_socKeyId(k)]; }
   _socCmRedraw(acct, post);
 }
 function _socAdPanel(a, p){
   var k=a.id+'|'+p.id; if(!_socAd.open[k]) return '';
   var r=_socAdRuleFor(a, p), pre='soc-ad-'+_socKeyId(k), A=partnerEsc(a.id), P=partnerEsc(p.id);
   var acc=_socAd.accounts && _socAd.accounts[a.id.slice(3)];
-  return '<div class="soc-cms">'+_socAdForm(pre, r, '')
+  return '<div class="soc-cms" style="padding-top:10px;">'+_socAdForm(pre, r)
     +(r && r.lastError?'<div class="soc-err" style="margin-top:6px;">Last try didn’t send: '+partnerEsc(r.lastError)+'</div>':'')
     +(acc && acc.subscribed===false?'<div class="soc-err" style="margin-top:6px;">Instagram isn’t sending comments to NestTrack yet: '+partnerEsc(acc.error||'')+'</div>':'')
-    +'<div style="display:flex;gap:6px;margin-top:8px;">'
+    +'<div style="display:flex;gap:6px;margin-top:10px;">'
       +(r && r.on
         ? '<button class="soc-new" style="padding:6px 14px;font-size:12px;" onclick="socAdSet(\''+A+'\',\''+P+'\',true)">Save</button><button class="soc-cm-l" style="color:#B91C1C;" onclick="socAdSet(\''+A+'\',\''+P+'\',false)">Turn off</button>'
         : '<button class="soc-new" style="padding:6px 14px;font-size:12px;" onclick="socAdSet(\''+A+'\',\''+P+'\',true)">Turn on auto-DM</button>')
@@ -41682,11 +41764,14 @@ function _socAdPanel(a, p){
 }
 async function socAdSet(acct, post, on){
   var a=_socInsAcct(acct), p=a && (a.posts||[]).filter(function(x){ return x.id===post; })[0]; if(!a||!p) return;
-  var r=_socAdRuleFor(a, p), v=_socAdRead('soc-ad-'+_socKeyId(acct+'|'+post));
+  var pre='soc-ad-'+_socKeyId(acct+'|'+post);
+  socAdF(pre);
+  var r=_socAdRuleFor(a, p), v=_socAdRead(pre);
   try {
     await _socAdSave(Object.assign({ id:r?r.id:undefined, account:r?undefined:acct, mediaId:r?undefined:post, on:!!on }, v));
     _socToast(on?'Auto-DM is on for this post.':'Auto-DM is off for this post.');
     if(!on) delete _socAd.open[acct+'|'+post];
+    if(_socAd.draft) delete _socAd.draft[pre];
   } catch(e){ _socToast((e&&e.message)||'That did not save.'); }
   _socCmRedraw(acct, post);
 }
@@ -41694,21 +41779,21 @@ async function socAdSet(acct, post, on){
 function _socAdCompDraw(c, picked){
   var el=document.getElementById('soc-ad'); if(!el) return;
   if(!picked.some(function(k){ return k.type==='instagram'; })){ el.innerHTML=''; return; }
+  _socAd.draft=_socAd.draft||{};
   if(c.autodm===undefined){
     var r=c.id ? (_socAd.rules||[]).filter(function(x){ return x.postId===c.id; })[0] : null;
-    c.autodm = r ? { id:r.id, on:r.on, mode:r.mode, word:r.word, message:r.message, askEmail:r.askEmail, thanks:r.thanks, segment:r.segment, planId:r.planId }
-                 : { on:false, mode:'any', word:'', message:SOC_AD_DEFAULT, askEmail:true, thanks:SOC_AD_THANKS, segment:'', planId:'' };
+    c.autodm=_socAdDraftFrom(r);
   }
-  var a=c.autodm;
-  el.innerHTML='<label class="soc-webt" style="margin-top:10px;"><input type="checkbox"'+(a.on?' checked':'')+' onchange="socAdComp(\'on\',this.checked)"/><span>🤖 Auto-DM people who comment on Instagram</span></label>'
-    +(a.on?'<div style="margin:6px 0 4px;">'+_socAdForm('soc-adc', a, 'socAdComp()')+'</div>':'');
+  _socAd.draft['soc-adc']=c.autodm;
+  el.innerHTML='<label class="soc-webt" style="margin-top:10px;"><input type="checkbox"'+(c.autodm.on?' checked':'')+' onchange="socAdComp(\'on\',this.checked)"/><span>🤖 Auto-DM people who comment on Instagram</span></label>'
+    +(c.autodm.on?'<div style="margin:6px 0 4px;">'+_socAdForm('soc-adc', null)+'</div>':'');
 }
 function socAdComp(field, val){
   var c=_soc.c; if(!c || !c.autodm) return;
   if(field==='on'){ c.autodm.on=!!val; var chs=_socChannels(); _socAdCompDraw(c, chs.filter(function(k){ return c.channels[k.id]; })); return; }
-  Object.assign(c.autodm, _socAdRead('soc-adc'));
+  socAdF('soc-adc');
 }
-window.socAdToggle=socAdToggle; window.socAdSet=socAdSet; window.socAdComp=socAdComp;
+window.socAdToggle=socAdToggle; window.socAdSet=socAdSet; window.socAdComp=socAdComp; window.socAdF=socAdF;
 
 // ── Contacts: everyone an auto-DM reached. They move into the CRM once they send an email or phone. ──
 var _socCt = { list:null, loading:false, err:'' };
@@ -42494,8 +42579,7 @@ async function socSubmit(draft){
     if(c.plan && p.id) _plnLinked(c.plan, p, !!draft);
     // Auto-DM chosen on an Instagram post: saved against the post, so it starts when the post goes live.
     if(p.id && c.autodm && (c.autodm.on || c.autodm.id) && ids.some(function(x){ return String(x).indexOf('ig_')===0; })){
-      try { await _socAdSave({ id:c.autodm.id||undefined, postId:c.autodm.id?undefined:p.id, on:!!c.autodm.on, mode:c.autodm.mode, word:c.autodm.word, message:c.autodm.message,
-              askEmail:c.autodm.askEmail!==false, thanks:c.autodm.thanks||'', segment:c.autodm.segment||'', planId:c.autodm.planId||'' }); }
+      try { await _socAdSave(Object.assign({ id:c.autodm.id||undefined, postId:c.autodm.id?undefined:p.id, on:!!c.autodm.on }, _socAdPayload(c.autodm))); }
       catch(e){ _socToast('The post is saved, but auto-DM did not turn on: '+((e&&e.message)||'try again from Live.')); }
     }
     _soc.tab = (draft || p.status==='scheduled'||p.status==='publishing') ? 'queue' : 'sent';
