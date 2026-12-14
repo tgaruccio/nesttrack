@@ -39051,7 +39051,7 @@ function socDraw(){
   if(!busy && _soc.timer){ clearInterval(_soc.timer); _soc.timer=null; }
 }
 
-function _socCard(p){
+function _socCard(p, fallbackThumb){
   var m=(p.media||[])[0], thumb;
   if(m && m.url && /^https:\/\//.test(m.url)){
     thumb = m.kind==='video'
@@ -39060,7 +39060,7 @@ function _socCard(p){
   } else {
     // After it posts the files are cleared, but the small still made for it stays, so the card still shows what it was.
     var yt=(p.channels||[]).filter(function(c){ return c.type==='youtube' && /[?&]v=([\w-]{6,})/.test(c.link||''); })[0];
-    var still=/^https:\/\//.test(p.thumb||'') ? p.thumb : (yt ? 'https://i.ytimg.com/vi/'+yt.link.match(/[?&]v=([\w-]{6,})/)[1]+'/hqdefault.jpg' : '');
+    var still=/^https:\/\//.test(p.thumb||'') ? p.thumb : (yt ? 'https://i.ytimg.com/vi/'+yt.link.match(/[?&]v=([\w-]{6,})/)[1]+'/hqdefault.jpg' : (/^https:\/\//.test(fallbackThumb||'') ? fallbackThumb : ''));
     thumb = still ? '<img src="'+partnerEsc(still)+'" alt="" loading="lazy" onerror="this.outerHTML=\''+(m&&m.kind==='video'?'▶':'🖼')+'\'"/>'+(m&&m.kind==='video'?'<u>▶ Video</u>':((p.media||[]).length>1?'<u>'+p.media.length+' photos</u>':''))
       : (m ? (m.kind==='video'?'▶':'🖼') : 'Aa');
   }
@@ -40928,7 +40928,7 @@ function _plnPostOf(v){ return (v && v.post_id) ? ((_soc.posts||[]).filter(funct
 function _plnPostBtn(v, dis){
   var id=_plnId(v.id), p=_plnPostOf(v);
   if(p && (p.status==='scheduled' || p.status==='publishing' || p.status==='draft')){
-    var lab = p.status==='draft' ? 'Finish the draft post' : (p.status==='publishing' ? 'Posting now…' : 'Scheduled for '+_socFmtWhen(p.scheduledAt)+' · Edit');
+    var lab = p.status==='draft' ? ((p.media||[]).some(function(m){ return m.kind==='video'; }) ? '✓ Video is in · Schedule this post' : 'Finish the draft post') :(p.status==='publishing' ? 'Posting now…' : 'Scheduled for '+_socFmtWhen(p.scheduledAt)+' · Edit');
     return '<button class="pln-btn"'+(p.status==='publishing'?' disabled':dis)+' onclick="socEdit(\''+partnerEsc(p.id)+'\')">'+partnerEsc(lab)+'</button>';
   }
   if(v.posted) return '';
@@ -41481,19 +41481,26 @@ function _socLiveHtml(){
     if(_socIns.loading && !d) return h+'<div class="soc-empty"><p>Getting your posts, numbers and comments…</p></div>';
     return h+'<div class="soc-empty"><h3>'+(_soc.needsReply?'All caught up':'Nothing live yet')+'</h3><p>'+(_soc.needsReply?'Every comment on your recent posts has a reply.':'Posts that have gone out show up here with their numbers and comments.')+'</p>'+(_soc.needsReply?'':'<button class="soc-new" onclick="socCompose()">+ New post</button>')+'</div>';
   }
-  return h+items.slice(0,60).map(function(it){
+  var limit=_soc.liveN||25, more=items.length>limit;
+  return h+items.slice(0,limit).map(function(it){
     // An Instagram post from NestTrack that Meta's numbers don't include yet (posted since the last
     // Refresh) still gets its Auto-DM, tied to the post itself.
     var lite='';
     if(it.post) (it.post.channels||[]).forEach(function(c){
       if(c.type!=='instagram' || c.state!=='done' || it.rows.some(function(r){ return r.a.id===c.id; })) return;
+      // Only recent posts: older ones are past Meta's list and past Instagram's 7-day reply window.
+      if(Date.now()-(it.post.publishedAt||0) > 7*86400000) return;
       var a={ id:c.id, type:'instagram', name:c.name||'Instagram' }, p={ id:'np_'+it.post.id, postId:it.post.id };
       _socAd.lite[a.id+'|'+p.id]={ a:a, p:p };
       lite+='<div id="soc-st-'+_socKeyId(a.id+'|'+p.id)+'">'+_socLiteInner(a, p)+'</div>';
     });
-    return '<div class="soc-live">'+(it.ext?_socExtCard(it.rows[0].a, it.rows[0].p):_socCard(it.post))+it.rows.map(function(r){ return _socStatRow(r.a, r.p); }).join('')+lite+'</div>';
-  }).join('');
+    var fb=(it.rows.filter(function(r){ return r.p.thumb; })[0]||{}).p;
+    return '<div class="soc-live">'+(it.ext?_socExtCard(it.rows[0].a, it.rows[0].p):_socCard(it.post, fb?fb.thumb:''))+it.rows.map(function(r){ return _socStatRow(r.a, r.p); }).join('')+lite+'</div>';
+  }).join('')
+  + (more?'<div style="text-align:center;margin:6px 0 16px;"><button class="soc-draft" onclick="socLiveMore()">Show more ('+(items.length-limit)+' older)</button></div>':'');
 }
+function socLiveMore(){ _soc.liveN=(_soc.liveN||25)+25; var el=document.getElementById('soc-live-root'); if(el) el.innerHTML=_socLiveHtml(); }
+window.socLiveMore=socLiveMore;
 // A Facebook or Instagram post made outside NestTrack, as a card like the others.
 function _socExtCard(a, p){
   var thumb = p.thumb ? '<img src="'+partnerEsc(p.thumb)+'" alt="" loading="lazy" onerror="this.style.visibility=\'hidden\'"/>'+(p.kind==='reel'||p.kind==='video'?'<u>▶ Video</u>':(p.kind==='carousel'?'<u>Carousel</u>':'')) : 'Aa';
@@ -41667,9 +41674,14 @@ var SOC_AD_DONE = 'Perfect, it’s on its way! 👉 {link}';
 var SOC_AD_Q = { email:'What’s the best email to send it to?', phone:'What’s the best phone number for you?', name:'And what’s your name?', address:'What’s the address of your home?' };
 function _socAdDraftFrom(r){
   r=r||{};
+  // The questions in order: saved steps, or ones made from an older rule's ticked boxes.
+  var steps=(r.steps&&r.steps.length) ? r.steps.map(function(s){ return { type:s.type, text:s.text }; })
+    : ((r.asks&&r.asks.length)?r.asks:['email']).filter(function(k){ return k!=='custom'; }).map(function(k){ return { type:k, text:(r.questions&&r.questions[k])||SOC_AD_Q[k] }; });
+  if(!(r.steps&&r.steps.length) && r.customQ) steps.push({ type:'custom', text:r.customQ });
+  if(!(r.steps&&r.steps.length) && steps.length) steps[0].text='Thanks for the comment! '+steps[0].text;
   return { id:r.id||'', on:!!r.on, mode:r.mode==='word'?'word':'any', word:r.word||'', flow:r.flow==='ask'?'ask':'link', link:r.link||'',
-           message:(r.flow==='ask'?'':r.message)||SOC_AD_LINKMSG, asks:(r.asks&&r.asks.length)?r.asks.slice():['email'], customQ:r.customQ||'',
-           questions:Object.assign({}, r.questions||{}), thanks:r.thanks||SOC_AD_DONE, segment:r.segment||'', planId:r.planId||'' };
+           message:(r.flow==='ask'?'':r.message)||SOC_AD_LINKMSG, steps:steps, noMsg:r.noMsg||'No problem at all! If anything changes, just send me a message.', note:r.note||'',
+           thanks:r.thanks||SOC_AD_DONE, segment:r.segment||'', planId:r.planId||'' };
 }
 // The agent's landing pages, for the link picker.
 function _socAdPagesLoad(){
@@ -41761,23 +41773,37 @@ function _socAdForm(pre, r){
       +'<div style="'+lab+'">The DM</div><textarea id="'+pre+'-msg" rows="2" oninput="socAdF(\''+pre+'\')" style="width:100%;box-sizing:border-box;border:1px solid var(--border);border-radius:8px;padding:8px 10px;font:inherit;font-size:13px;background:var(--surface);color:var(--text);">'+partnerEsc(d.message)+'</textarea>'
       +'<div style="font-size:11px;color:var(--text3);">{link} becomes your link. Anyone who fills out the landing page comes into your CRM like any other lead.</div>';
   } else {
-    var box=function(k, t){ return '<label style="display:flex;gap:5px;align-items:center;"><input type="checkbox" id="'+pre+'-a-'+k+'"'+(d.asks.indexOf(k)!==-1?' checked':'')+' onchange="socAdF(\''+pre+'\')"/> '+t+'</label>'; };
-    h+='<div style="'+lab+'">What to ask</div><div style="display:flex;gap:14px;flex-wrap:wrap;font-size:12.5px;">'+box('email','Email')+box('phone','Phone')+box('name','Name')+box('address','Address of their home')+'</div>'
+    var TYPES=[['email','Email'],['phone','Phone'],['name','Name'],['address','Home address'],['yesno','Yes or no'],['custom','Anything else']];
+    h+='<div style="'+lab+'">The questions, in order</div>'
+      + d.steps.map(function(s, i){
+          return '<div style="display:flex;gap:6px;align-items:center;margin-bottom:6px;">'
+            +'<span style="font-size:11px;font-weight:700;color:var(--text3);width:14px;">'+(i+1)+'</span>'
+            +'<select id="'+pre+'-st-'+i+'" onchange="socAdStepType(\''+pre+'\','+i+')" style="width:112px;font-size:12px;padding:5px 4px;flex-shrink:0;">'
+              +TYPES.map(function(t){ return '<option value="'+t[0]+'"'+(s.type===t[0]?' selected':'')+'>'+t[1]+'</option>'; }).join('')+'</select>'
+            +'<input id="'+pre+'-sx-'+i+'" value="'+partnerEsc(s.text)+'" oninput="socAdF(\''+pre+'\')" style="flex:1;min-width:0;font-size:12.5px;padding:6px 8px;"/>'
+            +'<button class="soc-cm-l" title="Move up" onclick="socAdStep(\''+pre+'\','+i+',\'up\')"'+(i===0?' disabled style="opacity:.3"':'')+'>↑</button>'
+            +'<button class="soc-cm-l" title="Move down" onclick="socAdStep(\''+pre+'\','+i+',\'down\')"'+(i===d.steps.length-1?' disabled style="opacity:.3"':'')+'>↓</button>'
+            +'<button class="soc-cm-l" title="Remove" onclick="socAdStep(\''+pre+'\','+i+',\'del\')" style="color:#B91C1C;">✕</button></div>';
+        }).join('')
+      +(d.steps.length<8?'<button class="soc-cm-l" onclick="socAdStep(\''+pre+'\',-1,\'add\')" style="font-weight:700;color:var(--green);">+ Add a question</button>':'')
+      +'<div style="font-size:11px;color:var(--text3);margin-top:2px;">One question per message, in this order. Email and phone are checked; a “Yes or no” that gets a no ends it politely.</div>'
+      +(d.steps.some(function(s){ return s.type==='yesno'; })?'<div style="'+lab+'">If they say no</div><input id="'+pre+'-no" value="'+partnerEsc(d.noMsg)+'" oninput="socAdF(\''+pre+'\')" style="width:100%;box-sizing:border-box;font-size:12.5px;padding:6px 8px;"/>':'')
       +'<div style="'+lab+'">What they get at the end</div>'+_socAdLinkPick(pre, d)
-      +'<div style="font-size:11px;color:var(--text3);margin-top:4px;">NestTrack asks one question at a time, then sends the link in the DM and by email. They land in your CRM with everything they told you.</div>'
+      +'<div style="'+lab+'">Last message</div><input id="'+pre+'-thanks" value="'+partnerEsc(d.thanks)+'" oninput="socAdF(\''+pre+'\')" style="width:100%;box-sizing:border-box;font-size:12.5px;padding:6px 8px;"/>'
+      +'<div style="font-size:11px;color:var(--text3);">{link} becomes your link. If they gave an email, the link is emailed to them too.</div>'
+      +'<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">'
+        +'<label style="flex:1;min-width:150px;font-size:12px;color:var(--text2);">Add them to segment<select id="'+pre+'-seg" onchange="socAdF(\''+pre+'\')" style="width:100%;margin-top:3px;font-size:12.5px;"><option value="">None</option>'
+          +_socAdSegs().map(function(s){ return '<option'+(s===d.segment?' selected':'')+'>'+partnerEsc(s)+'</option>'; }).join('')+'</select></label>'
+        +'<label style="flex:1;min-width:150px;font-size:12px;color:var(--text2);">Note on their contact<input id="'+pre+'-note" value="'+partnerEsc(d.note)+'" placeholder="AI setup call from Instagram" oninput="socAdF(\''+pre+'\')" style="width:100%;box-sizing:border-box;margin-top:3px;font-size:12.5px;padding:5px 8px;"/></label>'
+      +'</div>'
       +'<details style="margin-top:8px;"><summary style="cursor:pointer;font-size:12px;color:var(--text2);">More options</summary>'
-        +['email','phone','name','address'].map(function(k){ return '<div style="'+lab+'">Question for '+(k==='address'?'their home':k)+'</div><input id="'+pre+'-q-'+k+'" value="'+partnerEsc(d.questions[k]||SOC_AD_Q[k])+'" oninput="socAdF(\''+pre+'\')" style="width:100%;box-sizing:border-box;font-size:12.5px;padding:6px 8px;"/>'; }).join('')
-        +'<div style="'+lab+'">Your own question (asked last)</div><input id="'+pre+'-cq" value="'+partnerEsc(d.customQ)+'" placeholder="When are you hoping to move?" oninput="socAdF(\''+pre+'\')" style="width:100%;box-sizing:border-box;font-size:12.5px;padding:6px 8px;"/>'
-        +'<div style="'+lab+'">Last message</div><input id="'+pre+'-thanks" value="'+partnerEsc(d.thanks)+'" oninput="socAdF(\''+pre+'\')" style="width:100%;box-sizing:border-box;font-size:12.5px;padding:6px 8px;"/>'
-        +'<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">'
-          +'<label style="flex:1;min-width:150px;font-size:12px;color:var(--text2);">Add them to segment<select id="'+pre+'-seg" onchange="socAdF(\''+pre+'\')" style="width:100%;margin-top:3px;font-size:12.5px;"><option value="">None</option>'
-            +_socAdSegs().map(function(s){ return '<option'+(s===d.segment?' selected':'')+'>'+partnerEsc(s)+'</option>'; }).join('')+'</select></label>'
-          +'<label style="flex:1;min-width:150px;font-size:12px;color:var(--text2);">Start Smart Plan<select id="'+pre+'-plan" onchange="socAdF(\''+pre+'\')" style="width:100%;margin-top:3px;font-size:12.5px;"><option value="">None</option>'
-            +_socAdPlans().map(function(p){ return '<option value="'+partnerEsc(p.id)+'"'+(p.id===d.planId?' selected':'')+'>'+partnerEsc(p.name||'Untitled')+'</option>'; }).join('')+'</select></label>'
-        +'</div><div style="font-size:11px;color:var(--text3);margin-top:4px;">For follow-ups after the first email. Anyone already on that plan isn’t started again.</div></details>';
+        +'<label style="display:block;font-size:12px;color:var(--text2);margin-top:8px;">Start Smart Plan<select id="'+pre+'-plan" onchange="socAdF(\''+pre+'\')" style="width:100%;margin-top:3px;font-size:12.5px;"><option value="">None</option>'
+          +_socAdPlans().map(function(p){ return '<option value="'+partnerEsc(p.id)+'"'+(p.id===d.planId?' selected':'')+'>'+partnerEsc(p.name||'Untitled')+'</option>'; }).join('')+'</select></label>'
+        +'<div style="font-size:11px;color:var(--text3);margin-top:4px;">For follow-ups after the first message. Anyone already on that plan isn’t started again.</div></details>';
   }
   return h+'<div style="font-size:11px;color:var(--text3);line-height:1.45;margin-top:8px;">They get the DM within seconds, once per comment. Everyone shows under Contacts. Your other DMs are never touched.</div></div>';
 }
+var SOC_AD_STEPTEXT={ email:'What’s the best email for you?', phone:'What’s the best phone number for you?', name:'And what’s your name?', address:'What’s the address of your home?', yesno:'Would you like me to send it over?', custom:'' };
 // Read the form into its draft; redraw when the choice changes what is shown.
 function socAdF(pre, redraw){
   var d=_socAd.draft && _socAd.draft[pre]; if(!d) return;
@@ -41785,26 +41811,47 @@ function socAdF(pre, redraw){
   var fl=document.querySelector('input[name="'+pre+'-flow"]:checked'); if(fl) d.flow=fl.value;
   var md=document.querySelector('input[name="'+pre+'-mode"]:checked'); if(md) d.mode=md.value;
   if(v('word')!==null) d.word=v('word');
-  var lp=g('lp');
-  if(lp){ if(lp.value==='__paste__'){ d.paste=true; if(v('link')!==null) d.link=v('link'); else if((_socAd.pages||[]).some(function(p){ return p.url===d.link; })) d.link=''; } else if(lp.value){ d.paste=false; d.link=lp.value; } else if(!g('link')) d.link=''; else d.link=v('link')||''; }
-  else if(g('link')) d.link=v('link')||'';
+  if(g('link')) d.link=v('link')||'';
   if(v('msg')!==null) d.message=v('msg');
-  if(g('a-email')){ d.asks=['email','phone','name','address'].filter(function(k){ var e=g('a-'+k); return e && e.checked; }); }
-  ['email','phone','name','address'].forEach(function(k){ var t=v('q-'+k); if(t!==null){ if(t && t!==SOC_AD_Q[k]) d.questions[k]=t; else delete d.questions[k]; } });
-  if(v('cq')!==null) d.customQ=v('cq');
+  d.steps.forEach(function(s, i){ var t=g('st-'+i), x=g('sx-'+i); if(t) s.type=t.value; if(x) s.text=String(x.value||''); });
+  if(v('no')!==null) d.noMsg=v('no');
+  if(v('note')!==null) d.note=v('note');
   if(v('thanks')!==null) d.thanks=v('thanks');
   if(v('seg')!==null) d.segment=v('seg');
   if(v('plan')!==null) d.planId=v('plan');
   if(redraw) _socAdRedrawForm(pre);
 }
+// Move, remove or add a question.
+function socAdStep(pre, i, op){
+  var d=_socAd.draft && _socAd.draft[pre]; if(!d) return;
+  socAdF(pre);
+  var s=d.steps;
+  if(op==='add' && s.length<8) s.push({ type:'custom', text:'' });
+  else if(op==='del') s.splice(i, 1);
+  else if(op==='up' && i>0){ var a=s[i-1]; s[i-1]=s[i]; s[i]=a; }
+  else if(op==='down' && i<s.length-1){ var b=s[i+1]; s[i+1]=s[i]; s[i]=b; }
+  _socAdRedrawForm(pre);
+}
+// Picking a kind fills in a starting question when the box is empty or still holds another kind's default.
+function socAdStepType(pre, i){
+  var d=_socAd.draft && _socAd.draft[pre]; if(!d) return;
+  var old=d.steps[i] ? d.steps[i].text : '';
+  socAdF(pre);
+  var st=d.steps[i]; if(!st) return;
+  var isDefault=!old || Object.keys(SOC_AD_STEPTEXT).some(function(k){ return SOC_AD_STEPTEXT[k]===old; });
+  if(isDefault) st.text=SOC_AD_STEPTEXT[st.type]||'';
+  _socAdRedrawForm(pre);
+}
+window.socAdStep=socAdStep; window.socAdStepType=socAdStepType;
 function _socAdRedrawForm(pre){
   var w=document.getElementById(pre+'-wrap'); if(!w) return;
   var tmp=document.createElement('div'); tmp.innerHTML=_socAdForm(pre, null); w.replaceWith(tmp.firstChild);
 }
-// What is saved: the draft, with the custom question added to what is asked when it is filled in.
+// What is saved.
 function _socAdPayload(d){
-  var asks=d.asks.slice(); if(d.flow==='ask' && d.customQ && asks.indexOf('custom')===-1) asks.push('custom');
-  return { mode:d.mode, word:d.word, flow:d.flow, link:d.link, message:d.message, asks:asks, customQ:d.customQ, questions:d.questions, thanks:d.thanks, segment:d.segment, planId:d.planId };
+  return { mode:d.mode, word:d.word, flow:d.flow, link:d.link, message:d.message,
+           steps:d.steps.filter(function(s){ return String(s.text||'').trim(); }).map(function(s){ return { type:s.type, text:String(s.text).trim() }; }),
+           noMsg:d.noMsg, note:d.note, thanks:d.thanks, segment:d.segment, planId:d.planId };
 }
 function _socAdRead(pre){ var d=_socAd.draft && _socAd.draft[pre]; return d ? _socAdPayload(d) : {}; }
 function socAdToggle(acct, post){
