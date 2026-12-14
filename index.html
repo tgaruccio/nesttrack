@@ -39085,6 +39085,9 @@ function _socCard(p){
   if(p.status==='draft' || p.status==='scheduled') acts+='<button onclick="socEdit(\''+id+'\')">Edit</button>';
   if(p.blogPostId) acts+='<button onclick="socToBlogOpen(\''+partnerEsc(p.blogPostId)+'\')" title="It\u2019s on your website blog. Click to open it." style="color:#0F7B4E;border-color:#A7D7BF;background:#EEF8F2;">\u2713 On blog</button>';
   else if(p.caption && p.status!=='publishing') acts+='<button onclick="socToBlog(\''+id+'\')" title="Turn this post into a blog post on your website">Add to blog</button>';
+  // A post that failed somewhere can go again to just those accounts, while its files are still kept.
+  if((p.status==='failed'||p.status==='partial') && (p.channels||[]).some(function(c){ return c.state==='failed'; }) && (p.media||[]).every(function(m){ return m.url; }))
+    acts+='<button onclick="socRetry(\''+id+'\')" style="color:#0F7B4E;border-color:#A7D7BF;">Try again</button>';
   if(p.status!=='publishing') acts+='<button onclick="socDeletePost(\''+id+'\')">'+(p.status==='scheduled'?'Cancel':(p.status==='draft'?'Delete':'Remove'))+'</button>';
   return '<div class="soc-card"><div class="soc-thumb">'+thumb+'</div><div class="soc-body">'
     + '<div class="soc-when">'+partnerEsc(when)+'</div>'
@@ -41662,25 +41665,63 @@ function _socAdPagesLoad(){
         if(t==='signup'){ var pfx=agentId+'_signup_'; if(id.indexOf(pfx)===0) slug=id.slice(pfx.length); else if(id!==agentId+'_signup') return; }
         else if(id!==agentId+'_'+t) return;
         var url=_lpFileUrl(t)+'?a='+encodeURIComponent(agentId)+'&t='+t+(slug?'&p='+encodeURIComponent(slug):'');
-        out.push({ url:url, name:x.pageName||x.headline||(LP_TEMPLATES[t].name||'Landing page') });
+        var kind=t==='signup'?'Sign-up':((LP_TEMPLATES[t].name||'Landing page').replace(/\s*page$/i,''));
+        out.push({ url:url, group:t==='signup'?'signup':'lp', name:kind+' · '+(t==='signup'?(x.pageName||(slug?x.headline:'Your original')||'Sign-up page'):(x.headline||x.pageName||'')) });
       });
     } catch(e){ console.log('autodm pages:', e && e.message); }
     out.sort(function(a,b){ return a.name.localeCompare(b.name); });
+    // Listings: everything not sold, newest first. They open under "Listings" when clicked.
+    try {
+      var ls=await fb.getDocs(fb.query(fb.collection(fb.db,'listing_pages'), fb.where('agentId','==',agentId)));
+      var li=[];
+      ls.forEach(function(d){
+        var x=d.data()||{}, st=String(x.status||'');
+        if(/sold|closed|expired|withdrawn/i.test(st)) return;
+        li.push({ url:'https://app.nesttrack.io/listing.html?id='+encodeURIComponent(d.id), group:'listing', name:String(x.address||x.street||'Listing').split(',').slice(0,2).join(','), status:st, at:Number(x.updatedAt&&x.updatedAt.seconds?x.updatedAt.seconds*1000:x.updatedAt)||0 });
+      });
+      li.sort(function(a,b){ return b.at-a.at; });
+      out=out.concat(li);
+    } catch(e){ console.log('autodm listings:', e && e.message); }
     _socAd.pages=out; _socAd.pagesLoading=false;
     // Redraw any open settings so the pages show up.
     Object.keys(_socAd.draft||{}).forEach(function(pre){ _socAdRedrawForm(pre); });
   })();
 }
+// A short list to click: landing pages, sign-up pages, then "Listings", which opens to show them.
 function _socAdLinkPick(pre, d){
   _socAdPagesLoad();
   var pages=_socAd.pages||[], inList=pages.some(function(p){ return p.url===d.link; });
-  var sel='<select id="'+pre+'-lp" onchange="socAdF(\''+pre+'\',1)" style="width:100%;font-size:13px;padding:6px 8px;">'
-    +'<option value="">'+(_socAd.pagesLoading?'Loading your landing pages…':'Pick one of your landing pages')+'</option>'
-    +pages.map(function(p){ return '<option value="'+partnerEsc(p.url)+'"'+(p.url===d.link?' selected':'')+'>'+partnerEsc(p.name)+'</option>'; }).join('')
-    +'<option value="__paste__"'+(d.link&&!inList?' selected':'')+'>Paste a link instead…</option></select>';
-  var paste=(d.link&&!inList)||d.paste ? '<input id="'+pre+'-link" value="'+partnerEsc(inList?'':d.link)+'" placeholder="https://…" oninput="socAdF(\''+pre+'\')" style="width:100%;box-sizing:border-box;margin-top:6px;font-size:13px;padding:6px 8px;"/>' : '';
-  return sel+paste;
+  _socAd.opts=_socAd.opts||{}; _socAd.opts[pre]=pages;
+  _socAd.lexp=_socAd.lexp||{};
+  var lst=pages.filter(function(p){ return p.group==='listing'; });
+  if(d.link && lst.some(function(p){ return p.url===d.link; })) _socAd.lexp[pre]=true;
+  var row=function(p, i, indent){ var on=p.url===d.link && !d.paste;
+    return '<div onclick="socAdPick(\''+pre+'\','+i+')" style="cursor:pointer;display:flex;align-items:center;gap:8px;padding:7px 10px;'+(indent?'padding-left:26px;':'')+'border-top:1px solid var(--border);font-size:12.5px;background:'+(on?'var(--green-lt)':'transparent')+';">'
+      +'<span style="width:14px;color:var(--green);font-weight:700;">'+(on?'✓':'')+'</span><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">'+partnerEsc(p.name)+'</span>'
+      +(p.status?'<span style="font-size:10.5px;color:var(--text3);white-space:nowrap;">'+partnerEsc(p.status)+'</span>':'')+'</div>'; };
+  var h='<div style="border:1px solid var(--border);border-radius:9px;overflow:hidden;background:var(--surface);max-height:300px;overflow-y:auto;">';
+  if(_socAd.pagesLoading && !pages.length) h+='<div style="padding:9px 10px;font-size:12.5px;color:var(--text3);">Loading your pages…</div>';
+  pages.forEach(function(p, i){ if(p.group!=='listing') h+=row(p, i, false); });
+  if(lst.length){
+    var open=!!_socAd.lexp[pre];
+    h+='<div onclick="socAdLexp(\''+pre+'\')" style="cursor:pointer;display:flex;align-items:center;gap:8px;padding:7px 10px;border-top:1px solid var(--border);font-size:12.5px;font-weight:600;">'
+      +'<span style="width:14px;">'+(open?'▾':'▸')+'</span><span style="flex:1;">Listings</span><span style="font-size:11px;color:var(--text3);font-weight:400;">'+lst.length+'</span></div>';
+    if(open) pages.forEach(function(p, i){ if(p.group==='listing') h+=row(p, i, true); });
+  }
+  h+='<div onclick="socAdPick(\''+pre+'\',-1)" style="cursor:pointer;display:flex;align-items:center;gap:8px;padding:7px 10px;border-top:1px solid var(--border);font-size:12.5px;background:'+((d.paste||(d.link&&!inList))?'var(--green-lt)':'transparent')+';">'
+    +'<span style="width:14px;color:var(--green);font-weight:700;">'+((d.paste||(d.link&&!inList))?'✓':'')+'</span><span>Paste a link instead…</span></div></div>';
+  if(d.paste || (d.link && !inList)) h+='<input id="'+pre+'-link" value="'+partnerEsc(inList?'':d.link)+'" placeholder="https://…" oninput="socAdF(\''+pre+'\')" style="width:100%;box-sizing:border-box;margin-top:6px;font-size:13px;padding:6px 8px;"/>';
+  return h;
 }
+function socAdPick(pre, i){
+  var d=_socAd.draft && _socAd.draft[pre]; if(!d) return;
+  socAdF(pre);
+  if(i<0){ d.paste=true; if((_socAd.pages||[]).some(function(p){ return p.url===d.link; })) d.link=''; }
+  else { var p=(_socAd.opts[pre]||[])[i]; if(p){ d.paste=false; d.link=p.url; } }
+  _socAdRedrawForm(pre);
+}
+function socAdLexp(pre){ socAdF(pre); _socAd.lexp[pre]=!_socAd.lexp[pre]; _socAdRedrawForm(pre); }
+window.socAdPick=socAdPick; window.socAdLexp=socAdLexp;
 function _socAdForm(pre, r){
   _socAd.draft=_socAd.draft||{};
   var d=_socAd.draft[pre] || (_socAd.draft[pre]=_socAdDraftFrom(r));
@@ -41725,6 +41766,7 @@ function socAdF(pre, redraw){
   if(v('word')!==null) d.word=v('word');
   var lp=g('lp');
   if(lp){ if(lp.value==='__paste__'){ d.paste=true; if(v('link')!==null) d.link=v('link'); else if((_socAd.pages||[]).some(function(p){ return p.url===d.link; })) d.link=''; } else if(lp.value){ d.paste=false; d.link=lp.value; } else if(!g('link')) d.link=''; else d.link=v('link')||''; }
+  else if(g('link')) d.link=v('link')||'';
   if(v('msg')!==null) d.message=v('msg');
   if(g('a-email')){ d.asks=['email','phone','name','address'].filter(function(k){ var e=g('a-'+k); return e && e.checked; }); }
   ['email','phone','name','address'].forEach(function(k){ var t=v('q-'+k); if(t!==null){ if(t && t!==SOC_AD_Q[k]) d.questions[k]=t; else delete d.questions[k]; } });
@@ -42024,6 +42066,22 @@ async function _socThumb(file){
 
 function socEdit(id){ var p=_soc.posts.find(function(x){ return x.id===id; }); if(p) socCompose(p); }
 window.socEdit=socEdit;
+// Opens a new post with the same caption and files, ticked for only the accounts that failed.
+function socRetry(id){
+  var p=_soc.posts.find(function(x){ return x.id===id; }); if(!p) return;
+  var failed=(p.channels||[]).filter(function(c){ return c.state==='failed'; }).map(function(c){ return c.id; });
+  var chs=_socChannels();
+  var bad=chs.filter(function(k){ return failed.indexOf(k.id)!==-1 && (k.needsReconnect || k.canPost===false); });
+  if(bad.length){ _socToast(bad[0].name+' still needs adding again. Remove it on the left and add it, then press Try again.'); return; }
+  socCompose(null, 0, { caption:p.caption||'', media:(p.media||[]).map(function(m){ return { key:m.key, url:m.url, kind:m.kind }; }) });
+  var c=_soc.c; if(!c) return;
+  c.copied=[];   // the original post's own files: never thrown away from here
+  c.media=(p.media||[]).map(function(m){ return { key:m.key, kind:m.kind, url:m.url }; });
+  c.channels={}; chs.forEach(function(k){ if(failed.indexOf(k.id)!==-1) c.channels[k.id]=true; });
+  (p.channels||[]).forEach(function(x){ if(x.type==='google' && x.google) c.gb[x.id]=Object.assign({}, x.google); if(x.type==='youtube' && x.youtube) c.yt[x.id]=Object.assign({}, x.youtube); });
+  socComposeDraw();
+}
+window.socRetry=socRetry;
 
 function socCloseCompose(force){
   if(_soc.busy) return;
