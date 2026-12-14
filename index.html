@@ -11536,7 +11536,8 @@ function go(page, el) {
   if (page === 'home') { renderHome(); var ha=document.getElementById('home-unread-alert'); if(ha) ha.style.display='none'; }
   if (page === 'education') renderEducation();
   if (page === 'onboarding') { renderOnboarding(); }
-  if (page === 'agent-todo') { if(!_todos.length) todoLoad(); else todoRender(); }
+  // Always read the latest, so anything the AI added since this tab opened shows up.
+  if (page === 'agent-todo') { todoRender(); todoLoad(); }
   if (page === 'agent-dash') { renderAgentDashboard(); }
   if (page === 'marketing') { renderMarketing(); }
   if (page === 'social') { renderSocialPage(); }
@@ -20445,6 +20446,7 @@ async function todoLoad() {
     var snap = await fb.getDoc(fb.doc(fb.db, 'agent_todos', _profileUid()));
     _todos = snap.exists() ? (snap.data().items || []) : [];
     _todoDismissedAppt = snap.exists() ? (snap.data().dismissedAppt || []) : [];
+    _todoMarkBase();
     todoRender();
     todoScheduleReminderCheck();
     // Refresh dashboard todo count if visible
@@ -20553,10 +20555,40 @@ async function syncTCReminders() {
 }
 window.syncTCReminders = syncTCReminders;
 
+// The list as it was last read or saved, by id, so a save knows what changed on this screen.
+// The agent's AI (wraps, "add a to-do") writes the same list from the server, so a save first
+// reads the latest list and applies only this screen's changes to it. Nothing the AI added is
+// written over by an older copy that has been open all day.
+var _todoBase = {};
+function _todoMarkBase(){ _todoBase = {}; (_todos||[]).forEach(function(t){ if(t && t.id) _todoBase[t.id] = JSON.stringify(t); }); }
 async function todoSave() {
   if (!currentUser) return;
   try {
-    await fb.setDoc(fb.doc(fb.db, 'agent_todos', _profileUid()), { items: _todos, dismissedAppt: _todoDismissedAppt || [], updatedAt: Date.now() });
+    var ref = fb.doc(fb.db, 'agent_todos', _profileUid());
+    var snap = await fb.getDoc(ref);
+    var latest = snap.exists() ? (snap.data().items || []) : [];
+    var latestDismissed = snap.exists() ? (snap.data().dismissedAppt || []) : [];
+    var mine = {}; (_todos||[]).forEach(function(t){ if(t && t.id) mine[t.id] = t; });
+    // Removed on this screen: in the last copy, gone now.
+    var removed = {}; Object.keys(_todoBase).forEach(function(id){ if(!mine[id]) removed[id] = 1; });
+    // Added or changed on this screen.
+    var touched = {}; Object.keys(mine).forEach(function(id){ if(_todoBase[id] !== JSON.stringify(mine[id])) touched[id] = 1; });
+    var seen = {}, merged = [];
+    latest.forEach(function(t){
+      if(!t || !t.id || removed[t.id]) return;
+      seen[t.id] = 1;
+      merged.push(touched[t.id] ? mine[t.id] : t);
+    });
+    // New ones from this screen go first, the way they were added.
+    var fresh = (_todos||[]).filter(function(t){ return t && t.id && touched[t.id] && !seen[t.id]; });
+    merged = fresh.concat(merged);
+    var dis = (_todoDismissedAppt || []).slice();
+    latestDismissed.forEach(function(id){ if(dis.indexOf(id) === -1) dis.push(id); });
+    if (dis.length > 600) dis = dis.slice(-600);
+    _todos = merged; _todoDismissedAppt = dis;
+    await fb.setDoc(ref, { items: _todos, dismissedAppt: dis, updatedAt: Date.now() });
+    _todoMarkBase();
+    try { todoRender(); } catch(e){}
     todoUpdateBadge();
   } catch(e) { console.log('todoSave:', e.message); alert('Could not save your to-do change \u2014 check your connection and try again.'); }
 }
@@ -20704,10 +20736,10 @@ async function todoToggle(id) {
   t.done = !t.done;
   if (t.done) t.doneAt = Date.now();
   if (t.done && t.planId && typeof plnFilmedFromTodo === 'function') plnFilmedFromTodo(t);
-  var completed = _todos.filter(function(x){ return x.done; });
-  if (completed.length > 10) {
-    completed.sort(function(a,b){ return (a.doneAt||0)-(b.doneAt||0); });
-    var oldest = completed.slice(0, completed.length - 10);
+  // Checked-off items stay under Completed for 30 days, then clear out on their own.
+  var cutoff = Date.now() - 30*86400000;
+  var oldest = _todos.filter(function(x){ return x.done && x.doneAt && x.doneAt < cutoff; });
+  if (oldest.length) {
     oldest.forEach(function(x){
       if ((String(x.id).indexOf('appt-') === 0 || String(x.id).indexOf('cal-') === 0) && (_todoDismissedAppt || []).indexOf(x.id) === -1) _todoDismissedAppt.push(x.id);
       _todos = _todos.filter(function(y){ return y.id !== x.id; });
