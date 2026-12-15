@@ -2033,7 +2033,6 @@ setTimeout(function(){
        belongs at the top. Hidden entirely when empty, so an agent who never connects
        Claude never sees a shell. -->
   <div id="ad-briefing" style="display:none;"></div>
-  <div id="ad-nudges" style="display:none;"></div>
 
   <!-- MLS feeds that fell back to the manual Activate button. Hidden when there are none. -->
   <div id="ad-feed-alerts" style="display:none;"></div>
@@ -20133,7 +20132,6 @@ async function renderAgentDashboard() {
   try { loadListingSignals(); } catch(e) { console.log('listing signals err:', e.message); }
   try { loadSellerSignals(); } catch(e) { console.log('seller signals err:', e.message); }
   try { loadBriefing(); } catch(e) { console.log('briefing err:', e.message); }
-  try { loadDealNudges(); } catch(e) { console.log('deal nudges err:', e.message); }
   // Only now is there anything to navigate to — the app is signed in and loaded.
   try { runPendingGo(); } catch(e) { console.log('deep link err:', e.message); }
   // Step-update texts waiting to be sent from this phone (catches a push whose link didn't open).
@@ -38255,61 +38253,6 @@ async function loadBriefing() {
 }
 window.loadBriefing = loadBriefing;
 
-// ── Deals to move (dashboard) ──
-// The wrap can't be answered from the dashboard, so the deals that are behind on their stage are
-// listed here with their own buttons, worked out live from each deal's dates (same rule as the
-// deal card and the AI's wrap). Deals sitting at one stage for 14+ days are listed under them.
-async function loadDealNudges() {
-  var host = document.getElementById('ad-nudges');
-  if (!host || !currentUser || !isAgent) return;
-  try {
-    if (!_dealsLoaded && typeof loadDeals === 'function') await loadDeals();
-    var mine = (_deals || []).filter(function(d){ return d && d.status !== 'Closed' && dealStatusFromStep(d) !== 'Closed'; });
-    var stepName = function(d, n){
-      var sel = d.dealType === 'seller', arr = sel ? (typeof SELLER_STEPS!=='undefined'?SELLER_STEPS:[]) : (typeof TIMELINE_STEPS!=='undefined'?TIMELINE_STEPS:[]);
-      if (n === (sel ? 13 : 11)) return 'Closing Day';
-      return sel ? ((arr[n-1]&&arr[n-1].title)||('Step '+n)) : ((arr.find(function(s){ return s.id===n; })||{}).name||('Step '+n));
-    };
-    var behind = [], stuck = [];
-    mine.forEach(function(d){
-      var n = _dealNudge(d);
-      if (n) { behind.push({ d:d, n:n }); return; }
-      var v = d.lastStepUpdate, ms = (v && typeof v.toMillis === 'function') ? v.toMillis() : (typeof v === 'number' ? v : Date.parse(String(v||'')));
-      var days = isFinite(ms) && ms > 0 ? Math.floor((Date.now() - ms) / 86400000) : 0;
-      if (days >= 14 && (d.step||0) > 0) stuck.push({ d:d, days:days });
-    });
-    if (!behind.length && !stuck.length) { host.style.display = 'none'; host.innerHTML = ''; return; }
-    var label = function(d){ return partnerEsc((d.address && d.address.split(',')[0]) || d.clientName || 'Deal') + (d.address && d.clientName ? ' <span style="color:var(--text3);font-weight:400;">· ' + partnerEsc(d.clientName) + '</span>' : ''); };
-    host.style.display = 'block';
-    host.innerHTML = '<div style="background:var(--surface);border:0.5px solid var(--border);border-radius:var(--r);overflow:hidden;margin-bottom:12px;">'
-      + '<div style="padding:12px 16px;border-bottom:0.5px solid var(--border);font-size:13px;font-weight:600;">⏰ Deals to move</div>'
-      + behind.map(function(x){
-          var nm = stepName(x.d, x.n.step);
-          return '<div style="padding:10px 16px;border-bottom:0.5px solid var(--border);display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">'
-            + '<div style="min-width:0;font-size:13px;font-weight:600;">' + label(x.d) + '<div style="font-size:12px;font-weight:400;color:var(--text2);margin-top:2px;">Should be at <b>' + partnerEsc(nm) + '</b> — ' + partnerEsc(x.n.why) + '</div></div>'
-            + '<span style="display:flex;gap:6px;flex-shrink:0;">'
-            + '<button class="btn btn-sm" style="font-size:11px;" onclick="dealNudgeSkip(\'' + x.d.id + '\',' + x.n.step + ').then(loadDealNudges)">Not yet</button>'
-            + '<button class="btn btn-sm btn-g" style="font-size:11px;" onclick="setDealStep(\'' + x.d.id + '\',' + x.n.step + ').then(loadDealNudges)">Move to ' + partnerEsc(nm) + '</button>'
-            + '</span></div>';
-        }).join('')
-      + stuck.map(function(x){
-          return '<div style="padding:10px 16px;border-bottom:0.5px solid var(--border);display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">'
-            + '<div style="min-width:0;font-size:13px;font-weight:600;">' + label(x.d) + '<div style="font-size:12px;font-weight:400;color:var(--text2);margin-top:2px;">Still at ' + partnerEsc(stepName(x.d, x.d.step||0)) + ' after ' + x.days + ' days — still active, or time to move it?</div></div>'
-            + '<button class="btn btn-sm" style="font-size:11px;flex-shrink:0;" onclick="_nudgeOpenDeal(\'' + x.d.id + '\')">Open deal</button>'
-            + '</div>';
-        }).join('')
-      + '</div>';
-  } catch(e) { console.log('loadDealNudges:', e && e.message); host.style.display = 'none'; }
-}
-window.loadDealNudges = loadDealNudges;
-function _nudgeOpenDeal(id){
-  try { go('agent', document.querySelector('[data-pg=agent]')); } catch(e){}
-  setTimeout(function(){
-    try { switchAgentTab('deals'); } catch(e){}
-    setTimeout(function(){ var el = document.getElementById('deal-card-' + id); if (el) { el.scrollIntoView({ behavior:'smooth', block:'center' }); el.style.boxShadow='0 0 0 3px var(--green)'; setTimeout(function(){ el.style.boxShadow=''; }, 1800); } }, 600);
-  }, 200);
-}
-window._nudgeOpenDeal = _nudgeOpenDeal;
 
 // Dismissed per day and per device. Nothing is deleted — the briefing is still in the
 // database, it simply stops occupying the top of the dashboard once it has been read.
