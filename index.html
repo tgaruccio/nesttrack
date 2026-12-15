@@ -5619,6 +5619,7 @@ async function _firebaseInit() {
       // An update email the AI got ready (or the one its link points at) opens once the app is up.
       setTimeout(function(){ try {
         if (/sellerreport=/.test(location.hash || '')) { if (typeof _srHashOpen === 'function') _srHashOpen(); }
+        else if (/docfill=/.test(location.hash || '')) { if (typeof _docFillRun === 'function') _docFillRun(); }
         else if (typeof _stepQueueRun === 'function') _stepQueueRun();
       } catch(e){} }, 2500);
     } else {
@@ -7109,6 +7110,7 @@ function dtClosePick(){ var el=document.getElementById('dt-pick'); if(el) el.sty
 async function dtTestFill(id){ return dtOpenFillMulti([id], null); }
 
 async function dtOpenFillMulti(ids, lockDealId){
+  window._dtAiFillId = null;   // set again by _docFillRun when this fill came from the AI
   if(!window.PDFLib){ alert('PDF engine still loading — give it a second and try again.'); return; }
   var tpls=(window._dtTemplates||[]);
   var items=[];
@@ -7252,6 +7254,7 @@ async function dtFillGenerate(){
     var a=document.createElement('a'); a.href=url; a.download=fname; document.body.appendChild(a); a.click(); a.remove();
     try{ window.open(url,'_blank'); }catch(_){}
     setTimeout(function(){ URL.revokeObjectURL(url); }, 60000);
+    if(window._dtAiFillId){ _docFillDrop(window._dtAiFillId); window._dtAiFillId=null; }
   }catch(e){ alert('Generate failed: '+e.message); }
   finally{ btn.disabled=false; btn.textContent=old; }
 }
@@ -7401,6 +7404,7 @@ async function dtFillSendToLoop(){
         try{ await fb.updateDoc(_dealDoc(deal.id), { loopEmail: loop }); deal.loopEmail=loop; }catch(_){}
         try{ await logDealComm(deal.id, 'doc', base+' sent to Dotloop loop'); }catch(_){}
       }
+      if(window._dtAiFillId){ _docFillDrop(window._dtAiFillId); window._dtAiFillId=null; }
       alert('Sent to the loop ✉️  It should appear in Dotloop shortly — review and add signatures there.');
       dtCloseFill();
     } else {
@@ -50919,6 +50923,64 @@ function _srHashOpen(){
   if (typeof srOpenBuilder === 'function') srOpenBuilder(id);
 }
 window._srHashOpen = _srHashOpen;
+
+// #docfill=<id>: Doc Templates the agent talked through with their AI (draft_documents).
+// Opens the normal fill screen for that deal with the answers in; the agent checks, previews and sends.
+async function _docFillDrop(id){
+  if (!id) return;
+  try {
+    var ref = fb.doc(fb.db, 'users', currentUser.uid);
+    var me = (await fb.getDoc(ref)).data() || {};
+    var q = (Array.isArray(me.pendingDocFills) ? me.pendingDocFills : []).filter(function(x){ return x && x.id !== id; });
+    await fb.updateDoc(ref, { pendingDocFills: q });
+  } catch(e){ console.log('docfill drop:', e && e.message); }
+}
+window._docFillDrop = _docFillDrop;
+async function _docFillRun(){
+  var want = ((location.hash || '').match(/docfill=([A-Za-z0-9]+)/) || [])[1] || '';
+  if (!want) return;
+  try { history.replaceState(null, '', location.pathname + location.search); } catch(e){}
+  var toast = function(m){ if (typeof showDealToast === 'function') showDealToast(m, null, null); else alert(m); };
+  var me; try { me = (await fb.getDoc(fb.doc(fb.db, 'users', currentUser.uid))).data() || {}; } catch(e){ return; }
+  var it = (Array.isArray(me.pendingDocFills) ? me.pendingDocFills : []).find(function(x){ return x && x.id === want; });
+  if (!it) { toast('That document draft was already sent or has expired.'); return; }
+  try { if ((!_deals || !_deals.length) && typeof loadDeals === 'function') await loadDeals(); } catch(e){}
+  if (!(_deals || []).some(function(d){ return d.id === it.dealId; })) { toast('The deal for that document was not found.'); return; }
+  for (var w = 0; w < 25 && !window.PDFLib; w++) await new Promise(function(r){ setTimeout(r, 300); });
+  try { await dtEnsureTemplates(); } catch(e){ alert('Could not load templates: ' + e.message); return; }
+  await dtOpenFillMulti(it.templateIds || [], it.dealId);
+  var fill = document.getElementById('dt-fill');
+  if (!fill || fill.style.display === 'none') return;
+  var esc = function(s){ return (window.CSS && CSS.escape) ? CSS.escape(String(s)) : String(s).replace(/"/g, '\\"'); };
+  var toIso = function(v){ var m = String(v || '').match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/); return m ? m[3] + '-' + ('0' + m[1]).slice(-2) + '-' + ('0' + m[2]).slice(-2) : v; };
+  Object.keys(it.pf || {}).forEach(function(k){
+    document.querySelectorAll('.dt-fill-pf[data-bind="' + esc(k) + '"]').forEach(function(i){ i.value = i.dataset.date ? toIso(it.pf[k]) : it.pf[k]; });
+  });
+  Object.keys(it.cs || {}).forEach(function(t){
+    Object.keys(it.cs[t] || {}).forEach(function(b){
+      var i = document.querySelector('.dt-fill-cs[data-tpl="' + esc(t) + '"][data-id="' + esc(b) + '"]');
+      if (i) i.value = i.dataset.date ? toIso(it.cs[t][b]) : it.cs[t][b];
+    });
+  });
+  Object.keys(it.ck || {}).forEach(function(t){
+    Object.keys(it.ck[t] || {}).forEach(function(b){
+      var i = document.querySelector('.dt-fill-ck[data-tpl="' + esc(t) + '"][data-id="' + esc(b) + '"]');
+      if (i) i.checked = !!it.ck[t][b];
+    });
+  });
+  var loopEl = document.getElementById('dt-fill-loop');
+  if (loopEl && it.loopEmail && !loopEl.value) loopEl.value = it.loopEmail;
+  var wrap = document.getElementById('dt-fill-fields');
+  if (wrap) {
+    var ban = document.createElement('div');
+    ban.style.cssText = 'background:#FEF3C7;color:#78350F;border:1px solid #FDE68A;border-radius:8px;font-size:12.5px;line-height:1.5;padding:9px 11px;margin:0 0 12px;';
+    ban.innerHTML = '<strong>✨ Filled in by your AI.</strong> Check each field, then Preview, and Download or Send to Dotloop. Nothing has been sent yet.';
+    wrap.insertBefore(ban, wrap.firstChild);
+  }
+  window._dtAiFillId = it.id;
+}
+window._docFillRun = _docFillRun;
+window.addEventListener('hashchange', function(){ if (/docfill=/.test(location.hash || '')) _docFillRun(); });
 window.addEventListener('hashchange', function(){ if (/sellerreport=/.test(location.hash || '')) _srHashOpen(); });
 </script>
 
