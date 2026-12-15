@@ -1126,6 +1126,11 @@ setTimeout(function(){
     </div>
   </div>
 
+  <!-- An AI draft: this bar stays at the bottom of the screen until the Generate button is in view, so the next step can't be missed. -->
+  <div id="cma-draft-bar" style="display:none;position:sticky;bottom:0;z-index:5;background:#FFF7E6;border:1px solid #F5D48B;border-radius:10px;padding:10px 12px;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;box-shadow:0 -4px 16px rgba(0,0,0,.08);">
+    <span id="cma-draft-say" style="font-size:13px;color:#8A5300;min-width:0;">✨ Your AI filled in the comps. Check them, then generate the report.</span>
+    <button class="btn btn-sm" id="cma-draft-go" onclick="cmaDraftGo()" style="background:#27312c;color:#fff;border-color:#27312c;font-weight:600;flex-shrink:0;">Generate the report</button>
+  </div>
   <button class="btn" id="cma-gen-btn" onclick="cmaGenerate()" style="justify-content:center;background:#27312c;color:#fff;border-color:#27312c;font-size:14px;padding:13px;font-weight:600;">5. Generate the report</button>
   <div id="cma-gen-status" style="font-size:12px;color:var(--text3);text-align:center;"></div>
 
@@ -45522,6 +45527,7 @@ async function cmaSaveClose(){
 }
 function _cmaReset(){
   _cma = _cmaBlank();
+  try { _cmaDraftBar(false); } catch(e){}
   cmaManualToggle(false);
   ['cma-context','cma-ar-low','cma-ar-high','cma-ar-price','cma-ar-note','cma-video','cma-note','cma-email'].forEach(function(id){ var el = _cmaEl(id); if (el) el.value = ''; });
   ['cma-subj-status','cma-comps-status','cma-gen-status','cma-send-status','cma-photo-status'].forEach(function(id){ _cmaSay(id, ''); });
@@ -45731,6 +45737,7 @@ function cmaAgentRange(){
 
 // ── 5. Generate ──
 async function cmaGenerate(){
+  try { _cmaDraftBar(false); } catch(e){}
   if (_cmaReading > 0) { _cmaSay('cma-gen-status', 'Your PDFs are still being read. Generate will be ready as soon as they finish.', true); return; }
   _cma.context = String((_cmaEl('cma-context')||{}).value||'').trim();
   var inc = _cma.comps.filter(function(c){ return c.include !== false; });
@@ -45883,13 +45890,18 @@ async function cmaLoadList(){
     var list = (out && out.reports) || [], e = _cmaEsc;
     if (!list.length) { box.innerHTML = 'None yet. Reports are saved here when you generate them.'; return; }
     box.innerHTML = list.map(function(r){
+      // An AI draft isn't a report yet: one button to finish it, and no View until it's generated.
+      var acts = r.draft
+        ? '<button class="btn btn-sm btn-g" onclick="cmaLoad(\''+e(r.id)+'\', true)" style="font-weight:600;">Finish &amp; generate →</button>'
+        : '<button class="btn btn-sm" onclick="cmaLoad(\''+e(r.id)+'\')">Open</button><a class="btn btn-sm" href="'+e(r.url)+'" target="_blank" rel="noopener">View</a>';
       return '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--border);">'
-        + '<div style="min-width:0;"><div style="font-weight:600;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">'+e(r.address || 'Untitled')+(_cma && _cma.id === r.id ? ' <span style="font-size:11px;font-weight:600;color:#657666;">· open now</span>' : '')+'</div><div style="font-size:11px;">'+e(r.updatedAt ? new Date(r.updatedAt).toLocaleDateString() : '')+'</div></div>'
-        + '<div style="display:flex;gap:6px;flex-shrink:0;"><button class="btn btn-sm" onclick="cmaLoad(\''+e(r.id)+'\')">Open</button><a class="btn btn-sm" href="'+e(r.url)+'" target="_blank" rel="noopener">View</a><button class="btn btn-sm" onclick="cmaDelete(\''+e(r.id)+'\')">✕</button></div></div>';
+        + '<div style="min-width:0;"><div style="font-weight:600;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">'+e(r.address || 'Untitled')+(_cma && _cma.id === r.id ? ' <span style="font-size:11px;font-weight:600;color:#657666;">· open now</span>' : '')+'</div>'
+        + '<div style="font-size:11px;">'+(r.draft ? '<span style="display:inline-block;background:#FFF3D6;color:#8A5300;border:1px solid #F5D48B;border-radius:999px;padding:0 7px;font-weight:600;margin-right:6px;">✨ Draft from your AI</span>' : '')+e(r.updatedAt ? new Date(r.updatedAt).toLocaleDateString() : '')+'</div></div>'
+        + '<div style="display:flex;gap:6px;flex-shrink:0;">'+acts+'<button class="btn btn-sm" onclick="cmaDelete(\''+e(r.id)+'\')">✕</button></div></div>';
     }).join('');
   } catch(e) { box.textContent = (e && e.message) || 'Your CMAs could not be loaded.'; }
 }
-async function cmaLoad(id){
+async function cmaLoad(id, draft){
   try {
     var out = await _socialApi('/api/v1/cma/get?id=' + encodeURIComponent(id));
     var d = {}; try { d = JSON.parse(out.data || '{}'); } catch(e){}
@@ -45898,10 +45910,29 @@ async function cmaLoad(id){
     cmaManualToggle(false);
     _cmaDrawAll();
     if (_cma.aiDraft) _cmaSay('cma-gen-status', _cma.write ? 'Drafted by your AI. Check the comps and wording, then Save or Send — the link shows the report once it\'s saved here.' : 'Drafted by your AI. Check the comps, then press Generate.');
+    _cmaDraftBar(!!draft);
     cmaLoadList();
     window.scrollTo(0, 0);
   } catch(e) { if (typeof showToast === 'function') showToast((e && e.message) || 'That report could not be opened.'); }
 }
+// The bar for an AI draft that hasn't been generated: says what's next and does it.
+function _cmaDraftBar(on){
+  var bar = _cmaEl('cma-draft-bar'), say = _cmaEl('cma-draft-say'), go = _cmaEl('cma-draft-go'), gb = _cmaEl('cma-gen-btn');
+  if (!bar) return;
+  bar.style.display = on ? 'flex' : 'none';
+  if (gb) gb.style.boxShadow = on ? '0 0 0 3px #F5B83D' : '';
+  if (!on) return;
+  var written = !!(_cma && _cma.write);
+  if (say) say.textContent = written ? '✨ Your AI drafted this report. Check the comps, then save it so the report link works.' : '✨ Your AI filled in the comps. Check them, then generate the report.';
+  if (go) go.textContent = written ? 'Go to Save & Send' : 'Generate the report';
+}
+function cmaDraftGo(){
+  var written = !!(_cma && _cma.write);
+  _cmaDraftBar(false);
+  if (!written) { cmaGenerate(); return; }
+  var r = _cmaEl('cma-result'); if (r) r.scrollIntoView({ behavior:'smooth', block:'start' });
+}
+window.cmaDraftGo = cmaDraftGo;
 async function cmaDelete(id){
   if (!confirm('Delete this CMA? Its link will stop working.')) return;
   try {
