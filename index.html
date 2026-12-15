@@ -5617,7 +5617,10 @@ async function _firebaseInit() {
       // its server clear no-ops; do it here now that we have the uid.
       try { clearAppBadge(); } catch(e){}
       // An update email the AI got ready (or the one its link points at) opens once the app is up.
-      setTimeout(function(){ try { if (typeof _stepQueueRun === 'function') _stepQueueRun(); } catch(e){} }, 2500);
+      setTimeout(function(){ try {
+        if (/sellerreport=/.test(location.hash || '')) { if (typeof _srHashOpen === 'function') _srHashOpen(); }
+        else if (typeof _stepQueueRun === 'function') _stepQueueRun();
+      } catch(e){} }, 2500);
     } else {
       window._isAuthed = false;
       window._authInProgress = false;
@@ -30912,7 +30915,9 @@ function renderSellerReports() {
       return '<div class="card" style="margin-bottom:12px;">'
         + '<div style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap;">'
         + '<div>'
-        + '<div style="font-size:15px;font-weight:600;margin-bottom:2px;">' + partnerEsc(l.address||'Listing') + '</div>'
+        + '<div style="font-size:15px;font-weight:600;margin-bottom:2px;">' + partnerEsc(l.address||'Listing')
+          + ((l.aiReportDraft && l.aiReportDraft.at && !l.aiReportDraft.appliedAt) ? ' <span style="font-size:10.5px;font-weight:700;background:#FEF3C7;color:#92400E;border:1px solid #FDE68A;border-radius:10px;padding:2px 8px;vertical-align:middle;">✨ Draft from your AI</span>' : '')
+          + '</div>'
         + '<div style="font-size:12px;color:var(--text3);">DOM: ' + dom + ' days &nbsp;·&nbsp; Showings: ' + showings.length + ' &nbsp;·&nbsp; Last report: ' + lastReport + '</div>'
         + '</div>'
         + '<div style="display:flex;gap:8px;flex-shrink:0;">'
@@ -32721,8 +32726,17 @@ function loadShowingTimeFeed() {
 var _srCurrent = {}; // current report state
 
 function srOpenBuilder(listingId) {
-  var l = _srListings.find(function(x){ return x.id===listingId; });
-  if (!l) return;
+  var l = (_srListings || []).find(function(x){ return x.id===listingId; });
+  if (!l) {
+    // Opened from a link (the AI's draft) before Seller Reports has loaded.
+    fb.getDoc(fb.doc(fb.db,'offer_listings',listingId)).then(function(snap){
+      if (!snap.exists()) { if (typeof showDealToast === 'function') showDealToast('That listing was not found.', null, null); return; }
+      var x = {id:snap.id,...snap.data()};
+      if (x.agentId && userProfile && userProfile.agentId && x.agentId !== userProfile.agentId) return;
+      srOpenBuilderWithListing(listingId, x);
+    }).catch(function(){});
+    return;
+  }
 
   // Reload listing from Firestore to get latest portalLinks
   fb.getDoc(fb.doc(fb.db,'offer_listings',listingId)).then(function(snap){
@@ -33056,6 +33070,8 @@ function srOpenBuilderWithListing(listingId, l) {
     + '</div>'
     // Carry-forward notice (filled by srPrefillFromLastReport)
     + '<div id="sr-carry-banner" style="display:none;background:#FAEEDA;color:#633806;font-size:11.5px;padding:8px 16px;border-bottom:1px solid var(--border);flex-shrink:0;"></div>'
+    // Filled by _srApplyAiDraft when the agent's AI saved this week's report
+    + '<div id="sr-ai-banner" style="display:none;background:#FEF3C7;color:#78350F;font-size:12px;line-height:1.5;padding:9px 16px;border-bottom:1px solid #FDE68A;flex-shrink:0;"></div>'
     // Tab content
     + '<div id="sr-tab-content" style="flex:1;overflow-y:auto;padding:16px;-webkit-overflow-scrolling:touch;"></div>'
     // Bottom bar
@@ -33067,9 +33083,117 @@ function srOpenBuilderWithListing(listingId, l) {
   document.body.appendChild(overlay);
   srSwitchTab('showings');
   srStartAutosave();
-  srPrefillFromLastReport(listingId, l);
+  // The AI's draft goes on after last week's carry-forward, so its comps and plans are not overwritten.
+  Promise.resolve(srPrefillFromLastReport(listingId, l)).catch(function(){}).then(function(){ _srApplyAiDraft(listingId, l); });
 }
 window.srOpenBuilderWithListing = srOpenBuilderWithListing;
+
+// The agent's own AI (through the NestTrack connector) can fill this week's report and save it on
+// the listing as aiReportDraft. It is merged in once, then marked applied; the local draft keeps it after that.
+function _srApplyAiDraft(listingId, l) {
+  var d = l && l.aiReportDraft;
+  var c = _srCurrent;
+  if (!d || !d.at || d.appliedAt || !c || c.listingId !== listingId) return;
+  if (!document.getElementById('sr-builder-overlay')) return;
+  var norm = function(s){ return String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim(); };
+
+  // Online: running totals per site. Links were saved onto the listing by the AI already.
+  Object.keys(d.online || {}).forEach(function(k){
+    var o = d.online[k] || {}, row = c.onlineActivity[k];
+    if (!row) return;
+    if (Number(o.views) > 0) row.views = Number(o.views);
+    if (k !== 'social' && Number(o.saves) > 0) row.saves = Number(o.saves);
+  });
+  var pl = l.portalLinks || {};
+  ['zillow','realtor','redfin','homes','social'].forEach(function(k){ if (pl[k] && c.onlineActivity[k] && !c.onlineActivity[k].url) c.onlineActivity[k].url = pl[k]; });
+
+  // Showings: matched to ones already listed by date (and agent where both have one), else added.
+  var added = 0;
+  (d.showings || []).forEach(function(s){
+    if (!s) return;
+    var a = norm(s.agent), last = a.split(' ').pop();
+    var hit = (c.showings || []).find(function(x){
+      if (x._aiHit || (x.date || '') !== (s.date || '')) return false;
+      var b = norm(x.agent);
+      return !a || !b || b.indexOf(last) !== -1 || a.indexOf(b.split(' ').pop()) !== -1;
+    });
+    if (hit) { hit._aiHit = true; if (s.feedback && !hit.feedback) hit.feedback = s.feedback; if (!hit.agent && s.agent) hit.agent = s.agent; return; }
+    c.showings.push({ date: s.date || '', agent: s.agent || '', feedback: s.feedback || '', keep: true, _aiHit: true });
+    added++;
+  });
+  (c.showings || []).forEach(function(x){ delete x._aiHit; });
+  if (Number(d.showingCount) > 0) c.quickShowingCount = Number(d.showingCount);
+  if (Number(d.showingTotal) > 0) c.quickTotalShowings = Number(d.showingTotal);
+  if (d.reverseProspecting != null) c.reverseProspecting = Number(d.reverseProspecting) || 0;
+
+  // Comps: appended, skipping any already listed.
+  var seen = {};
+  (c.compsActive || []).concat(c.compsSold || []).forEach(function(x){ seen[_addrKey(x.address)] = true; });
+  var addComps = function(list, key){
+    (list || []).forEach(function(x){
+      var k = _addrKey(x.address);
+      if (!x.address || (k && seen[k])) return;
+      if (k) seen[k] = true;
+      c[key] = (c[key] || []).concat([{ address: x.address, url: x.url || '', price: x.price || '', sqft: x.sqft || '', beds: x.beds || '', condition: '', notes: x.notes || '' }]);
+    });
+  };
+  addComps(d.compsActive, 'compsActive');
+  addComps(d.compsSold, 'compsSold');
+
+  // Next week: lines that match the list are ticked; the rest go in "Add your own".
+  var extraNw = [];
+  (d.nextWeek || []).forEach(function(line){
+    var n = norm(line);
+    var m = SR_NEXT_WEEK.find(function(it){ var t = norm(it); return t === n || n.indexOf(t) === 0 || t.indexOf(n) === 0; });
+    if (m) c.nextWeek[m] = true; else extraNw.push(line);
+  });
+  if (extraNw.length) {
+    var cur = String(c.customNextWeek || '').trim();
+    var fresh = extraNw.filter(function(x){ return cur.toLowerCase().indexOf(String(x).toLowerCase()) === -1; });
+    if (fresh.length) c.customNextWeek = (cur ? cur + '\n' : '') + fresh.join('\n');
+  }
+
+  // This week's work: matched to the activity list, the rest added under the closest heading.
+  (d.activity || []).forEach(function(line){
+    var n = norm(line), done = false;
+    Object.keys(SR_ACTIVITY).forEach(function(cat){
+      if (done) return;
+      SR_ACTIVITY[cat].forEach(function(it){ if (!done && norm(it) === n) { c.checkedItems[cat + '::' + it] = true; done = true; } });
+    });
+    if (done) return;
+    var cat = /showing|open house/.test(n) ? 'Showing Activity'
+            : /agent|broker/.test(n) ? 'Agent Outreach'
+            : /buyer|lead|inquir/.test(n) ? 'Buyer Lead Follow Up'
+            : /price|pricing|comp|market/.test(n) ? 'Pricing & Market Analysis'
+            : /offer|counter|negotiat/.test(n) ? 'Negotiation & Offers'
+            : 'Marketing & Exposure';
+    var was = String(c.customItems[cat] || '').trim();
+    if (was.toLowerCase().indexOf(String(line).toLowerCase()) === -1) c.customItems[cat] = was ? was + '; ' + line : line;
+  });
+
+  // The write-up. The agent's own call on where things stand.
+  if (d.feedbackSummary) c.feedbackSummary = d.feedbackSummary;
+  if (d.verdict && SR_VERDICTS[d.verdict]) c.verdictStatus = d.verdict;
+  if (d.meaning) { c.verdictMeaning = d.meaning; c.verdictEdited = true; c.meaningSource = 'ai'; }
+  if (d.consider) { c.verdictConsider = d.consider; c.verdictEdited = true; c.meaningSource = 'ai'; }
+  if (d.personalNote) c.personalNote = d.personalNote;
+  if (d.notes) c.aiNotes = (c.aiNotes ? c.aiNotes + '\n' : '') + d.notes;
+
+  _srRerender(c._activeTab || 'showings');
+  var ban = document.getElementById('sr-ai-banner');
+  if (ban) {
+    var noRp = (d.reverseProspecting == null);
+    ban.innerHTML = '<strong>✨ Your AI filled in this week’s report.</strong> Look over each page, then press Preview and Send. Nothing has gone to your seller yet.'
+      + (added ? ' ' + added + ' showing' + (added === 1 ? '' : 's') + ' added from the ShowingTime report.' : '')
+      + (noRp ? '<br>Reverse prospecting: paste your MLS list on the Showings page before you send.' : '');
+    ban.style.display = 'block';
+  }
+  try { srSaveDraft(true); } catch(e){}
+  // Applied once; reopening uses the saved draft from here on.
+  try { fb.updateDoc(fb.doc(fb.db,'offer_listings',listingId), { 'aiReportDraft.appliedAt': Date.now() }); } catch(e){}
+  if (l) l.aiReportDraft = Object.assign({}, d, { appliedAt: Date.now() });
+}
+window._srApplyAiDraft = _srApplyAiDraft;
 
 // Prefill this week's report from the last one sent for this listing, so week 2
 // onward is editing deltas instead of rebuilding from a blank slate. One-time
@@ -34813,6 +34937,7 @@ async function srSendReport() {
 
       await fb.updateDoc(fb.doc(fb.db,'offer_listings',_srCurrent.listingId), {
         lastReportDate: new Date().toISOString().split('T')[0],
+        aiReportDraft: null,   // this week's AI draft has been sent
         portalLinks: {
           zillow: (_srCurrent.onlineActivity&&_srCurrent.onlineActivity.zillow&&_srCurrent.onlineActivity.zillow.url)||'',
           realtor: (_srCurrent.onlineActivity&&_srCurrent.onlineActivity.realtor&&_srCurrent.onlineActivity.realtor.url)||'',
@@ -50734,6 +50859,17 @@ async function _stepQueueRun(){
 }
 window._stepQueueRun = _stepQueueRun;
 window.addEventListener('hashchange', function(){ if (/stepemail=/.test(location.hash || '')) _stepQueueRun(); });
+
+// #sellerreport=<listingId>: the link the AI gives after saving this week's seller report.
+function _srHashOpen(){
+  var id = ((location.hash || '').match(/sellerreport=([A-Za-z0-9_-]+)/) || [])[1] || '';
+  if (!id) return;
+  try { history.replaceState(null, '', location.pathname + location.search); } catch(e){}
+  if (document.getElementById('sr-builder-overlay')) return;
+  if (typeof srOpenBuilder === 'function') srOpenBuilder(id);
+}
+window._srHashOpen = _srHashOpen;
+window.addEventListener('hashchange', function(){ if (/sellerreport=/.test(location.hash || '')) _srHashOpen(); });
 </script>
 
 <!-- PUBLIC OFFER SUBMISSION PAGE — lives outside #app -->
