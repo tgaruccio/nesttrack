@@ -41928,17 +41928,20 @@ async function _socAdSave(body){
 }
 // The rule for one Instagram post on Live: by its Instagram id, or by the NestTrack post it came from.
 function _socAdRuleFor(a, p){
-  var rules=_socAd.rules||[];
-  // The one that is on (and was saved last) is the one that answers, so that is the one shown.
-  if(p.postId) return rules.filter(function(r){ return r.postId===p.postId; })
-    .sort(function(a,b){ return (b.on?1:0)-(a.on?1:0) || Number(b.updatedAt||0)-Number(a.updatedAt||0); })[0] || null;
-  var hit=rules.filter(function(r){ return (r.mediaId && r.mediaId===p.id) || (r.mediaIds||[]).indexOf(p.id)!==-1; })[0];
-  if(hit) return hit;
-  return rules.filter(function(r){
+  // The one that is on (and was saved last) is the one that answers, so that is the one shown,
+  // whichever way the post is matched.
+  var rules=(_socAd.rules||[]).slice().sort(function(x,y){ return (y.on?1:0)-(x.on?1:0) || Number(y.updatedAt||0)-Number(x.updatedAt||0); });
+  if(p.postId) return rules.filter(function(r){ return r.postId===p.postId; })[0] || null;
+  // A NestTrack post: every auto-DM on it, so an older one that learned this post's id first can't hide the one that answers.
+  var viaPost=rules.filter(function(r){
     if(!r.postId) return false;
     var sp=(_soc.posts||[]).filter(function(x){ return x.id===r.postId; })[0];
     return sp && (sp.channels||[]).some(function(c){ return c.id===a.id && c.postId===p.id; });
-  })[0] || null;
+  });
+  var byId=rules.filter(function(r){ return (r.mediaId && r.mediaId===p.id) || (r.mediaIds||[]).indexOf(p.id)!==-1; });
+  var all=byId.concat(viaPost.filter(function(r){ return byId.indexOf(r)===-1; }));
+  all.sort(function(x,y){ return (y.on?1:0)-(x.on?1:0) || Number(y.updatedAt||0)-Number(x.updatedAt||0); });
+  return all[0] || null;
 }
 function _socAdBtn(a, p){
   if(a.type!=='instagram' && a.type!=='facebook') return '';
