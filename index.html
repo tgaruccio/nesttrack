@@ -41929,7 +41929,9 @@ async function _socAdSave(body){
 // The rule for one Instagram post on Live: by its Instagram id, or by the NestTrack post it came from.
 function _socAdRuleFor(a, p){
   var rules=_socAd.rules||[];
-  if(p.postId) return rules.filter(function(r){ return r.postId===p.postId; })[0] || null;
+  // The one that is on (and was saved last) is the one that answers, so that is the one shown.
+  if(p.postId) return rules.filter(function(r){ return r.postId===p.postId; })
+    .sort(function(a,b){ return (b.on?1:0)-(a.on?1:0) || Number(b.updatedAt||0)-Number(a.updatedAt||0); })[0] || null;
   var hit=rules.filter(function(r){ return (r.mediaId && r.mediaId===p.id) || (r.mediaIds||[]).indexOf(p.id)!==-1; })[0];
   if(hit) return hit;
   return rules.filter(function(r){
@@ -41998,6 +42000,8 @@ function _socAdPagesLoad(){
     Object.keys(_socAd.draft||{}).forEach(function(pre){ _socAdRedrawForm(pre); });
   })();
 }
+function _socAdFit(el){ if(!el) return; el.style.height='0px'; el.style.height=Math.max(18, el.scrollHeight)+'px'; }
+window._socAdFit=_socAdFit;
 // The link attached to your last message, shown like a link in a DM. "Change" opens the list.
 function _socAdLinkCard(pre, d){
   _socAdPagesLoad();
@@ -42067,7 +42071,9 @@ function _socAdForm(pre, r){
   var them=function(t){ return '<div style="display:flex;justify-content:flex-end;margin:6px 0;"><div style="max-width:72%;background:#0A84FF;color:#fff;border-radius:18px 18px 4px 18px;padding:7px 12px;font-size:13px;line-height:1.35;">'+t+'</div></div>'; };
   var mine=function(inner, tools){ return '<div style="display:flex;justify-content:flex-start;margin:6px 0;"><div style="max-width:82%;width:82%;">'
       +'<div style="background:#E9E9EB;color:#111;border-radius:18px 18px 18px 4px;padding:7px 12px;">'+inner+'</div>'+(tools||'')+'</div></div>'; };
-  var ta=function(id, val, ph){ var rows=Math.max(1, Math.ceil(String(val||'').length/42)); return '<textarea id="'+pre+'-'+id+'" rows="'+rows+'" placeholder="'+(ph||'')+'" oninput="socAdF(\''+pre+'\');this.style.height=\'auto\';this.style.height=this.scrollHeight+\'px\';" style="width:100%;box-sizing:border-box;border:none;background:transparent;resize:none;font:inherit;font-size:13px;line-height:1.35;color:#111;padding:0;outline:none;">'+partnerEsc(val||'')+'</textarea>'; };
+  // Each bubble is just as tall as its words and grows as you type (sized once it is on screen).
+  var ta=function(id, val, ph){ return '<textarea data-adta="1" id="'+pre+'-'+id+'" rows="1" placeholder="'+(ph||'')+'" oninput="socAdF(\''+pre+'\');_socAdFit(this);" style="display:block;width:100%;min-height:0;max-height:none;height:18px;box-sizing:border-box;border:none;border-radius:0;background:transparent;resize:none;overflow:hidden;font:inherit;font-size:'+((typeof _ntMobile!=='undefined'&&_ntMobile)?16:13)+'px;line-height:1.35;color:#111;padding:0;margin:0;outline:none;box-shadow:none;">'+partnerEsc(val||'')+'</textarea>'; };
+  setTimeout(function(){ document.querySelectorAll('textarea[data-adta]').forEach(_socAdFit); }, 0);
   var trig=d.mode==='word' && d.word ? 'Comments “'+partnerEsc(d.word)+'”' : 'Comments on your post';
   h+='<div style="'+lab+'">The conversation</div>'
     +'<div style="background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:10px 12px;">'
@@ -42081,7 +42087,7 @@ function _socAdForm(pre, r){
     var small='border:none;background:none;cursor:pointer;font-size:12px;color:var(--text3);padding:2px 5px;';
     h+= d.steps.map(function(s, i){
           var tools='<div style="display:flex;gap:4px;align-items:center;margin:3px 0 0 6px;flex-wrap:wrap;">'
-            +'<select id="'+pre+'-st-'+i+'" onchange="socAdStepType(\''+pre+'\','+i+')" style="font-size:11px;padding:1px 2px;border:1px solid var(--border);border-radius:6px;background:var(--surface);color:var(--text2);">'
+            +'<select id="'+pre+'-st-'+i+'" onchange="socAdStepType(\''+pre+'\','+i+')" style="width:auto;min-width:0;display:inline-block;flex:0 0 auto;height:auto;font-size:11px;padding:1px 4px;border:1px solid var(--border);border-radius:6px;background:var(--surface);color:var(--text2);">'
               +TYPES.map(function(t){ return '<option value="'+t[0]+'"'+(s.type===t[0]?' selected':'')+'>'+t[1]+'</option>'; }).join('')+'</select>'
             +'<button title="Move up" onclick="socAdStep(\''+pre+'\','+i+',\'up\')"'+(i===0?' disabled':'')+' style="'+small+(i===0?'opacity:.3;':'')+'">↑</button>'
             +'<button title="Move down" onclick="socAdStep(\''+pre+'\','+i+',\'down\')"'+(i===d.steps.length-1?' disabled':'')+' style="'+small+(i===d.steps.length-1?'opacity:.3;':'')+'">↓</button>'
@@ -42093,8 +42099,9 @@ function _socAdForm(pre, r){
             out+='<div style="display:flex;justify-content:flex-end;gap:6px;margin:6px 0;">'
               +'<span style="background:#0A84FF;color:#fff;border-radius:16px;padding:5px 14px;font-size:13px;">Yes</span>'
               +'<span style="background:#fff;color:#0A84FF;border:1.5px solid #0A84FF;border-radius:16px;padding:4px 13px;font-size:13px;">No</span></div>'
-              +'<div style="font-size:11px;color:var(--text3);margin:2px 0 0 6px;">If they say No, this ends it:</div>'
+              +'<div style="font-size:11px;color:var(--text3);margin:2px 0 0 6px;">If they tap No, you reply with this and stop:</div>'
               +mine(ta('no', d.noMsg, 'No problem! Reach out anytime.'))
+              +'<div style="font-size:11px;color:var(--text3);margin:4px 0 0;text-align:right;">If they tap Yes, it keeps going:</div>'
               +them('Yes 👍');
           } else out+=them(partnerEsc(EX[s.type]||'Their answer'));
           return out;
