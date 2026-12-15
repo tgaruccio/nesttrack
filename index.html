@@ -41998,6 +41998,22 @@ function _socAdPagesLoad(){
     Object.keys(_socAd.draft||{}).forEach(function(pre){ _socAdRedrawForm(pre); });
   })();
 }
+// The link attached to your last message, shown like a link in a DM. "Change" opens the list.
+function _socAdLinkCard(pre, d){
+  _socAdPagesLoad();
+  _socAd.lopen=_socAd.lopen||{};
+  var pages=_socAd.pages||[], hit=pages.find(function(p){ return p.url===d.link; });
+  var name=hit ? hit.name : (d.link ? d.link.replace(/^https?:\/\//,'').split('?')[0] : '');
+  var open=!!_socAd.lopen[pre] || !d.link || !!d.paste;
+  var card='<div onclick="socAdLopen(\''+pre+'\')" style="margin-top:7px;cursor:pointer;display:flex;align-items:center;gap:8px;background:#fff;border:1px solid #D1D1D6;border-radius:10px;padding:7px 9px;">'
+    +'<span style="font-size:15px;">🔗</span><span style="flex:1;min-width:0;font-size:12.5px;font-weight:600;color:#111;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">'+(name?partnerEsc(name):'Pick the link they get')+'</span>'
+    +'<span style="font-size:12px;color:#0A84FF;font-weight:600;">'+(open?'Done':'Change')+'</span></div>';
+  return card+(open?'<div style="margin-top:6px;">'+_socAdLinkPick(pre, d)+'</div>':'');
+}
+function socAdLopen(pre){ socAdF(pre); _socAd.lopen=_socAd.lopen||{}; var d=_socAd.draft&&_socAd.draft[pre];
+  var isOpen=!!_socAd.lopen[pre] || !(d&&d.link) || !!(d&&d.paste);
+  _socAd.lopen[pre]=!isOpen; if(isOpen && d && d.link) d.paste=false; _socAdRedrawForm(pre); }
+window.socAdLopen=socAdLopen;
 // A short list to click: landing pages, sign-up pages, then "Listings", which opens to show them.
 function _socAdLinkPick(pre, d){
   _socAdPagesLoad();
@@ -42028,7 +42044,7 @@ function socAdPick(pre, i){
   var d=_socAd.draft && _socAd.draft[pre]; if(!d) return;
   socAdF(pre);
   if(i<0){ d.paste=true; if((_socAd.pages||[]).some(function(p){ return p.url===d.link; })) d.link=''; }
-  else { var p=(_socAd.opts[pre]||[])[i]; if(p){ d.paste=false; d.link=p.url; } }
+  else { var p=(_socAd.opts[pre]||[])[i]; if(p){ d.paste=false; d.link=p.url; if(_socAd.lopen) _socAd.lopen[pre]=false; } }
   _socAdRedrawForm(pre);
 }
 function socAdLexp(pre){ socAdF(pre); _socAd.lexp[pre]=!_socAd.lexp[pre]; _socAdRedrawForm(pre); }
@@ -42043,32 +42059,49 @@ function _socAdForm(pre, r){
     +'<div style="display:flex;gap:8px;flex-wrap:wrap;">'+card('link','Send a link','They get your landing page or link right away.')+card('ask','Ask a few questions first','Get their email, phone, name or address, then send the link.')+'</div>'
     +'<div style="'+lab+'">Who gets it</div>'
     +'<div style="display:flex;gap:14px;flex-wrap:wrap;align-items:center;font-size:12.5px;">'
-      +'<label style="display:flex;gap:5px;align-items:center;"><input type="radio" name="'+pre+'-mode" value="any"'+(d.mode==='any'?' checked':'')+' onchange="socAdF(\''+pre+'\')"/> Anyone who comments</label>'
-      +'<label style="display:flex;gap:5px;align-items:center;"><input type="radio" name="'+pre+'-mode" value="word"'+(d.mode==='word'?' checked':'')+' onchange="socAdF(\''+pre+'\')"/> Only if they comment</label>'
-      +'<input id="'+pre+'-word" placeholder="house" value="'+partnerEsc(d.word)+'" oninput="socAdF(\''+pre+'\')" style="width:100px;padding:4px 8px;font-size:12.5px;"/></div>';
+      +'<label style="display:flex;gap:5px;align-items:center;"><input type="radio" name="'+pre+'-mode" value="any"'+(d.mode==='any'?' checked':'')+' onchange="socAdF(\''+pre+'\',1)"/> Anyone who comments</label>'
+      +'<label style="display:flex;gap:5px;align-items:center;"><input type="radio" name="'+pre+'-mode" value="word"'+(d.mode==='word'?' checked':'')+' onchange="socAdF(\''+pre+'\',1)"/> Only if they comment</label>'
+      +'<input id="'+pre+'-word" placeholder="house" value="'+partnerEsc(d.word)+'" oninput="socAdF(\''+pre+'\')" onchange="socAdF(\''+pre+'\',1)" style="width:100px;padding:4px 8px;font-size:12.5px;"/></div>';
+  // The conversation as the person who commented sees it on their phone: your messages on the
+  // left in grey, theirs on the right in blue. Your bubbles are edited right where they sit.
+  var them=function(t){ return '<div style="display:flex;justify-content:flex-end;margin:6px 0;"><div style="max-width:72%;background:#0A84FF;color:#fff;border-radius:18px 18px 4px 18px;padding:7px 12px;font-size:13px;line-height:1.35;">'+t+'</div></div>'; };
+  var mine=function(inner, tools){ return '<div style="display:flex;justify-content:flex-start;margin:6px 0;"><div style="max-width:82%;width:82%;">'
+      +'<div style="background:#E9E9EB;color:#111;border-radius:18px 18px 18px 4px;padding:7px 12px;">'+inner+'</div>'+(tools||'')+'</div></div>'; };
+  var ta=function(id, val, ph){ var rows=Math.max(1, Math.ceil(String(val||'').length/42)); return '<textarea id="'+pre+'-'+id+'" rows="'+rows+'" placeholder="'+(ph||'')+'" oninput="socAdF(\''+pre+'\');this.style.height=\'auto\';this.style.height=this.scrollHeight+\'px\';" style="width:100%;box-sizing:border-box;border:none;background:transparent;resize:none;font:inherit;font-size:13px;line-height:1.35;color:#111;padding:0;outline:none;">'+partnerEsc(val||'')+'</textarea>'; };
+  var trig=d.mode==='word' && d.word ? 'Comments “'+partnerEsc(d.word)+'”' : 'Comments on your post';
+  h+='<div style="'+lab+'">The conversation</div>'
+    +'<div style="background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:10px 12px;">'
+    +them('💬 '+trig);
   if(d.flow==='link'){
-    h+='<div style="'+lab+'">The link they get</div>'+_socAdLinkPick(pre, d)
-      +'<div style="'+lab+'">The DM</div><textarea id="'+pre+'-msg" rows="2" oninput="socAdF(\''+pre+'\')" style="width:100%;box-sizing:border-box;border:1px solid var(--border);border-radius:8px;padding:8px 10px;font:inherit;font-size:13px;background:var(--surface);color:var(--text);">'+partnerEsc(d.message)+'</textarea>'
-      +'<div style="font-size:11px;color:var(--text3);">{link} becomes your link. Anyone who fills out the landing page comes into your CRM like any other lead.</div>';
+    h+=mine(ta('msg', d.message, 'Here you go! 👉 {link}')+_socAdLinkCard(pre, d))
+      +'</div><div style="font-size:11px;color:var(--text3);margin-top:4px;">Tap your grey message to change it. {link} becomes your link. Anyone who fills out the landing page comes into your CRM like any other lead.</div>';
   } else {
     var TYPES=[['email','Email'],['phone','Phone'],['name','Name'],['address','Home address'],['yesno','Yes or no'],['custom','Anything else']];
-    h+='<div style="'+lab+'">The questions, in order</div>'
-      + d.steps.map(function(s, i){
-          return '<div style="display:flex;gap:6px;align-items:center;margin-bottom:6px;">'
-            +'<span style="font-size:11px;font-weight:700;color:var(--text3);width:14px;">'+(i+1)+'</span>'
-            +'<select id="'+pre+'-st-'+i+'" onchange="socAdStepType(\''+pre+'\','+i+')" style="width:112px;font-size:12px;padding:5px 4px;flex-shrink:0;">'
+    var EX={ email:'jane@email.com', phone:'(440) 555-0123', name:'Jane', address:'123 Main St', custom:'Their answer' };
+    var small='border:none;background:none;cursor:pointer;font-size:12px;color:var(--text3);padding:2px 5px;';
+    h+= d.steps.map(function(s, i){
+          var tools='<div style="display:flex;gap:4px;align-items:center;margin:3px 0 0 6px;flex-wrap:wrap;">'
+            +'<select id="'+pre+'-st-'+i+'" onchange="socAdStepType(\''+pre+'\','+i+')" style="font-size:11px;padding:1px 2px;border:1px solid var(--border);border-radius:6px;background:var(--surface);color:var(--text2);">'
               +TYPES.map(function(t){ return '<option value="'+t[0]+'"'+(s.type===t[0]?' selected':'')+'>'+t[1]+'</option>'; }).join('')+'</select>'
-            +'<input id="'+pre+'-sx-'+i+'" value="'+partnerEsc(s.text)+'" oninput="socAdF(\''+pre+'\')" style="flex:1;min-width:0;font-size:12.5px;padding:6px 8px;"/>'
-            +'<button class="soc-cm-l" title="Move up" onclick="socAdStep(\''+pre+'\','+i+',\'up\')"'+(i===0?' disabled style="opacity:.3"':'')+'>↑</button>'
-            +'<button class="soc-cm-l" title="Move down" onclick="socAdStep(\''+pre+'\','+i+',\'down\')"'+(i===d.steps.length-1?' disabled style="opacity:.3"':'')+'>↓</button>'
-            +'<button class="soc-cm-l" title="Remove" onclick="socAdStep(\''+pre+'\','+i+',\'del\')" style="color:#B91C1C;">✕</button></div>';
+            +'<button title="Move up" onclick="socAdStep(\''+pre+'\','+i+',\'up\')"'+(i===0?' disabled':'')+' style="'+small+(i===0?'opacity:.3;':'')+'">↑</button>'
+            +'<button title="Move down" onclick="socAdStep(\''+pre+'\','+i+',\'down\')"'+(i===d.steps.length-1?' disabled':'')+' style="'+small+(i===d.steps.length-1?'opacity:.3;':'')+'">↓</button>'
+            +'<button title="Remove" onclick="socAdStep(\''+pre+'\','+i+',\'del\')" style="'+small+'color:#B91C1C;">✕</button></div>';
+          var out=mine(ta('sx-'+i, s.text, 'Type your question'), tools);
+          var firstYn = s.type==='yesno' && d.steps.findIndex(function(x){ return x.type==='yesno'; })===i;
+          if(s.type==='yesno' && !firstYn){ out+=them('Yes 👍'); }
+          else if(s.type==='yesno'){
+            out+='<div style="display:flex;justify-content:flex-end;gap:6px;margin:6px 0;">'
+              +'<span style="background:#0A84FF;color:#fff;border-radius:16px;padding:5px 14px;font-size:13px;">Yes</span>'
+              +'<span style="background:#fff;color:#0A84FF;border:1.5px solid #0A84FF;border-radius:16px;padding:4px 13px;font-size:13px;">No</span></div>'
+              +'<div style="font-size:11px;color:var(--text3);margin:2px 0 0 6px;">If they say No, this ends it:</div>'
+              +mine(ta('no', d.noMsg, 'No problem! Reach out anytime.'))
+              +them('Yes 👍');
+          } else out+=them(partnerEsc(EX[s.type]||'Their answer'));
+          return out;
         }).join('')
-      +(d.steps.length<8?'<button class="soc-cm-l" onclick="socAdStep(\''+pre+'\',-1,\'add\')" style="font-weight:700;color:var(--green);">+ Add a question</button>':'')
-      +'<div style="font-size:11px;color:var(--text3);margin-top:2px;">One question per message, in this order. Email and phone are checked; a “Yes or no” that gets a no ends it politely.</div>'
-      +(d.steps.some(function(s){ return s.type==='yesno'; })?'<div style="'+lab+'">If they say no</div><input id="'+pre+'-no" value="'+partnerEsc(d.noMsg)+'" oninput="socAdF(\''+pre+'\')" style="width:100%;box-sizing:border-box;font-size:12.5px;padding:6px 8px;"/>':'')
-      +'<div style="'+lab+'">What they get at the end</div>'+_socAdLinkPick(pre, d)
-      +'<div style="'+lab+'">Last message</div><input id="'+pre+'-thanks" value="'+partnerEsc(d.thanks)+'" oninput="socAdF(\''+pre+'\')" style="width:100%;box-sizing:border-box;font-size:12.5px;padding:6px 8px;"/>'
-      +'<div style="font-size:11px;color:var(--text3);">{link} becomes your link. If they gave an email, the link is emailed to them too.</div>'
+      +(d.steps.length<8?'<div style="margin:4px 0 2px;"><button class="soc-cm-l" onclick="socAdStep(\''+pre+'\',-1,\'add\')" style="font-weight:700;color:var(--green);">+ Add a question</button></div>':'')
+      +mine(ta('thanks', d.thanks, 'Perfect, here you go: {link}')+_socAdLinkCard(pre, d))
+      +'</div><div style="font-size:11px;color:var(--text3);margin-top:4px;line-height:1.45;">Tap a grey message to change it. One question per message, in this order. Email and phone are checked. {link} becomes your link, and if they gave an email the link is emailed to them too.</div>'
       +'<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">'
         +'<label style="flex:1;min-width:150px;font-size:12px;color:var(--text2);">Add them to segment<select id="'+pre+'-seg" onchange="socAdF(\''+pre+'\')" style="width:100%;margin-top:3px;font-size:12.5px;"><option value="">None</option>'
           +_socAdSegs().map(function(s){ return '<option'+(s===d.segment?' selected':'')+'>'+partnerEsc(s)+'</option>'; }).join('')+'</select></label>'
@@ -42193,7 +42226,15 @@ function _socAdCompDraw(c, picked){
   if(!adNets.length){ el.innerHTML=''; return; }
   _socAd.draft=_socAd.draft||{};
   if(c.autodm===undefined){
-    var r=c.id ? (_socAd.rules||[]).filter(function(x){ return x.postId===c.id; })[0] : null;
+    // A saved draft's auto-DM lives in the rules list, which only loads on the Live tab. Opened
+    // from Queue (or on the phone) before it loaded, the draft looked like it had none, and saving
+    // it made a second auto-DM. Load the list first, then show the draft's own.
+    if(c.id && _socAd.rules===null){
+      el.innerHTML='<div style="font-size:12px;color:var(--text3);margin-top:10px;">Loading this post’s auto-DM…</div>';
+      if(!c._adWait){ c._adWait=true; Promise.resolve(_socAdLoad()).catch(function(){}).then(function(){ c._adWait=false; if(_soc.c===c && c.autodm===undefined){ if(_socAd.rules===null) _socAd.rules=[]; socComposeDraw(); } }); }
+      return;
+    }
+    var r=c.id ? (_socAd.rules||[]).filter(function(x){ return x.postId===c.id; }).sort(function(a,b){ return Number(b.updatedAt||0)-Number(a.updatedAt||0); })[0] : null;
     c.autodm=_socAdDraftFrom(r);
   }
   _socAd.draft['soc-adc']=c.autodm;
@@ -50885,6 +50926,23 @@ async function _stepQueueRun(){
   var it = want ? q.find(function(x){ return x && x.id === want; }) : q.find(function(x){ return x && !_seqSeen[x.id]; });
   if (!it) { if (want && typeof showDealToast === 'function') showDealToast('That update email was already sent or skipped.', null, null); return; }
   _seqSeen[it.id] = true;
+  // The AI said the deal closed: close it here, the same as picking Closing Day on the deal,
+  // which then offers the closing email, the leaderboard and finances.
+  if (it.kind === 'close') {
+    for (var _cw = 0; _cw < 100 && !(typeof _dealsLoaded !== 'undefined' && _dealsLoaded); _cw++) await new Promise(function(r){ setTimeout(r, 250); });
+    var _cd = (_deals || []).find(function(d){ return d.id === it.dealId; });
+    var _ct = (typeof showDealToast === 'function') ? function(m){ showDealToast(m, null, null); } : function(m){ alert(m); };
+    if (!_cd) { _stepQueueDrop(it.id); _ct('That deal was not found, so nothing was closed.'); return; }
+    var _top = _cd.dealType === 'seller' ? 13 : 11;
+    _stepQueueDrop(it.id);
+    if ((_cd.step || 0) >= _top || String(_cd.status || '').toLowerCase() === 'closed') { _ct((_cd.address || 'That deal') + ' is already closed.'); return; }
+    try { go('agent', document.querySelector('[data-pg=agent]')); } catch(e){}
+    await new Promise(function(r){ setTimeout(r, 200); });
+    try { switchAgentTab('deals'); } catch(e){}
+    await new Promise(function(r){ setTimeout(r, 400); });
+    try { await setDealStep(_cd.id, _top); } catch(e){ console.log('AI close:', e && e.message); }
+    return;
+  }
   // The step's video and the client's card are needed for the email: loaded first if they aren't yet.
   try { if ((!_agentVideos || !_agentVideos.length) && typeof loadVideoLibrary === 'function') await loadVideoLibrary(); } catch(e){}
   try { if (!(allBuyers || []).some(function(b){ return b.uid === it.clientUid; }) && typeof loadBuyersForAgent === 'function') await loadBuyersForAgent(); } catch(e){}
