@@ -5620,6 +5620,7 @@ async function _firebaseInit() {
       setTimeout(function(){ try {
         if (/sellerreport=/.test(location.hash || '')) { if (typeof _srHashOpen === 'function') _srHashOpen(); }
         else if (/docfill=/.test(location.hash || '')) { if (typeof _docFillRun === 'function') _docFillRun(); }
+        else if (/custompage=/.test(location.hash || '')) { if (typeof _cpHashOpen === 'function') _cpHashOpen(); }
         else if (typeof _stepQueueRun === 'function') _stepQueueRun();
       } catch(e){} }, 2500);
     } else {
@@ -41998,6 +41999,13 @@ function _socAdPagesLoad(){
       li.sort(function(a,b){ return b.at-a.at; });
       out=out.concat(li);
     } catch(e){ console.log('autodm listings:', e && e.message); }
+    // Custom pages the agent's AI built, right after the landing pages.
+    try {
+      var cps=((await _socialApi('/api/v1/pages')).pages||[]).filter(function(p){ return p.hasHtml; })
+        .map(function(p){ return { url:p.link, group:'lp', name:'Custom page · '+(p.name||'Untitled page') }; });
+      var firstListing=out.findIndex(function(x){ return x.group==='listing'; });
+      if(firstListing<0) out=out.concat(cps); else out=out.slice(0,firstListing).concat(cps, out.slice(firstListing));
+    } catch(e){ console.log('autodm custom pages:', e && e.message); }
     _socAd.pages=out; _socAd.pagesLoading=false;
     // Redraw any open settings so the pages show up.
     Object.keys(_socAd.draft||{}).forEach(function(pre){ _socAdRedrawForm(pre); });
@@ -44682,12 +44690,175 @@ function lpShowTemplateList(){
           +'<span style="color:var(--text3);font-size:18px;">\u203A</span>'
         +'</button>';
       }).join('')
+    + '<button onclick="cpList()" style="width:100%;text-align:left;background:#FFF7ED;border:1px solid #FED7AA;border-radius:var(--r);padding:16px;margin-bottom:10px;cursor:pointer;font-family:inherit;display:flex;align-items:center;gap:14px;"><span style="font-size:30px;">✨</span><div style="flex:1;"><div style="font-size:15px;font-weight:600;color:#9A3412;">Custom pages</div><div style="font-size:12px;color:#9A3412;opacity:0.85;">Describe it to your AI — it builds the page, your contact form is added</div></div><span style="color:#9A3412;font-size:18px;">›</span></button>'
     + '<button onclick="lpWidgetList()" style="width:100%;text-align:left;background:#ECFDF5;border:1px solid #A7F3D0;border-radius:var(--r);padding:16px;margin-bottom:10px;cursor:pointer;font-family:inherit;display:flex;align-items:center;gap:14px;"><span style="font-size:30px;">\uD83E\uDDE9</span><div style="flex:1;"><div style="font-size:15px;font-weight:600;color:#047857;">Contact Widget</div><div style="font-size:12px;color:#047857;opacity:0.85;">Drop-in code for any website \u2014 leads flow into NestTrack</div></div><span style="color:#047857;font-size:18px;">\u203A</span></button>'
     + '<div style="font-size:11px;color:var(--text3);text-align:center;margin-top:8px;">More templates coming.</div>';
   _lpFillListings('lp-hub-listings', 3);
   _lpInboxDraw(false);
 }
 window.lpShowTemplateList = lpShowTemplateList;
+
+// ── Custom pages: the agent's own AI writes the page; NestTrack hosts it on pages.nesttrack.io
+// and drops their contact form in. Up to 10 pages, 10 photos each.
+var _cp = { list:null, widgets:[], max:10, maxPhotos:10, cur:null, poll:null, busy:false };
+async function _cpApiKey(){ return (typeof _ensureLeadToken==='function') ? await _ensureLeadToken() : ((userProfile&&userProfile.leadToken)||''); }
+function _cpBody(){ return document.getElementById('lp-body'); }
+function _cpStop(){ if(_cp.poll){ clearInterval(_cp.poll); _cp.poll=null; } }
+function _cpWhen(ms){ if(!ms) return ''; var d=Math.round((Date.now()-ms)/86400000); return d<1?'today':(d===1?'yesterday':d+' days ago'); }
+async function cpList(){
+  _cpStop(); _cp.cur=null;
+  var b=_cpBody(); if(!b) return; b.scrollTop=0;
+  b.innerHTML='<div style="font-size:13px;color:var(--text3);padding:20px 0;">Loading your pages…</div>';
+  try { var j=await _socialApi('/api/v1/pages'); _cp.list=j.pages||[]; _cp.widgets=j.widgets||[]; _cp.max=j.max||10; _cp.maxPhotos=j.maxPhotos||10; }
+  catch(e){ b.innerHTML='<button class="btn btn-sm" onclick="lpShowTemplateList()" style="margin-bottom:14px;">← Templates</button><div class="soc-err">'+partnerEsc((e&&e.message)||'Could not load your pages.')+'</div>'; return; }
+  var full=_cp.list.length>=_cp.max;
+  var h='<button class="btn btn-sm" onclick="lpShowTemplateList()" style="margin-bottom:14px;">← Templates</button>'
+    +'<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;"><div style="font-size:17px;font-weight:700;">✨ Custom pages</div>'
+    +'<button class="btn btn-g btn-sm" onclick="cpNew()"'+(full?' disabled style="opacity:.5;"':'')+'>+ New custom page</button></div>'
+    +'<div style="font-size:12px;color:var(--text3);margin:4px 0 14px;">Describe the page to your AI and it builds it here. Your contact form is added for you, so every lead comes straight into NestTrack. '+_cp.list.length+' of '+_cp.max+' pages used.'+(full?' Delete one to add another.':'')+'</div>';
+  if(!_cp.list.length) h+='<div style="text-align:center;padding:26px 10px;border:1px dashed var(--border);border-radius:var(--r);color:var(--text3);font-size:13px;">No custom pages yet. Tap <b>+ New custom page</b>, then <b>Make it with your AI</b>.</div>';
+  h+=_cp.list.map(function(p){
+    var old=p.views>0 && p.lastViewAt && (Date.now()-p.lastViewAt)>182*86400000;
+    return '<div style="border:1px solid var(--border);border-radius:var(--r);padding:12px 14px;margin-bottom:10px;background:var(--surface);display:flex;align-items:center;gap:10px;flex-wrap:wrap;">'
+      +'<div style="flex:1;min-width:160px;"><div style="font-size:14.5px;font-weight:600;">'+partnerEsc(p.name)+'</div>'
+      +'<div style="font-size:11.5px;color:var(--text3);">'+(p.hasHtml?(p.views+' view'+(p.views===1?'':'s')+' · updated '+_cpWhen(p.updatedAt)):'Not built yet')+(old?' · <span style="color:#B45309;">no views in 6 months</span>':'')+'</div></div>'
+      +'<button class="btn btn-sm" onclick="cpCopy(\''+p.id+'\')">Copy link</button>'
+      +'<button class="btn btn-g btn-sm" onclick="cpEdit(\''+p.id+'\')">Open</button></div>';
+  }).join('');
+  b.innerHTML=h;
+}
+window.cpList=cpList;
+function cpCopy(id){
+  var p=(_cp.list||[]).find(function(x){ return x.id===id; }) || (_cp.cur&&_cp.cur.id===id?_cp.cur:null);
+  var link=p?p.link:('https://pages.nesttrack.io/'+id);
+  try { navigator.clipboard.writeText(link); if(typeof showToast==='function') showToast('Link copied.'); } catch(e){ prompt('Copy this link:', link); }
+}
+window.cpCopy=cpCopy;
+async function cpNew(){
+  if(_cp.busy) return; _cp.busy=true;
+  try { var j=await _socialApi('/api/v1/pages','POST',{ name:'New page' }); _cp.busy=false; await cpEdit(j.page.id, j.page); }
+  catch(e){ _cp.busy=false; if(typeof showToast==='function') showToast((e&&e.message)||'Could not make a page.'); }
+}
+window.cpNew=cpNew;
+async function cpEdit(id, page){
+  _cpStop();
+  var b=_cpBody(); if(!b) return; b.scrollTop=0;
+  if(!page){ b.innerHTML='<div style="font-size:13px;color:var(--text3);padding:20px 0;">Loading…</div>';
+    try { page=(await _socialApi('/api/v1/pages?id='+encodeURIComponent(id))).page; } catch(e){ b.innerHTML='<div class="soc-err">'+partnerEsc((e&&e.message)||'That page was not found.')+'</div>'; return; } }
+  if(!_cp.widgets.length){ try { var jl=await _socialApi('/api/v1/pages'); _cp.widgets=jl.widgets||[]; _cp.list=jl.pages||[]; _cp.maxPhotos=jl.maxPhotos||10; } catch(e){} }
+  _cp.cur=page;
+  _cpDraw();
+  // Your AI saves straight into NestTrack: the preview refreshes on its own when it does.
+  _cp.poll=setInterval(async function(){
+    if(!_cp.cur || !document.getElementById('cp-prev')){ _cpStop(); return; }
+    if(document.visibilityState==='hidden') return;
+    try { var p=(await _socialApi('/api/v1/pages?id='+encodeURIComponent(_cp.cur.id))).page;
+      if(p && p.updatedAt>_cp.cur.updatedAt && p.html!==_cp.cur.html){ _cp.cur=p; _cpDraw(); if(typeof showToast==='function') showToast('Your page was updated.'); } } catch(e){}
+  }, 5000);
+}
+window.cpEdit=cpEdit;
+function _cpDraw(){
+  var b=_cpBody(), p=_cp.cur; if(!b||!p) return;
+  var lab='display:block;font-size:12px;font-weight:700;color:var(--text3);margin:14px 0 5px;';
+  var pxs=(typeof _metaPixels==='function')?_metaPixels():[];
+  var photos=p.photos||[];
+  b.innerHTML='<button class="btn btn-sm" onclick="cpList()" style="margin-bottom:14px;">← Custom pages</button>'
+    +'<label style="'+lab+'margin-top:0;">Page name (just for your list)</label>'
+    +'<input id="cp-name" value="'+partnerEsc(p.name)+'" onchange="cpSaveMeta()" style="width:100%;box-sizing:border-box;font-size:14px;padding:9px 10px;"/>'
+    +'<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px;">'
+      +'<button class="btn btn-sm" onclick="cpAi()" data-ai-key="website" style="background:#D97757;color:#fff;border-color:#D97757;flex:1;min-width:200px;">'+aiLabel(p.hasHtml?'✨ Change it with {AI}':'✨ Make it with {AI}', null, 'website')+'</button>'
+      +(p.hasHtml?'<button class="btn btn-sm" onclick="cpCopy(\''+p.id+'\')">Copy link</button><a class="btn btn-sm" href="'+partnerEsc(p.link)+'" target="_blank" rel="noopener">Open ↗</a>':'')
+    +'</div>'
+    +'<div style="font-size:11.5px;color:var(--text3);margin-top:6px;">Your AI asks what it’s for, who it’s for and how it should look, builds it and saves it here. For changes, just tell it in that same chat.</div>'
+    +'<label style="'+lab+'">Photos for this page <span style="font-weight:400;">('+photos.length+' of '+_cp.maxPhotos+')</span></label>'
+    +'<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">'
+      +photos.map(function(ph){ return '<div style="position:relative;width:72px;height:72px;border-radius:8px;overflow:hidden;border:1px solid var(--border);background:#f3f3f3;"><img src="'+partnerEsc(ph.url)+'" style="width:100%;height:100%;object-fit:cover;"/>'
+        +'<button onclick="cpPhotoDel(\''+partnerEsc(ph.key)+'\')" title="Remove" style="position:absolute;top:2px;right:2px;width:20px;height:20px;border-radius:50%;border:none;background:rgba(0,0,0,.6);color:#fff;font-size:12px;line-height:20px;padding:0;cursor:pointer;">×</button></div>'; }).join('')
+      +(photos.length<_cp.maxPhotos?'<label style="width:72px;height:72px;border:1.5px dashed var(--border);border-radius:8px;display:flex;align-items:center;justify-content:center;flex-direction:column;cursor:pointer;font-size:11px;color:var(--text3);text-align:center;"><span style="font-size:20px;">+</span>Add<input type="file" accept="image/*" multiple onchange="cpPhotoAdd(this)" style="display:none;"/></label>':'')
+    +'</div><div id="cp-ph-say" style="font-size:11.5px;color:var(--text3);margin-top:5px;">Add photos before you ask your AI (or tell it you added more), and it uses them on the page.</div>'
+    +'<div style="display:flex;gap:10px;flex-wrap:wrap;">'
+      +'<label style="flex:1;min-width:180px;'+lab+'">Contact form<select id="cp-widget" onchange="cpSaveMeta()" style="width:100%;margin-top:5px;font-size:13px;font-weight:400;">'
+        +(_cp.widgets.length?_cp.widgets:[{slug:'',name:'Contact form'}]).map(function(w){ return '<option value="'+partnerEsc(w.slug)+'"'+(w.slug===(p.widget||'')?' selected':'')+'>'+partnerEsc(w.name)+(w.segment?' → '+partnerEsc(w.segment):'')+'</option>'; }).join('')+'</select>'
+        +'<span style="display:block;font-weight:400;font-size:11px;margin-top:3px;">Set its fields, segment and Smart Plan in Contact Widget.</span></label>'
+      +'<label style="flex:1;min-width:180px;'+lab+'">Meta Pixel<select id="cp-pixel" onchange="cpSaveMeta()" style="width:100%;margin-top:5px;font-size:13px;font-weight:400;"><option value="">None</option>'
+        +pxs.map(function(x){ var pid=String(x.pixelId||''); return '<option value="'+partnerEsc(pid)+'"'+(pid===(p.pixelId||'')?' selected':'')+'>'+partnerEsc((x.name?x.name+' · ':'')+pid)+'</option>'; }).join('')+'</select>'
+        +'<span style="display:block;font-weight:400;font-size:11px;margin-top:3px;">Counts page views and leads for your ads.'+(pxs.length?'':' Add a pixel in Profile › Settings › Meta Pixels.')+'</span></label>'
+    +'</div>'
+    +'<label style="'+lab+'">Live preview</label>'
+    +(p.hasHtml
+      ? '<div style="border:1px solid var(--border);border-radius:12px;overflow:hidden;background:#fff;"><iframe id="cp-prev" src="'+partnerEsc(p.link)+'?preview=1&t='+(p.updatedAt||0)+'" style="width:100%;height:560px;border:0;display:block;" sandbox="allow-scripts allow-forms allow-popups allow-same-origin" loading="lazy"></iframe></div>'
+        +'<div style="font-size:11px;color:var(--text3);margin-top:4px;">This is the live page. The form in the preview is real: don’t send a test you don’t want in your CRM.</div>'
+      : '<div id="cp-prev" style="border:1px dashed var(--border);border-radius:12px;padding:30px 14px;text-align:center;color:var(--text3);font-size:13px;">Nothing here yet. Tap <b>Make it with your AI</b>. When it saves the page, it shows up here on its own.</div>')
+    +'<details style="margin-top:14px;"><summary style="cursor:pointer;font-size:12.5px;color:var(--text2);">Paste HTML instead</summary>'
+      +'<textarea id="cp-html" rows="8" placeholder="&lt;!doctype html&gt;…" style="width:100%;box-sizing:border-box;margin-top:8px;font-family:ui-monospace,Menlo,monospace;font-size:12px;">'+partnerEsc(p.html||'')+'</textarea>'
+      +'<div style="font-size:11px;color:var(--text3);margin:4px 0 6px;">Put <code>&lt;!-- NESTTRACK_FORM --&gt;</code> where your contact form goes, or it goes at the bottom. Up to 300 KB.</div>'
+      +'<button class="btn btn-g btn-sm" onclick="cpSaveHtml()">Save page</button></details>'
+    +'<div style="margin-top:22px;padding-top:12px;border-top:1px solid var(--border);"><button class="btn btn-sm" onclick="cpDelete()" style="color:#B91C1C;">Delete this page</button> <span id="cp-del-ask"></span></div>';
+}
+async function _cpPost(body){ var j=await _socialApi('/api/v1/pages','POST',Object.assign({ id:_cp.cur.id }, body)); _cp.cur=j.page; return j.page; }
+async function cpSaveMeta(){
+  if(!_cp.cur) return;
+  var v=function(id){ var e=document.getElementById(id); return e?e.value:undefined; };
+  try { await _cpPost({ name:v('cp-name'), widget:v('cp-widget'), pixelId:v('cp-pixel') }); if(typeof showToast==='function') showToast('Saved.'); }
+  catch(e){ if(typeof showToast==='function') showToast((e&&e.message)||'Could not save.'); }
+}
+async function cpSaveHtml(){
+  if(!_cp.cur) return; var t=document.getElementById('cp-html'); if(!t) return;
+  try { await _cpPost({ html:t.value }); _cpDraw(); if(typeof showToast==='function') showToast('Page saved.'); }
+  catch(e){ if(typeof showToast==='function') showToast((e&&e.message)||'Could not save.'); }
+}
+async function cpPhotoAdd(inp){
+  if(!_cp.cur) return; var files=[].slice.call(inp.files||[]); inp.value='';
+  var say=document.getElementById('cp-ph-say');
+  var room=_cp.maxPhotos-(_cp.cur.photos||[]).length; files=files.slice(0, Math.max(0,room));
+  var key=await _cpApiKey();
+  for(var i=0;i<files.length;i++){
+    try {
+      if(say) say.textContent='Adding photo '+(i+1)+' of '+files.length+'…';
+      var blob=await _socToJpeg(files[i]);
+      var r=await fetch(PROXY_URL+'/api/v1/pages/photo?id='+encodeURIComponent(_cp.cur.id), { method:'POST', headers:{ 'X-Api-Key':key, 'Content-Type':'image/jpeg' }, body:blob });
+      var j=null; try { j=await r.json(); } catch(e){}
+      if(!j || j.ok===false) throw new Error((j&&j.error)||'That photo did not go up.');
+      _cp.cur.photos=j.photos;
+    } catch(e){ if(say) say.textContent=(e&&e.message)||'That photo did not go up.'; if(typeof showToast==='function') showToast((e&&e.message)||'That photo did not go up.'); }
+  }
+  _cpDraw();
+  if(files.length && _cp.cur.hasHtml && typeof showToast==='function') showToast('Photos added. Tell your AI to use them on the page.');
+}
+async function cpPhotoDel(k){
+  if(!_cp.cur) return;
+  try { var j=await _socialApi('/api/v1/pages/photo/delete','POST',{ id:_cp.cur.id, key:k }); _cp.cur.photos=j.photos; _cpDraw(); }
+  catch(e){ if(typeof showToast==='function') showToast((e&&e.message)||'Could not remove it.'); }
+}
+function cpDelete(){
+  var el=document.getElementById('cp-del-ask'); if(!el) return;
+  el.innerHTML='Delete it for good? The link stops working. <button class="btn btn-sm" onclick="cpDeleteYes()" style="background:#B91C1C;color:#fff;border-color:#B91C1C;">Yes, delete</button> <button class="btn btn-sm" onclick="document.getElementById(\'cp-del-ask\').innerHTML=\'\'">Keep it</button>';
+}
+async function cpDeleteYes(){
+  if(!_cp.cur) return;
+  try { await _socialApi('/api/v1/pages/delete','POST',{ id:_cp.cur.id }); _cp.cur=null; cpList(); if(typeof showToast==='function') showToast('Page deleted.'); }
+  catch(e){ if(typeof showToast==='function') showToast((e&&e.message)||'Could not delete it.'); }
+}
+async function cpAi(){
+  var p=_cp.cur; if(!p) return;
+  var w=null; try { w=window.open('about:blank','_blank'); } catch(e){}
+  var prompt = p.hasHtml
+    ? 'I want to change my custom landing page "'+p.name+'" in NestTrack (page_id '+p.id+').\n\nUse the NestTrack tool get_landing_pages with page_id "'+p.id+'" to read the page and the photos I added for it. Ask me what I want changed, then save it with save_landing_page using page_id "'+p.id+'". Keep the <!-- NESTTRACK_FORM --> spot for my contact form. When it is saved, give me the link and tell me I can ask you here for any more changes.'
+    : 'Build me a landing page in NestTrack. It is my custom page "'+p.name+'" (page_id '+p.id+').\n\nFirst use the NestTrack tool get_landing_pages to see my contact forms and the photos I added for this page. Then ask me, a question or two at a time: what the page is for, who it is for, what I want them to do, and how it should look (colors, feel, anything I like). Then write a complete, modern, mobile-first page and save it with save_landing_page using page_id "'+p.id+'". Put <!-- NESTTRACK_FORM --> where my contact form should go; do not make a form of your own. Use only the photo links from get_landing_pages or ones I give you. When it is saved, give me the link and tell me I can come back to this chat for any changes and you will update it in NestTrack.\n\nIf you cannot use NestTrack tools, write the full HTML and I will paste it in NestTrack.';
+  var app=await aiOpenChat(prompt, { win:w, app:aiAppFor('website') });
+  if(!app) return;
+  if(typeof showToast==='function') showToast(aiName(app)+' opened in a new tab. When it saves your page, it shows up here on its own.');
+}
+// #custompage=<id>: the link the AI gives after saving, opens that page here.
+function _cpHashOpen(){
+  var id=((location.hash||'').match(/custompage=([A-Za-z0-9]+)/)||[])[1]||''; if(!id) return;
+  try { history.replaceState(null,'',location.pathname+location.search); } catch(e){}
+  try { if(!document.getElementById('lp-body') && typeof openLandingPages==='function') openLandingPages(); } catch(e){}
+  setTimeout(function(){ cpEdit(id); }, 300);
+}
+window.addEventListener('hashchange', function(){ if(/custompage=/.test(location.hash||'')) _cpHashOpen(); });
+window.cpSaveMeta=cpSaveMeta; window.cpSaveHtml=cpSaveHtml; window.cpPhotoAdd=cpPhotoAdd; window.cpPhotoDel=cpPhotoDel;
+window.cpDelete=cpDelete; window.cpDeleteYes=cpDeleteYes; window.cpAi=cpAi; window._cpHashOpen=_cpHashOpen;
 
 function _lpField(label,id,val,multiline){
   var input = multiline

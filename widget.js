@@ -115,7 +115,9 @@
     };
     fetch(WORKER_URL,{method:'POST',headers:{'Content-Type':'application/json','X-Action':'inbound-lead'},body:JSON.stringify(payload)})
       .then(function(r){ return r.json().catch(function(){return{};}); })
-      .then(function(){ var b=document.getElementById('ntw-body'),t=document.getElementById('ntw-thanks'); if(b)b.style.display='none'; if(t)t.style.display='block'; })
+      .then(function(){ var b=document.getElementById('ntw-body'),t=document.getElementById('ntw-thanks'); if(b)b.style.display='none'; if(t)t.style.display='block';
+        // A page with a Meta Pixel on it counts the lead for the agent's ad.
+        try { if(typeof window.fbq==='function') window.fbq('track','Lead'); } catch(e){} })
       .catch(function(){ if(btn){ btn.disabled=false; btn.textContent=CFG.button; } cErr('Something went wrong. Please try again.'); });
   }
 
