@@ -27116,8 +27116,11 @@ async function saveListing(existingId) {
       await fb.updateDoc(fb.doc(fb.db,'offer_listings',existingId), data);
     } else {
       savedRef = await fb.addDoc(fb.collection(fb.db,'offer_listings'), data);
-      // Auto-create a linked "Listed" seller deal in the Deal Tracker for new listings.
+      // Auto-create a linked "Listed" seller deal in the Deal Tracker for new listings —
+      // or link this listing to the seller deal the client already has.
       try {
+        var _sameDeal = (typeof _findOpenDeal === 'function') ? _findOpenDeal(clientUid, 'seller', address) : null;
+        if (_sameDeal) { await _linkListingToDeal(_sameDeal, savedRef.id, address); throw { linked: true }; }
         var dealData = {
           address: address,
           clientName: clientName,
@@ -27134,7 +27137,7 @@ async function saveListing(existingId) {
         var _laid = userProfile.agentId || '';
         await fb.addDoc(_dealCol(), Object.assign(_stampDealMembers(dealData, _laid), {createdAt: fb.serverTimestamp()}));
         console.log('Listed seller deal auto-created from listing');
-      } catch(de) { console.log('Deal auto-create failed:', de.message); }
+      } catch(de) { if (!(de && de.linked)) console.log('Deal auto-create failed:', de && de.message); }
       if (typeof loadDeals==='function') { try { await loadDeals(); } catch(_e){} } // refresh so the Listed deal shows in Deal Manager
     }
     var ov = document.getElementById('listing-modal-overlay');
@@ -27153,6 +27156,14 @@ async function createDealFromListing(listingId) {
   var existing = (_deals||[]).find(function(d){ return d.offerListingId===listingId; });
   if (existing) { alert('A deal already exists for this listing.'); return; }
   try {
+    // The seller already has an open deal for this home (e.g. the listing was remade): link it, don't copy it.
+    var _same = (typeof _findOpenDeal === 'function') ? _findOpenDeal(l.clientUid, 'seller', l.address) : null;
+    if (_same) {
+      await _linkListingToDeal(_same, listingId, l.address || '');
+      if (typeof renderDealTracker === 'function') renderDealTracker();
+      showDealToast('Linked to ' + (l.clientName || 'the seller') + '’s existing deal', 'View Deal', function(){ switchAgentTab('deals'); });
+      return;
+    }
     var dealData = {
       address: l.address || '',
       clientName: l.clientName || '',
@@ -37238,6 +37249,17 @@ async function createNewDeal() {
   // (Deal type is whatever was explicitly chosen in the modal — do NOT override it
   //  with the linked client's journeyType, which silently turned listings into buyer deals.)
 
+  // Already an open deal like this one for the client: offer it rather than a second copy.
+  if (clientUid && typeof _findOpenDeal === 'function') {
+    var _same = _findOpenDeal(clientUid, dealType === 'seller' ? 'seller' : 'buyer', address);
+    if (_same && confirm((name || 'This client') + ' already has an open ' + (_same.dealType === 'seller' ? 'seller' : 'buyer') + ' deal'
+        + (_same.address ? ' (' + _same.address + ')' : '') + '.\n\nOK opens that deal. Cancel makes a new one anyway.')) {
+      var _ov = document.getElementById('new-deal-overlay'); if (_ov) _ov.remove();
+      if (typeof _gotoDeal === 'function') _gotoDeal(_same.id);
+      return;
+    }
+  }
+
   // Build prefill checklist
   var prefills = dealType==='seller' ? SELLER_PREFILLS :
                  dealType==='both'   ? BUYER_PREFILLS.concat(SELLER_PREFILLS) :
@@ -37810,6 +37832,34 @@ function _dedupeDeals() {
   });
 }
 window._dedupeDeals = _dedupeDeals;
+
+// The open deal a new one would duplicate: same client, same type, not closed, and the same
+// street (or either has no address yet). A closed deal never matches, so a second home or a
+// new journey still gets its own deal.
+function _dealAddrKey(a) {
+  var t = String(a || '').toLowerCase().split(',')[0].replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim().split(' ').filter(Boolean);
+  return t.length >= 2 ? t[0] + ' ' + t[1] : (t[0] || '');
+}
+function _findOpenDeal(clientUid, type, address) {
+  if (!clientUid) return null;
+  var ak = _dealAddrKey(address);
+  return (_deals || []).find(function(d){
+    if (!d || d.clientUid !== clientUid) return false;
+    if ((d.dealType || 'buyer') !== type) return false;
+    if (String(d.status || '').toLowerCase() === 'closed') return false;
+    var dk = _dealAddrKey(d.address);
+    return !ak || !dk || ak === dk;
+  }) || null;
+}
+window._findOpenDeal = _findOpenDeal;
+// Links an Offer Manager listing to a deal that already exists instead of making a second one.
+async function _linkListingToDeal(deal, listingId, address) {
+  var up = { offerListingId: listingId };
+  if (!deal.address && address) up.address = address;
+  await fb.updateDoc(_dealDoc(deal.id), up);
+  Object.assign(deal, up);
+}
+window._linkListingToDeal = _linkListingToDeal;
 
 async function syncDealStatusFromStep(uid) {
   // PHASE 0 (deal-centric re-root) — dual-write the client's journey STEP onto their linked deal(s).
