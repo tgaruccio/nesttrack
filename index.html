@@ -50938,15 +50938,20 @@ async function _docFillDrop(id){
 window._docFillDrop = _docFillDrop;
 async function _docFillRun(){
   var want = ((location.hash || '').match(/docfill=([A-Za-z0-9]+)/) || [])[1] || '';
-  if (!want) return;
+  if (!want || window._docFillBusy) return;
+  window._docFillBusy = true;
+  try {
   try { history.replaceState(null, '', location.pathname + location.search); } catch(e){}
   var toast = function(m){ if (typeof showDealToast === 'function') showDealToast(m, null, null); else alert(m); };
+  var sleep = function(ms){ return new Promise(function(r){ setTimeout(r, ms); }); };
+  // Opened cold from the AI's link: the app is still loading its deals and the PDF engine.
+  // Wait for both (up to ~25s) instead of reading a half-loaded deal list.
+  for (var w0 = 0; w0 < 100 && !(typeof currentUser !== 'undefined' && currentUser && typeof _dealsLoaded !== 'undefined' && _dealsLoaded && window.PDFLib); w0++) await sleep(250);
   var me; try { me = (await fb.getDoc(fb.doc(fb.db, 'users', currentUser.uid))).data() || {}; } catch(e){ return; }
   var it = (Array.isArray(me.pendingDocFills) ? me.pendingDocFills : []).find(function(x){ return x && x.id === want; });
   if (!it) { toast('That document draft was already sent or has expired.'); return; }
   try { if ((!_deals || !_deals.length) && typeof loadDeals === 'function') await loadDeals(); } catch(e){}
   if (!(_deals || []).some(function(d){ return d.id === it.dealId; })) { toast('The deal for that document was not found.'); return; }
-  for (var w = 0; w < 25 && !window.PDFLib; w++) await new Promise(function(r){ setTimeout(r, 300); });
   try { await dtEnsureTemplates(); } catch(e){ alert('Could not load templates: ' + e.message); return; }
   await dtOpenFillMulti(it.templateIds || [], it.dealId);
   var fill = document.getElementById('dt-fill');
@@ -50978,6 +50983,7 @@ async function _docFillRun(){
     wrap.insertBefore(ban, wrap.firstChild);
   }
   window._dtAiFillId = it.id;
+  } finally { window._docFillBusy = false; }
 }
 window._docFillRun = _docFillRun;
 window.addEventListener('hashchange', function(){ if (/docfill=/.test(location.hash || '')) _docFillRun(); });
