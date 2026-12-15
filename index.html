@@ -5611,6 +5611,8 @@ async function _firebaseInit() {
       // Cold-launch badge reset. The visibilitychange handler runs before currentUser exists, so
       // its server clear no-ops; do it here now that we have the uid.
       try { clearAppBadge(); } catch(e){}
+      // An update email the AI got ready (or the one its link points at) opens once the app is up.
+      setTimeout(function(){ try { if (typeof _stepQueueRun === 'function') _stepQueueRun(); } catch(e){} }, 2500);
     } else {
       window._isAuthed = false;
       window._authInProgress = false;
@@ -50554,10 +50556,13 @@ function showEmailPreview(toLabel, subject, emailHtml, onApprove, stepNum, stepT
         }).join('');
   }
 
-  // Auto-select video tagged to this step
+  // Auto-select video tagged to this step. A video the agent assigned to the step goes in by
+  // default (box ticked); they untick it to leave it out.
+  var _epoAutoVid = false;
   if (stepNum && stepType) {
     var stepKey = stepType + '-' + stepNum;
     var matched = _agentVideos.find(function(v){ return v.step === stepKey; });
+    if (matched) _epoAutoVid = true;
     if (matched && sel) {
       // Pre-select in dropdown
       var matchVal = matched.url + '|' + encodeURIComponent(matched.title||'') + '|' + encodeURIComponent(matched.thumb||'');
@@ -50574,7 +50579,7 @@ function showEmailPreview(toLabel, subject, emailHtml, onApprove, stepNum, stepT
       // Pre-load preview but DON'T inject into email yet — toggle is still off
       if (prevEl) {
         var th = videoThumbnailHtml(matched.url, matched.title||'Your video');
-        if (th) { prevEl.innerHTML = '<div style="margin-bottom:6px;font-size:11px;font-weight:600;color:var(--green-dk);">✓ Video ready — toggle above to include it</div>'+th; prevEl.style.display='block'; }
+        if (th) { prevEl.innerHTML = '<div style="margin-bottom:6px;font-size:11px;font-weight:600;color:var(--green-dk);">✓ Your video for this step is included — untick above to leave it out</div>'+th; prevEl.style.display='block'; }
       }
     }
   }
@@ -50590,10 +50595,66 @@ function showEmailPreview(toLabel, subject, emailHtml, onApprove, stepNum, stepT
   if (toEl) toEl.textContent = 'To: ' + toLabel;
   if (subjEl) subjEl.textContent = subject;
   if (bodyEl) bodyEl.innerHTML = emailHtml;
+  // The step's own video: ticked and placed in the email now that the body is in.
+  if (_epoAutoVid && toggle) { toggle.checked = true; try { toggleEmailVideoPanel(); } catch(e){ console.log('step video:', e && e.message); } }
   var overlay = document.getElementById('email-preview-overlay');
   if (overlay) overlay.style.display = 'flex';
 }
 window.showEmailPreview = showEmailPreview;
+
+// ── Update emails the AI got ready ──
+// When the agent's AI moves a deal a stage, the update email for that stage waits on the agent's own
+// record (pendingStepEmails). It opens here on the usual Review Email screen: from the AI's link
+// (#stepemail=<id>), the phone notification, or by itself the next time NestTrack opens. Approve &
+// Send sends it and clears it; "Not now" keeps it for next time.
+var _seqSeen = {};
+async function _stepQueueDrop(id){
+  try {
+    var ref = fb.doc(fb.db, 'users', currentUser.uid);
+    var me = (await fb.getDoc(ref)).data() || {};
+    var q = (Array.isArray(me.pendingStepEmails) ? me.pendingStepEmails : []).filter(function(x){ return x && x.id !== id; });
+    await fb.updateDoc(ref, { pendingStepEmails: q });
+  } catch(e){ console.log('step email queue:', e && e.message); }
+}
+async function _stepQueueRun(){
+  if (!currentUser || !userProfile || !(isAgent || isLender)) return;
+  var ov = document.getElementById('email-preview-overlay');
+  if (ov && ov.style.display === 'flex') return;
+  var want = ((location.hash || '').match(/stepemail=([A-Za-z0-9]+)/) || [])[1] || '';
+  if (want) { try { history.replaceState(null, '', location.pathname + location.search); } catch(e){} }
+  var me; try { me = (await fb.getDoc(fb.doc(fb.db, 'users', currentUser.uid))).data() || {}; } catch(e){ return; }
+  var q = Array.isArray(me.pendingStepEmails) ? me.pendingStepEmails : [];
+  var it = want ? q.find(function(x){ return x && x.id === want; }) : q.find(function(x){ return x && !_seqSeen[x.id]; });
+  if (!it) { if (want && typeof showDealToast === 'function') showDealToast('That update email was already sent or skipped.', null, null); return; }
+  _seqSeen[it.id] = true;
+  // The step's video and the client's card are needed for the email: loaded first if they aren't yet.
+  try { if ((!_agentVideos || !_agentVideos.length) && typeof loadVideoLibrary === 'function') await loadVideoLibrary(); } catch(e){}
+  try { if (!(allBuyers || []).some(function(b){ return b.uid === it.clientUid; }) && typeof loadBuyersForAgent === 'function') await loadBuyersForAgent(); } catch(e){}
+  var isSel = it.type === 'seller';
+  var sn = isSel ? ((typeof SELLER_STEPS !== 'undefined' && SELLER_STEPS[it.step-1] && SELLER_STEPS[it.step-1].title) || ('Step ' + it.step))
+    : (((typeof TIMELINE_STEPS !== 'undefined' && TIMELINE_STEPS.find(function(s){ return s.id === it.step; })) || {}).name || ('Step ' + it.step));
+  try {
+    if (it.kind === 'uc') await showUnderContractEmailPreview(it.clientUid, it.dates || {}, it.type);
+    else await sendStepEmail(it.clientUid, it.step, it.type, { uid: it.clientUid, title: (isSel ? 'Listing Update 🏡' : 'Step Update 🏠'), body: 'You\'ve reached ' + sn, postChat: true, isSeller: isSel, chatStep: it.step });
+  } catch(e){ console.log('step email open:', e && e.message); }
+  ov = document.getElementById('email-preview-overlay');
+  if (!ov || ov.style.display !== 'flex') {
+    // Nothing to show (no email for this step, or no email address on the client): clear it.
+    _stepQueueDrop(it.id);
+    if (want && typeof showDealToast === 'function') showDealToast('No update email to send for ' + (it.clientName || 'that client') + ' (no email for this step, or no email address on their card).', null, null);
+    return;
+  }
+  var cb = _epoCallback;
+  _epoCallback = async function(h, c){
+    if (cb) await cb(h, c);
+    _stepQueueDrop(it.id);
+    if (it.dealId && typeof logDealComm === 'function') { try { logDealComm(it.dealId, 'step', 'Step update — ' + sn); } catch(e){} }
+  };
+  var cbtn = document.getElementById('epo-cancel-btn'); if (cbtn) cbtn.textContent = 'Not now';
+  _epoOnCancel = function(){ if (typeof showDealToast === 'function') showDealToast('Saved for later — it’ll be here next time you open NestTrack.', null, null); };
+}
+window._stepQueueRun = _stepQueueRun;
+window.addEventListener('hashchange', function(){ if (/stepemail=/.test(location.hash || '')) _stepQueueRun(); });
 </script>
 
 <!-- PUBLIC OFFER SUBMISSION PAGE — lives outside #app -->
