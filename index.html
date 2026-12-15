@@ -39120,14 +39120,10 @@ function _socCard(p, fallbackThumb){
     return (c.state==='done'&&c.link&&/^https:\/\//.test(c.link)) ? '<a class="'+cls+'" href="'+partnerEsc(c.link)+'" target="_blank" rel="noopener">'+inner+' ↗</a>' : '<span class="'+cls+'">'+inner+'</span>';
   }).join('');
   if(p.web) pills+='<span class="soc-pill'+(p.status==='done'?' done':'')+'"><s style="background:#64748B;"></s>🌐 Website'+(p.status==='done'?' · Posted':'')+'</span>';
-  // Personal Facebook is shared by the agent themselves, so it reads "Shared" only once they did.
-  if(p.personalFb) pills+='<span class="soc-pill'+(p.pfbDone?' done':'')+'"><s style="background:#1877F2;"></s>👤 Personal Facebook'+(p.pfbDone?' · Shared':(p.status==='done'||p.status==='partial'?' · Your turn':''))+'</span>';
   if(!pills) pills='<span class="soc-pill">No account chosen yet</span>';
   var errs=(p.channels||[]).filter(function(c){ return c.state==='failed'&&c.error; }).map(function(c){ return '<div class="soc-err">'+partnerEsc(c.name)+': '+partnerEsc(c.error)+'</div>'; }).join('')
     + (p.channels||[]).filter(function(c){ return c.state==='done'&&c.note; }).map(function(c){ return '<div class="soc-note">'+partnerEsc(c.name)+': '+partnerEsc(c.note)+'</div>'; }).join('');
   var id=partnerEsc(p.id), acts='';
-  if(p.personalFb && !p.pfbDone && (p.status==='done'||p.status==='partial'))
-    acts+='<button onclick="socPfbFromPost(\''+id+'\')" style="color:#fff;background:#1877F2;border-color:#1877F2;">Share to personal Facebook</button>';
   if(p.status==='draft' || p.status==='scheduled') acts+='<button onclick="socEdit(\''+id+'\')">Edit</button>';
   if(p.blogPostId) acts+='<button onclick="socToBlogOpen(\''+partnerEsc(p.blogPostId)+'\')" title="It\u2019s on your website blog. Click to open it." style="color:#0F7B4E;border-color:#A7D7BF;background:#EEF8F2;">\u2713 On blog</button>';
   else if(p.caption && p.status!=='publishing') acts+='<button onclick="socToBlog(\''+id+'\')" title="Turn this post into a blog post on your website">Add to blog</button>';
@@ -42120,7 +42116,6 @@ function socCompose(post, slotMs, seed){
       if(x.type==='google' && x.google) c.gb[x.id]=Object.assign({}, x.google);
     });
     c.media=(post.media||[]).map(function(m){ return { key:m.key, kind:m.kind, url:m.url }; });
-    c.pfb=post.personalFb===true;
     if(post.status==='scheduled' && post.scheduledAt){ c.mode='time'; c.at=post.scheduledAt; }
   } else if(_soc.filter){
     c.channels[_soc.filter]=true;
@@ -42151,7 +42146,7 @@ function socCompose(post, slotMs, seed){
   modal.innerHTML =
       '<div class="soc-mh"><b>'+(post?(post.status==='draft'?'Edit draft':'Edit post'):'New post')+'</b><button onclick="socCloseCompose()" aria-label="Close">&times;</button></div>'
     + '<div class="soc-mb"><div class="soc-ed">'
-    +   '<div class="soc-lab">Post to</div><div class="soc-pick" id="soc-pick"></div><div id="soc-pfb-note"></div><div id="soc-web"></div>'
+    +   '<div class="soc-lab">Post to</div><div class="soc-pick" id="soc-pick"></div><div id="soc-web"></div>'
     +   '<textarea id="soc-cap" maxlength="2200" placeholder="What do you want to say?" oninput="socCapInput()"></textarea>'
     +   '<div class="soc-cnt" id="soc-cnt">0 / 2200</div>'
     +   '<div class="soc-lab">Photos or video</div><div class="soc-media" id="soc-media"></div>'
@@ -42260,8 +42255,6 @@ function socCapInput(){
 window.socCapInput=socCapInput;
 function socPick(id){ var c=_soc.c; if(!c) return; if(c.channels[id]) delete c.channels[id]; else c.channels[id]=true; socComposeDraw(); }
 window.socPick=socPick;
-function socPfbPick(){ var c=_soc.c; if(!c) return; c.pfb=!c.pfb; socComposeDraw(); }
-window.socPfbPick=socPfbPick;
 function socWhen(mode){ var c=_soc.c; if(!c) return; if((mode==='queue'||mode==='next') && !(_socSchedule().slots||[]).length) return; c.mode=mode; socComposeDraw(); }
 window.socWhen=socWhen;
 function socAtChanged(){ var c=_soc.c; if(!c) return; var t=new Date(document.getElementById('soc-at').value||'').getTime(); if(t && !isNaN(t)) c.at=t; }
@@ -42314,12 +42307,7 @@ function socComposeDraw(light){
     if(pick) pick.innerHTML=chs.map(function(k){
       var off = k.canPost===false || (k.needsReconnect && k.type!=='facebook');
       return '<button class="soc-pk'+(c.channels[k.id]?' on':'')+'"'+(off?' disabled title="'+(k.canPost===false?(k.type==='tiktok'?'This account did not allow posting. Remove it and add it again.':'Your role on this Page cannot post'):'Add this account again first')+'"':'')+' onclick="socPick(\''+partnerEsc(k.id)+'\')">'+_socAvatar(k)+partnerEsc(k.name)+'</button>';
-    }).join('')
-    // Personal Facebook needs no connection: no app may post there, so it is handed to the agent last.
-    + '<button class="soc-pk'+(c.pfb?' on':'')+'" onclick="socPfbPick()" title="Facebook lets no app post to a personal profile, so this one you post yourself: NestTrack hands it to you, ready to go.">'
-    +   '<span class="soc-av fb">👤<i>f</i></span>Personal Facebook</button>';
-    var pfbNote=document.getElementById('soc-pfb-note');
-    if(pfbNote) pfbNote.innerHTML = c.pfb ? '<div class="soc-hint" style="margin:-4px 0 8px;">👤 Personal Facebook goes last: '+(c.mode==='now' ? 'after the rest posts, you’ll get it ready to share with your caption copied. Just paste and tap Post.' : 'when this goes out, you’ll get a reminder to share it (one tap, caption copied).')+'</div>' : '';
+    }).join('');
     var med=document.getElementById('soc-media');
     if(med){
       var hasVideo=c.media.some(function(m){ return m.kind==='video'; });
@@ -42733,16 +42721,8 @@ async function socSubmit(draft){
   var caption=c.caption.trim(), at=0;
   if(!draft){
     // A post can go to the website alone.
-    if(!ids.length && !c.web && !c.pfb) return _socSay('Choose at least one account, or tick "Also show this on my website".', true);
+    if(!ids.length && !c.web) return _socSay('Choose at least one account, or tick "Also show this on my website".', true);
     if(!c.media.length && !caption) return _socSay('Add a photo, a video, or some words.', true);
-    // Personal Facebook on its own: nothing for NestTrack to post, so it goes straight to the agent.
-    if(!ids.length && !c.web && c.pfb){
-      if(c.mode!=='now') return _socSay('Personal Facebook on its own can only go now: choose Post now, or tick another account to schedule it with.', true);
-      var soloMedia=c.media.map(function(m){ return { file:m.file||null, url:m.url||'', kind:m.kind }; }), soloCap=caption;
-      socCloseCompose(true);
-      socPfbOpen({ caption:soloCap, media:soloMedia, link:'', postId:'' });
-      return;
-    }
     if(!c.media.length && chs.some(function(k){ return c.channels[k.id] && k.type==='instagram'; })) return _socSay('Instagram needs a photo or a video. Add one, or untick Instagram.', true);
     var pickedNow=chs.filter(function(k){ return c.channels[k.id]; });
     var ttWhy=_socTtProblem(c, pickedNow) || _socYtProblem(c, pickedNow);
@@ -42759,8 +42739,6 @@ async function socSubmit(draft){
   _soc.busy=true;
   [go, save].forEach(function(b){ if(b){ b.disabled=true; b.style.opacity='0.6'; } });
   try {
-    // The files themselves are kept for the personal Facebook step, before they go up and are let go.
-    var pfbMedia = (!draft && c.pfb && c.mode==='now') ? c.media.map(function(m){ return { file:m.file||null, url:m.url||'', kind:m.kind }; }) : null;
     // Files not yet on the server go up first. Each one is remembered as it lands, so a
     // retry after a failure does not send the same file twice.
     var todo=c.media.filter(function(m){ return !m.key; });
@@ -42790,7 +42768,7 @@ async function socSubmit(draft){
     _socSay(draft?'Saving…':(c.mode==='now'?'Posting…':'Scheduling…'));
     var out=await _socialApi('/api/v1/social/posts', 'POST', { id:c.id||undefined, draft:!!draft, channels:ids, caption:caption,
       media:c.media.map(function(m){ return m.key; }), thumb:c.thumbKey||undefined, scheduledAt:(!draft&&c.mode==='time')?at:0,
-      when:(!draft&&(c.mode==='queue'||c.mode==='next'))?c.mode:'', web:!!c.web, personalFb:!!c.pfb, webThumbs:webThumbs, tiktok:_socTtPayload(c, ids), youtube:_socYtPayload(c, ids), google:_socGbPayload(c, ids) });
+      when:(!draft&&(c.mode==='queue'||c.mode==='next'))?c.mode:'', web:!!c.web, webThumbs:webThumbs, tiktok:_socTtPayload(c, ids), youtube:_socYtPayload(c, ids), google:_socGbPayload(c, ids) });
     _soc.busy=false;
     _socDiscardCopies(c, false);
     socCloseCompose(true);
@@ -42804,11 +42782,6 @@ async function socSubmit(draft){
     _soc.tab = (draft || p.status==='scheduled'||p.status==='publishing') ? 'queue' : 'sent';
     _socToast(draft?'Draft saved.':(p.status==='scheduled'?'Scheduled for '+_socFmtWhen(p.scheduledAt)+'.':(p.status==='publishing'?'Sent. A video takes a few minutes to process before it shows on the profile.':(p.status==='done'?'Posted.':'Sent. Check the status in the list.'))));
     renderSocialPage();
-    // Everything else is on its way: personal Facebook goes last, handed to the agent.
-    if(pfbMedia){
-      var fbLink=((p.channels||[]).filter(function(x){ return x.type==='facebook' && x.state==='done' && /^https:\/\//.test(x.link||''); })[0]||{}).link||'';
-      socPfbOpen({ caption:caption, media:pfbMedia, link:fbLink, postId:p.id||'' });
-    }
   } catch(e){
     _socSay((e&&e.message)||'That did not go through. Try again.', true);
   } finally {
@@ -42820,113 +42793,6 @@ async function socSubmit(draft){
 }
 window.socSubmit=socSubmit;
 
-// ── Personal Facebook ──
-// Meta lets no app post to a personal profile, so NestTrack hands the post over: the caption is
-// copied, and on a phone the photos or video go into the share sheet (pick Facebook, paste, Post).
-// On a computer it opens Facebook's share box with the Page post, or saves the photo and opens
-// Facebook when there is no Page post to share.
-var _socPfb = null;
-function _socPfbMobile(){
-  var ua=navigator.userAgent||'';
-  return /iPhone|iPad|iPod|Android/i.test(ua) || (/Macintosh/.test(ua) && (navigator.maxTouchPoints||0) > 1);
-}
-function socPfbOpen(o){
-  _socPfb = { caption:String(o.caption||''), media:(o.media||[]).slice(0,10), link:String(o.link||''), postId:String(o.postId||''), files:null, shared:false };
-  var box=document.getElementById('soc-compose'), modal=document.getElementById('soc-modal');
-  if(!box||!modal) return;
-  var mob=_socPfbMobile(), hasMedia=_socPfb.media.length>0;
-  var how = mob ? (hasMedia ? 'Tap the button, pick <b>Facebook</b>, paste your caption and tap Post.' : 'Tap the button, then paste your caption into Facebook and tap Post.')
-    : (_socPfb.link ? 'Facebook opens with your Page post ready to share. Add your caption if you like (it’s copied) and click Post.'
-      : (hasMedia ? 'Your '+(_socPfb.media[0].kind==='video'?'video':'photo'+(_socPfb.media.length>1?'s':''))+' downloads and Facebook opens. Start a post, add the file, paste your caption, and click Post.' : 'Facebook opens. Start a post, paste your caption, and click Post.'));
-  modal.innerHTML =
-      '<div class="soc-mh"><b>Share to personal Facebook</b><button onclick="socPfbClose()" aria-label="Close">&times;</button></div>'
-    + '<div style="overflow-y:auto;flex:1;"><div class="soc-ed">'
-    +   '<div class="soc-hint" style="font-size:13px;line-height:1.5;">'+how+'</div>'
-    +   '<div class="soc-lab">Your caption (copied for you)</div>'
-    +   '<textarea id="soc-pfb-cap" readonly style="min-height:90px;">'+partnerEsc(_socPfb.caption)+'</textarea>'
-    +   '<div class="soc-hint" id="soc-pfb-say" style="margin-top:6px;"></div>'
-    + '</div></div>'
-    + '<div class="soc-mf"><div class="soc-say"></div>'
-    +   '<button class="soc-draft" onclick="socPfbClose()">Skip</button>'
-    +   '<button class="soc-new" id="soc-pfb-go" onclick="socPfbGo()" style="background:#1877F2;">Share to personal Facebook</button></div>';
-  box.classList.add('on');
-  // On a phone the files are fetched now, so the tap can open the share sheet straight away.
-  if(mob && hasMedia) _socPfbFiles().catch(function(){});
-}
-window.socPfbOpen=socPfbOpen;
-async function _socPfbFiles(){
-  var s=_socPfb; if(!s) return [];
-  if(s.files) return s.files;
-  var out=[];
-  for(var i=0;i<s.media.length;i++){
-    var m=s.media[i];
-    if(m.file){ out.push(m.file); continue; }
-    if(!/^https:\/\//.test(m.url||'')) continue;
-    var r=await fetch(m.url); if(!r.ok) continue;
-    var b=await r.blob(), ext=m.kind==='video' ? (/quicktime/.test(b.type)?'mov':'mp4') : 'jpg';
-    out.push(new File([b], 'nesttrack-'+(i+1)+'.'+ext, { type: b.type || (m.kind==='video'?'video/mp4':'image/jpeg') }));
-  }
-  s.files=out;
-  return out;
-}
-function _socPfbSay(t){ var el=document.getElementById('soc-pfb-say'); if(el) el.textContent=t; }
-async function socPfbGo(){
-  var s=_socPfb; if(!s) return;
-  // The caption first, while the tap still counts as the agent's own action.
-  var copied=false;
-  try { await navigator.clipboard.writeText(s.caption); copied=true; } catch(e){
-    try { var ta=document.getElementById('soc-pfb-cap'); ta.removeAttribute('readonly'); ta.select(); copied=document.execCommand('copy'); ta.setAttribute('readonly',''); } catch(e2){}
-  }
-  var mob=_socPfbMobile();
-  try {
-    if(mob && navigator.share){
-      var files=s.files || await _socPfbFiles();
-      if(files.length && navigator.canShare && navigator.canShare({ files:files })){ await navigator.share({ files:files }); s.shared=true; }
-      else if(s.link){ await navigator.share({ url:s.link }); s.shared=true; }
-      else { window.location.href='https://www.facebook.com/'; s.shared=true; }
-    } else if(s.link){
-      window.open('https://www.facebook.com/sharer/sharer.php?u='+encodeURIComponent(s.link), '_blank', 'noopener');
-      s.shared=true;
-    } else {
-      var fs=await _socPfbFiles();
-      fs.forEach(function(f){ var a=document.createElement('a'); a.href=URL.createObjectURL(f); a.download=f.name; document.body.appendChild(a); a.click(); setTimeout(function(){ URL.revokeObjectURL(a.href); a.remove(); }, 4000); });
-      window.open('https://www.facebook.com/', '_blank', 'noopener');
-      s.shared=true;
-    }
-  } catch(e){
-    if(e && e.name==='AbortError'){ _socPfbSay('Closed without sharing. Tap the button to try again.'); return; }
-    // The share sheet isn't available here: fall back to Facebook itself.
-    if(s.link) window.open('https://www.facebook.com/sharer/sharer.php?u='+encodeURIComponent(s.link), '_blank', 'noopener');
-    else window.open('https://www.facebook.com/', '_blank', 'noopener');
-    s.shared=true;
-  }
-  if(s.shared){
-    _socPfbSay((copied?'Caption copied. ':'')+'Finish posting in Facebook, then come back.');
-    var go=document.getElementById('soc-pfb-go'); if(go){ go.textContent='Done ✓'; go.setAttribute('onclick','socPfbClose(true)'); go.style.background='var(--green)'; }
-    if(s.postId){
-      _socialApi('/api/v1/social/posts/pfb', 'POST', { id:s.postId }).then(function(){
-        var p=(_soc.posts||[]).find(function(x){ return x.id===s.postId; }); if(p) p.pfbDone=true;
-      }).catch(function(){});
-    }
-  }
-}
-window.socPfbGo=socPfbGo;
-function socPfbClose(){
-  _socPfb=null;
-  var box=document.getElementById('soc-compose'); if(box) box.classList.remove('on');
-  renderSocialPage();
-}
-window.socPfbClose=socPfbClose;
-// From a post in Live (a scheduled one that went out, or one shared later).
-function socPfbFromPost(id){
-  var p=(_soc.posts||[]).find(function(x){ return x.id===id; }); if(!p) return;
-  var link=((p.channels||[]).filter(function(x){ return x.type==='facebook' && x.state==='done' && /^https:\/\//.test(x.link||''); })[0]||{}).link||'';
-  var media=(p.media||[]).filter(function(m){ return /^https:\/\//.test(m.url||''); }).map(function(m){ return { url:m.url, kind:m.kind }; });
-  // Its files are cleared an hour after posting; the still made for it stands in for a photo then.
-  if(!media.length && /^https:\/\//.test(p.thumb||'') && !(p.media||[]).some(function(m){ return m.kind==='video'; })) media=[{ url:p.thumb, kind:'image' }];
-  socPfbOpen({ caption:p.caption||'', media:media, link:link, postId:p.id });
-}
-window.socPfbFromPost=socPfbFromPost;
 
 // ── Posting schedule ──
 // _soc.s is the schedule being edited: a list of "<day 0-6, Sunday first>-<HH:MM>".
