@@ -26776,6 +26776,44 @@ var DEFAULT_OFFER_FIELDS = [
   {key:'notes',          label:'Notes / Cover Letter',           type:'textarea', required:false},
 ];
 
+// Every term on the listing's offer form, in form order. One list for the offer card, the
+// review screen, every email and both compare views, so a term (or a custom field) is never left out.
+function _offerFormFields(listing){ return (listing&&Array.isArray(listing.customFields)&&listing.customFields.length)?listing.customFields:DEFAULT_OFFER_FIELDS; }
+var _OFFER_FOLDED  = {inspectionDays:1, homeSaleAddr:1, escalationMax:1, notes:1};
+var _OFFER_CONTACT = {agentName:1, agentBrokerage:1, agentPhone:1, agentEmail:1};
+function _offerTermVal(f, o){
+  var key=f.key, v=o[key];
+  if(v===undefined||v===null) v='';
+  if(Array.isArray(v)) v=v.join(', ');
+  if(typeof v==='boolean') v=v?'Yes':'No';
+  v=String(v).trim();
+  if(key==='inspectionCont') return v==='Yes'?'Yes — '+(o.inspectionDays||'?')+' days':v;
+  if(key==='homeSaleCont')   return v==='Yes'?'Yes'+(o.homeSaleAddr?' — '+o.homeSaleAddr:''):'';
+  if(key==='escalation')     return v==='Yes'?'Yes — max '+(o.escalationMax||'?'):v;
+  if(key==='closingCosts' && v && v.charAt(0)!=='$') return '$'+v;
+  if(key==='buyerAgentComm' && v && v.indexOf('%')<0) return v+'%';
+  if(v && f.type==='date' && /^\d{4}-\d{2}-\d{2}$/.test(v)){ var d=new Date(v+'T12:00:00'); if(!isNaN(d)) return d.toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'}); }
+  if(v && f.type==='datetime'){ var dt=new Date(v); if(!isNaN(dt)) return dt.toLocaleString('en-US',{month:'short',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit'}); }
+  return v;
+}
+// mode 'card': the offer card (price and agent name are already in its header, contact shown).
+// anything else: summaries and emails, ending with "Submitted By".
+function _offerTermRows(o, listing, mode){
+  var rows=[], card=(mode==='card');
+  _offerFormFields(listing).forEach(function(f){
+    if(!f||!f.key||_OFFER_FOLDED[f.key]) return;
+    if(card && (f.key==='offerPrice'||f.key==='agentName'||f.key==='agentBrokerage')) return;
+    if(!card && _OFFER_CONTACT[f.key]) return;
+    var v=_offerTermVal(f,o); if(v) rows.push([f.label||f.key, v]);
+  });
+  if(!card && o.agentName) rows.push(['Submitted By', o.agentName+(o.agentBrokerage?' — '+o.agentBrokerage:'')]);
+  return rows;
+}
+// The compare views: every form field (raw), notes last.
+function _offerCompareFields(listing){
+  return _offerFormFields(listing).filter(function(f){ return f&&f.key&&f.key!=='notes'; }).map(function(f){ return {key:f.key,label:f.label||f.key}; }).concat([{key:'notes',label:'Notes'}]);
+}
+
 var OFFER_STATUSES = ['Received','Under Review','Countered','Accepted','Rejected'];
 var STATUS_COLORS  = {
   'Received':     {bg:'#EFF6FF',color:'#1D4ED8',border:'#BFDBFE'},
@@ -27580,17 +27618,7 @@ async function viewOffers(listingId) {
           + '</select>'
           + '</div>'
           + '<div style="display:grid;grid-template-columns:1fr 1fr;gap:6px 16px;font-size:12px;margin-bottom:10px;">'
-          + offerDetailRow('Financing', o.financingType)
-          + offerDetailRow('Inspection', o.inspectionCont==='Yes' ? 'Yes — '+(o.inspectionDays||'?')+' days' : o.inspectionCont||'—')
-          + offerDetailRow('Financing Cont.', o.financingCont)
-          + offerDetailRow('Appraisal Cont.', o.appraisalCont)
-          + offerDetailRow('Closing Date', o.closingDate)
-          + offerDetailRow('Escalation', o.escalation==='Yes' ? 'Yes — max '+(o.escalationMax||'?') : o.escalation||'—')
-          + offerDetailRow('Closing Costs', o.closingCosts ? '$'+o.closingCosts : '—')
-          + offerDetailRow('Buyer Agent Comm.', o.buyerAgentComm ? o.buyerAgentComm+'%' : '—')
-          + offerDetailRow('Expires', o.expiration||'—')
-          + offerDetailRow('Agent Phone', o.agentPhone)
-          + offerDetailRow('Agent Email', o.agentEmail)
+          + _offerTermRows(o, listing, 'card').map(function(r){ return offerDetailRow(r[0], r[1]); }).join('')
           + '</div>'
           + (o.notes ? '<div style="font-size:12px;color:var(--text2);background:var(--surface2);padding:8px 10px;border-radius:var(--r);margin-bottom:10px;font-style:italic;">'+partnerEsc(o.notes)+'</div>' : '')
           + _counterHistoryHtml(o)
@@ -27611,7 +27639,7 @@ window.viewOffers = viewOffers;
 
 function offerDetailRow(label, val) {
   if (!val || val==='—') return '';
-  return '<div><span style="color:var(--text3);">'+label+':</span> <strong>'+partnerEsc(String(val))+'</strong></div>';
+  return '<div><span style="color:var(--text3);">'+partnerEsc(String(label))+':</span> <strong>'+partnerEsc(String(val))+'</strong></div>';
 }
 
 async function updateOfferStatus(listingId, offerId, status) {
@@ -27810,26 +27838,7 @@ async function showOfferComparison(listingId) {
     var offers = [];
     snap.forEach(function(d){ offers.push(Object.assign({id:d.id},d.data())); });
 
-    var compareFields = [
-      {key:'offerPrice',     label:'Offer Price'},
-      {key:'financingType',  label:'Financing'},
-      {key:'downPayment',    label:'Down Payment'},
-      {key:'inspectionCont', label:'Inspection Contingency'},
-      {key:'inspectionDays', label:'Inspection Period'},
-      {key:'financingCont',  label:'Financing Contingency'},
-      {key:'appraisalCont',  label:'Appraisal Contingency'},
-      {key:'closingDate',    label:'Closing Date'},
-      {key:'escalation',     label:'Escalation Clause'},
-      {key:'escalationMax',  label:'Escalation Max'},
-      {key:'closingCosts',   label:'Closing Cost Assistance'},
-      {key:'buyerAgentComm', label:'Buyer Agent Commission'},
-      {key:'expiration',     label:'Offer Expires'},
-      {key:'agentName',      label:'Buyer Agent'},
-      {key:'agentBrokerage', label:'Brokerage'},
-      {key:'agentPhone',     label:'Agent Phone'},
-      {key:'agentEmail',     label:'Agent Email'},
-      {key:'notes',          label:'Notes'},
-    ];
+    var compareFields = _offerCompareFields(listing);
 
     // Find best price for highlighting
     var prices = offers.map(function(o){ return parseFloat((o.offerPrice||'0').replace(/[^0-9.]/g,'')); });
@@ -28011,18 +28020,7 @@ async function sendOfferToClient(listingId, offerId) {
   oLabel.style.cssText = 'font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.1em;color:var(--green-dk);margin-bottom:8px;';
   oLabel.textContent = 'Offer Summary';
   offerDiv.appendChild(oLabel);
-  var oRows = [
-    ['Offer Price', o.offerPrice],
-    ['Financing', o.financingType],
-    ['Inspection', o.inspectionCont==='Yes'?'Yes — '+(o.inspectionDays||'?')+' days':o.inspectionCont],
-    ['Financing Cont.', o.financingCont],
-    ['Appraisal Cont.', o.appraisalCont],
-    ['Closing Date', o.closingDate],
-    ['Escalation', o.escalation==='Yes'?'Yes — max '+(o.escalationMax||'?'):(o.escalation==='No'?'No':null)],
-    ['Closing Costs', o.closingCosts?'$'+o.closingCosts:null],
-    ['Buyer Agent Comm.', o.buyerAgentComm?o.buyerAgentComm+'%':null],
-    ['Submitted By', o.agentName+(o.agentBrokerage?' — '+o.agentBrokerage:'')],
-  ].filter(function(r){return r[1];});
+  var oRows = _offerTermRows(o, listing);
   oRows.forEach(function(r){
     var row = document.createElement('div');
     row.style.cssText = 'display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid #f4f4f4;font-size:13px;';
@@ -28214,22 +28212,8 @@ async function confirmSendOffer(listingId, offerId) {
   var agentName = (assignedAgent&&assignedAgent.name)||((userProfile.firstName||'')+' '+(userProfile.lastName||'')).trim()||'Your Agent';
   var clientFirst = client.firstName||'there';
 
-  var detailRows = [
-    ['Offer Price', o.offerPrice],
-    ['Financing Type', o.financingType],
-    ['Down Payment', o.downPayment],
-    ['Inspection Contingency', o.inspectionCont==='Yes'?'Yes — '+(o.inspectionDays||'?')+' days':o.inspectionCont],
-    ['Financing Contingency', o.financingCont],
-    ['Appraisal Contingency', o.appraisalCont],
-    ['Contingent on Home Sale', o.homeSaleCont==='Yes'?'Yes'+(o.homeSaleAddr?' — '+o.homeSaleAddr:''):o.homeSaleCont==='No'?null:null],
-    ['Requested Closing Date', o.closingDate],
-    ['Escalation Clause', o.escalation==='Yes'?'Yes — max '+(o.escalationMax||'?'):(o.escalation==='No'?'No':null)],
-    ['Closing Cost Assistance', o.closingCosts?'$'+o.closingCosts:null],
-    ['Buyer Agent Commission', o.buyerAgentComm?o.buyerAgentComm+'%':null],
-    ['Offer Expires', o.expiration],
-    ['Submitted By', o.agentName+(o.agentBrokerage?' — '+o.agentBrokerage:'')],
-  ].filter(function(r){return r[1];}).map(function(r){
-    return '<tr><td style="padding:7px 12px;border-bottom:1px solid #f4f4f4;color:#666;font-size:13px;white-space:nowrap;">'+r[0]+'</td>'
+  var detailRows = _offerTermRows(o, listing).map(function(r){
+    return '<tr><td style="padding:7px 12px;border-bottom:1px solid #f4f4f4;color:#666;font-size:13px;white-space:nowrap;">'+partnerEsc(r[0])+'</td>'
       +'<td style="padding:7px 12px;border-bottom:1px solid #f4f4f4;font-size:13px;font-weight:600;color:#1a1a1a;">'+partnerEsc(r[1])+'</td></tr>';
   }).join('');
 
@@ -28758,20 +28742,8 @@ async function autoSendOfferToClient(listingId, offerId, listingData) {
     var client = cSnap.data();
     if (!client.email) return;
     var clientFirst = client.firstName || 'there';
-    var detailRows = [
-      ['Offer Price', o.offerPrice],
-      ['Financing', o.financingType],
-      ['Down Payment', o.downPayment],
-      ['Inspection', o.inspectionCont==='Yes'?'Yes — '+(o.inspectionDays||'?')+' days':o.inspectionCont],
-      ['Financing Cont.', o.financingCont],
-      ['Appraisal Cont.', o.appraisalCont],
-      ['Closing Date', o.closingDate],
-      ['Escalation', o.escalation==='Yes'?'Yes — max '+(o.escalationMax||'?'):(o.escalation==='No'?'No':null)],
-      ['Closing Costs', o.closingCosts?'$'+o.closingCosts:null],
-      ['Buyer Agent Comm.', o.buyerAgentComm?o.buyerAgentComm+'%':null],
-      ['Submitted By', o.agentName+(o.agentBrokerage?' — '+o.agentBrokerage:'')],
-    ].filter(function(r){ return r[1]; }).map(function(r){
-      return '<tr><td style="padding:7px 12px;border-bottom:1px solid #f4f4f4;color:#666;font-size:13px;">'+r[0]+'</td>'
+    var detailRows = _offerTermRows(o, listingData).map(function(r){
+      return '<tr><td style="padding:7px 12px;border-bottom:1px solid #f4f4f4;color:#666;font-size:13px;">'+partnerEsc(r[0])+'</td>'
         +'<td style="padding:7px 12px;border-bottom:1px solid #f4f4f4;font-size:13px;font-weight:600;color:#1a1a1a;">'+partnerEsc(r[1])+'</td></tr>';
     }).join('');
     var emailHtml = '<div style="font-family:Georgia,serif;max-width:560px;margin:0 auto;color:#1a1a1a;">'
@@ -28886,26 +28858,7 @@ async function emailComparisonToClient(listingId) {
   if (!offers.length) { alert('No offers to compare.'); return; }
   var clientFirst = client.firstName || 'there';
   var agentName = (assignedAgent&&assignedAgent.name)||((userProfile.firstName||'')+' '+(userProfile.lastName||'')).trim()||'Your Agent';
-  var allFields = [
-    {key:'offerPrice',     label:'Offer Price'},
-    {key:'financingType',  label:'Financing Type'},
-    {key:'downPayment',    label:'Down Payment'},
-    {key:'inspectionCont', label:'Inspection Contingency'},
-    {key:'inspectionDays', label:'Inspection Period'},
-    {key:'financingCont',  label:'Financing Contingency'},
-    {key:'appraisalCont',  label:'Appraisal Contingency'},
-    {key:'closingDate',    label:'Closing Date'},
-    {key:'escalation',     label:'Escalation Clause'},
-    {key:'escalationMax',  label:'Escalation Max'},
-    {key:'closingCosts',   label:'Closing Cost Assistance'},
-    {key:'buyerAgentComm', label:'Buyer Agent Commission'},
-    {key:'expiration',     label:'Offer Expires'},
-    {key:'agentName',      label:'Buyer Agent'},
-    {key:'agentBrokerage', label:'Brokerage'},
-    {key:'agentPhone',     label:'Agent Phone'},
-    {key:'agentEmail',     label:'Agent Email'},
-    {key:'notes',          label:'Notes'},
-  ];
+  var allFields = _offerCompareFields(listing);
   var prices = offers.map(function(o){ return parseFloat((o.offerPrice||'0').replace(/[^0-9.]/g,'')); });
   var maxP = Math.max.apply(null,prices);
   var minP = Math.min.apply(null,prices);
