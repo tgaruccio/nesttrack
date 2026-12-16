@@ -33641,7 +33641,7 @@ function _srDeclinesBlock() {
   if (!d.length) return '';
   var h = '<div style="font-size:12px;font-weight:600;margin:10px 0 6px;">Declined and canceled requests <span style="font-weight:400;color:var(--text3);">· shown to your seller, so they see every request</span></div>';
   d.forEach(function(x, ix){
-    var who = x.by === 'buyer' ? 'Canceled by the buyer\'s agent' : (x.by === 'seller' ? 'Declined by the seller' : 'Declined');
+    var who = x.by === 'buyer' ? 'Canceled by the buyer\'s agent' : (x.by === 'seller' ? 'Declined by the seller' : (x.by === 'unknown' ? 'Canceled' : 'Declined'));
     h += '<label style="display:flex;gap:8px;align-items:flex-start;font-size:12px;padding:6px 8px;border:1px solid var(--border);border-radius:var(--r);margin-bottom:5px;cursor:pointer;background:var(--surface2);">'
       + '<input type="checkbox" class="sr-dec-keep" data-ix="'+ix+'"' + (x.keep === false ? '' : ' checked') + ' style="margin-top:1px;"/>'
       + '<span><b>' + partnerEsc(_srFmtDay(x.date)) + '</b> · ' + who + (x.reason ? ' — ' + partnerEsc(x.reason) : '') + (_srInPeriod(x.date) ? '' : ' <span style="color:var(--text3);">(before this report)</span>') + '</span></label>';
@@ -33770,18 +33770,20 @@ async function _srReadShowingTime(pdf) {
   var feedback = [], activity = [];
   Object.keys(pages).map(Number).sort(function(a, b){ return a - b; }).forEach(function(pn){
     var rows = rowsOf(pages[pn]);
-    var mode = '', cols = null, rec = null, ansX = 0;
+    var mode = '', cols = null, names = [], rec = null, ansX = 0;
+    // Columns are read by their header name: the agent and homeowner versions differ.
+    var colNamed = function(re){ for (var j = 0; j < names.length; j++) if (re.test(names[j])) return j; return -1; };
     rows.forEach(function(r){
       var t = r.items.map(function(i){ return i.s; }).join(' ');
       // A table header sets the mode and the column edges for the rows under it.
-      if (/^Activity Details\b/.test(t) && /Available to Homeowner/.test(t)) {
+      if (/^Activity Details\b/.test(t) && /Received/.test(t)) {
         mode = 'fb'; rec = null;
-        cols = r.items.map(function(i){ return i.x; });
+        cols = r.items.map(function(i){ return i.x; }); names = r.items.map(function(i){ return i.s; });
         return;
       }
       if (/^Activity Type\b/.test(t) && /Activity Date/.test(t)) {
         mode = 'act'; rec = null;
-        cols = r.items.map(function(i){ return i.x; });
+        cols = r.items.map(function(i){ return i.x; }); names = r.items.map(function(i){ return i.s; });
         return;
       }
       if (/^(Feedback Responses|Listing Activity Details|Feedback at a Glance)$/.test(t) || /^Page \d+ of \d+$/.test(t)) return;
@@ -33794,7 +33796,8 @@ async function _srReadShowingTime(pdf) {
         if (colOf(first.x) === 0 && /^Showing$/i.test(first.s)) {
           rec = { date: '', time: '', agent: '', shared: '', qa: [], _q: null };
           feedback.push(rec);
-          r.items.forEach(function(i){ var c = colOf(i.x); if (c === 1) rec.agent = i.s; if (c === 3) rec.shared = i.s; });
+          var cAg = colNamed(/Showing Agent/i), cSh = colNamed(/Available/i);
+          r.items.forEach(function(i){ var c = colOf(i.x); if (c === cAg) rec.agent = i.s; if (c === cSh) rec.shared = i.s; });
           return;
         }
         if (!rec) return;
@@ -33802,7 +33805,7 @@ async function _srReadShowingTime(pdf) {
           rec.date = ymd(first.s); rec.time = first.s.replace(/^\S+\s*/, '');
           return;
         }
-        if (!rec.qa.length && rec._q === null && r.items.length >= 1 && colOf(first.x) === 1 && !/[?:.]$/.test(first.s)) return;   // brokerage line
+        if (!rec.qa.length && rec._q === null && r.items.length >= 1 && colOf(first.x) === colNamed(/Showing Agent/i) && !/[?:.]$/.test(first.s)) return;   // brokerage line
         // Questions sit to the left, answers start at one x. The first two-piece row sets that x.
         if (r.items.length >= 2 && /[?:.)]$/.test(first.s)) {
           if (!ansX) ansX = r.items[1].x;
@@ -33818,10 +33821,15 @@ async function _srReadShowingTime(pdf) {
       }
 
       // Activity details: a row with a date in the date column starts a new entry.
-      var dateCell = r.items.filter(function(i){ return colOf(i.x) === 1; }).map(function(i){ return i.s; }).join(' ');
-      if (/^\d{1,2}\/\d{1,2}\/\d{4}/.test(dateCell)) { rec = { cells: ['', '', '', '', ''] }; activity.push(rec); }
+      var cDate = colNamed(/Activity Date/i);
+      var dateCell = r.items.filter(function(i){ return colOf(i.x) === cDate; }).map(function(i){ return i.s; }).join(' ');
+      if (/^\d{1,2}\/\d{1,2}\/\d{4}/.test(dateCell)) {
+        // Cells in a fixed order: type, date, showing agent, notes, feedback.
+        rec = { cells: ['', '', '', '', ''], map: [colNamed(/Activity Type/i), cDate, colNamed(/Showing Agent/i), colNamed(/Notes|Comments/i), colNamed(/^Feedback/i)] };
+        activity.push(rec);
+      }
       if (!rec) return;
-      r.items.forEach(function(i){ var c = Math.min(colOf(i.x), 4); rec.cells[c] = (rec.cells[c] ? rec.cells[c] + ' ' : '') + i.s; });
+      r.items.forEach(function(i){ var k = rec.map.indexOf(colOf(i.x)); if (k < 0) return; rec.cells[k] = (rec.cells[k] ? rec.cells[k] + ' ' : '') + i.s; });
     });
   });
 
@@ -33850,11 +33858,12 @@ async function _srReadShowingTime(pdf) {
       showings.push({ date: date, time: time, agent: agent.split(/\s{2,}/)[0], feedback: fbx.feedback || '', answers: fbx.answers || [],
         fbStatus: /not received/i.test(fbCell) ? 'none' : (/received/i.test(fbCell) ? 'received' : '') });
     } else if (/^(Declined|Canceled|Cancelled) Showing/i.test(type)) {
-      var t = clean(type), by = 'listing', reason = '';
+      // No "by …" (the homeowner version leaves it out): who canceled is not known.
+      var t = clean(type), by = /\bby\s/i.test(type) ? 'listing' : (/^Declined/i.test(type) ? 'listing' : 'unknown'), reason = '';
       var bm = /^(?:Declined|Canceled|Cancelled) Showing\s*(?:by\s+(.+?)\s*\((Showing Agent|Listing Agent|Seller|Owner|Homeowner|Listing Office|Showing Desk)\))?\s*(.*)$/i.exec(t);
       if (bm) {
         var role = (bm[2] || '').toLowerCase();
-        by = /showing agent/.test(role) ? 'buyer' : (/seller|owner/.test(role) ? 'seller' : 'listing');
+        if (role) by = /showing agent/.test(role) ? 'buyer' : (/seller|owner/.test(role) ? 'seller' : 'listing');
         reason = bm[3] || '';
       }
       // A showing dropped because the listing changed status (went under contract) is not news.
@@ -33863,6 +33872,7 @@ async function _srReadShowingTime(pdf) {
     } else if (/^Price Change/i.test(type) && !/Notification/i.test(type)) {
       var pm = /From\s+(\$[\d,]+)\s+to\s+(\$[\d,]+)/i.exec(notes);
       if (pm) { prices.push(pm); timeline.push({ date: date, text: 'Price adjusted to ' + pm[2] }); }
+      else { prices.push(null); timeline.push({ date: date, text: 'Price adjusted' }); }
     } else if (/^Status Change/i.test(type)) {
       var sm = /From\s+([A-Z ]+?)\s+to\s+([A-Z ]+)/i.exec(notes);
       if (sm) {
@@ -33881,7 +33891,8 @@ async function _srReadShowingTime(pdf) {
   // "Listed at $X": the price before the first change, or today's price when it never changed.
   var listedRow = timeline.find(function(t){ return t._listed; });
   if (listedRow) {
-    var startPrice = prices.length ? prices[prices.length - 1][1] : ((/Price:\s*(\$[\d,]+)/.exec(all) || [])[1] || '');
+    // Unknown when the report gives a price change without the amounts.
+    var startPrice = prices.length ? (prices[prices.length - 1] ? prices[prices.length - 1][1] : '') : ((/Price:\s*(\$[\d,]+)/.exec(all) || [])[1] || '');
     if (startPrice) listedRow.text = 'Listed at ' + startPrice;
     delete listedRow._listed;
   }
@@ -35028,7 +35039,7 @@ function srBuildEmailHtml() {
     showings.forEach(function(s){ if (s.date && _srInPeriod(s.date)) byDay[s.date] = (byDay[s.date] || 0) + 1; });
     var rowsD = Object.keys(byDay).map(function(ymd){ return { ymd: ymd, html: '<b>'+fmtDay(ymd, true)+'</b>'+(byDay[ymd] > 1 ? ' — '+byDay[ymd]+' showings' : ''), dot: ac, col: '#1d2430' }; });
     declines.forEach(function(d){
-      var who = d.by === 'buyer' ? 'canceled by the buyer\'s agent' : (d.by === 'seller' ? 'you declined this showing request' : 'showing request declined');
+      var who = d.by === 'buyer' ? 'canceled by the buyer\'s agent' : (d.by === 'seller' ? 'you declined this showing request' : (d.by === 'unknown' ? 'showing canceled' : 'showing request declined'));
       rowsD.push({ ymd: d.date, html: '<b>'+fmtDay(d.date, true)+'</b> — '+who+(d.reason ? ' ('+esc(d.reason)+')' : ''), dot: d.by === 'buyer' ? '#b8bec8' : '#c2410c', col: d.by === 'buyer' ? '#6b7280' : '#9a3412' });
     });
     rowsD.sort(function(a, b){ return a.ymd < b.ymd ? -1 : 1; });
