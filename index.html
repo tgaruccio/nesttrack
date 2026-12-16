@@ -5623,6 +5623,8 @@ async function _firebaseInit() {
         else if (/custompage=/.test(location.hash || '')) { if (typeof _cpHashOpen === 'function') _cpHashOpen(); }
         else if (typeof _stepQueueRun === 'function') _stepQueueRun();
       } catch(e){} }, 2500);
+      // ShowingTime reports that arrived by email are read and matched to their listing.
+      setTimeout(function(){ try { if (typeof _stProcessPending === 'function') _stProcessPending(); } catch(e){} }, 9000);
     } else {
       window._isAuthed = false;
       window._authInProgress = false;
@@ -27838,26 +27840,7 @@ async function showOfferComparison(listingId) {
     var offers = [];
     snap.forEach(function(d){ offers.push(Object.assign({id:d.id},d.data())); });
 
-    var compareFields = [
-      {key:'offerPrice',     label:'Offer Price'},
-      {key:'financingType',  label:'Financing'},
-      {key:'downPayment',    label:'Down Payment'},
-      {key:'inspectionCont', label:'Inspection Contingency'},
-      {key:'inspectionDays', label:'Inspection Period'},
-      {key:'financingCont',  label:'Financing Contingency'},
-      {key:'appraisalCont',  label:'Appraisal Contingency'},
-      {key:'closingDate',    label:'Closing Date'},
-      {key:'escalation',     label:'Escalation Clause'},
-      {key:'escalationMax',  label:'Escalation Max'},
-      {key:'closingCosts',   label:'Closing Cost Assistance'},
-      {key:'buyerAgentComm', label:'Buyer Agent Commission'},
-      {key:'expiration',     label:'Offer Expires'},
-      {key:'agentName',      label:'Buyer Agent'},
-      {key:'agentBrokerage', label:'Brokerage'},
-      {key:'agentPhone',     label:'Agent Phone'},
-      {key:'agentEmail',     label:'Agent Email'},
-      {key:'notes',          label:'Notes'},
-    ];
+    var compareFields = _offerCompareFields(listing);
 
     // Find best price for highlighting
     var prices = offers.map(function(o){ return parseFloat((o.offerPrice||'0').replace(/[^0-9.]/g,'')); });
@@ -28877,26 +28860,7 @@ async function emailComparisonToClient(listingId) {
   if (!offers.length) { alert('No offers to compare.'); return; }
   var clientFirst = client.firstName || 'there';
   var agentName = (assignedAgent&&assignedAgent.name)||((userProfile.firstName||'')+' '+(userProfile.lastName||'')).trim()||'Your Agent';
-  var allFields = [
-    {key:'offerPrice',     label:'Offer Price'},
-    {key:'financingType',  label:'Financing Type'},
-    {key:'downPayment',    label:'Down Payment'},
-    {key:'inspectionCont', label:'Inspection Contingency'},
-    {key:'inspectionDays', label:'Inspection Period'},
-    {key:'financingCont',  label:'Financing Contingency'},
-    {key:'appraisalCont',  label:'Appraisal Contingency'},
-    {key:'closingDate',    label:'Closing Date'},
-    {key:'escalation',     label:'Escalation Clause'},
-    {key:'escalationMax',  label:'Escalation Max'},
-    {key:'closingCosts',   label:'Closing Cost Assistance'},
-    {key:'buyerAgentComm', label:'Buyer Agent Commission'},
-    {key:'expiration',     label:'Offer Expires'},
-    {key:'agentName',      label:'Buyer Agent'},
-    {key:'agentBrokerage', label:'Brokerage'},
-    {key:'agentPhone',     label:'Agent Phone'},
-    {key:'agentEmail',     label:'Agent Email'},
-    {key:'notes',          label:'Notes'},
-  ];
+  var allFields = _offerCompareFields(listing);
   var prices = offers.map(function(o){ return parseFloat((o.offerPrice||'0').replace(/[^0-9.]/g,'')); });
   var maxP = Math.max.apply(null,prices);
   var minP = Math.min.apply(null,prices);
@@ -32967,6 +32931,8 @@ function srToggleOffer(id, on) {
 window.srToggleOffer = srToggleOffer;
 
 function srOpenBuilderWithListing(listingId, l) {
+  _srLoadBrand();
+  setTimeout(function(){ _srLoadStReport(listingId); }, 600);
   var showings = srMatchShowings(l.address||'');
   _srCurrent = {
     listingId: listingId,
@@ -33126,11 +33092,21 @@ function _srApplyAiDraft(listingId, l) {
       var b = norm(x.agent);
       return !a || !b || b.indexOf(last) !== -1 || a.indexOf(b.split(' ').pop()) !== -1;
     });
-    if (hit) { hit._aiHit = true; if (s.feedback && !hit.feedback) hit.feedback = s.feedback; if (!hit.agent && s.agent) hit.agent = s.agent; return; }
-    c.showings.push({ date: s.date || '', agent: s.agent || '', feedback: s.feedback || '', keep: true, _aiHit: true });
+    var extra = function(x){
+      if (Array.isArray(s.answers) && s.answers.length && !(x.answers && x.answers.length)) x.answers = s.answers.filter(function(a){ return a && a.q && a.a; });
+      if (s.hide === true) x.fbHide = true;
+      if (s.edited_feedback != null && String(s.edited_feedback).trim()) x.fbEdit = String(s.edited_feedback);
+    };
+    if (hit) { hit._aiHit = true; if (s.feedback && !hit.feedback) hit.feedback = s.feedback; if (!hit.agent && s.agent) hit.agent = s.agent; extra(hit); return; }
+    var nx = { date: s.date || '', agent: s.agent || '', feedback: s.feedback || '', keep: true, _aiHit: true };
+    extra(nx); c.showings.push(nx);
     added++;
   });
   (c.showings || []).forEach(function(x){ delete x._aiHit; });
+  // Declined and canceled requests, the listing timeline and answer counts the AI read.
+  if ((d.declines && d.declines.length) || (d.timeline && d.timeline.length) || (d.glance && d.glance.length)) {
+    _srApplyShowingTime({ showings: [], declines: d.declines && d.declines.length ? d.declines : null, timeline: d.timeline || [], glance: d.glance || [] });
+  }
   if (Number(d.showingCount) > 0) c.quickShowingCount = Number(d.showingCount);
   if (Number(d.showingTotal) > 0) c.quickTotalShowings = Number(d.showingTotal);
   if (d.reverseProspecting != null) c.reverseProspecting = Number(d.reverseProspecting) || 0;
@@ -33346,14 +33322,26 @@ function srSaveCurrentTab() {
   if (tab==='showings') {
     // Save showing edits
     var rows = document.querySelectorAll('.sr-showing-row');
+    var _prevSh = _srCurrent.showings || [];
     _srCurrent.showings = Array.from(rows).map(function(row) {
-      return {
-        date: (row.querySelector('.sr-sh-date')||{}).value||'',
-        agent: (row.querySelector('.sr-sh-agent')||{}).value||'',
-        keep: (row.querySelector('.sr-sh-keep')||{}).checked!==false,
-        feedback: (row.querySelector('.sr-sh-fb')||{}).value||''
-      };
+      // Start from the showing as it was, so what the screen does not show (answers, edits) is kept.
+      var ix = Number(row.getAttribute('data-ix'));
+      var base = (!isNaN(ix) && row.hasAttribute('data-ix') && _prevSh[ix]) ? Object.assign({}, _prevSh[ix]) : {};
+      base.date = (row.querySelector('.sr-sh-date')||{}).value||'';
+      base.agent = (row.querySelector('.sr-sh-agent')||{}).value||'';
+      base.keep = (row.querySelector('.sr-sh-keep')||{}).checked!==false;
+      base.feedback = (row.querySelector('.sr-sh-fb')||{}).value||'';
+      var ed = row.querySelector('.sr-sh-fbedit'), on = row.querySelector('.sr-sh-fbshow');
+      if (ed) { var v = ed.value; if (v.trim() === String(base.feedback).trim()) delete base.fbEdit; else base.fbEdit = v; }
+      if (on) base.fbHide = !on.checked;
+      return base;
     });
+    document.querySelectorAll('.sr-dec-keep').forEach(function(cb){
+      var d = (_srCurrent.declines || [])[Number(cb.getAttribute('data-ix'))];
+      if (d) d.keep = cb.checked;
+    });
+    var inc = document.getElementById('sr-pdf-include');
+    if (inc) _srCurrent.pdfInclude = inc.checked;
     var rpEl = document.getElementById('sr-rp-count');
     if (rpEl) _srCurrent.reverseProspecting = parseInt(rpEl.value)||0;
     var fbEl = document.getElementById('sr-feedback-notes');
@@ -33468,9 +33456,11 @@ function srTabShowings() {
 
   // ---- 1. ShowingTime report ----
   html += '<div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--r);padding:12px 14px;margin-bottom:12px;">'
-    + stepHead(1,'ShowingTime report','Attach the PDF here. When you press Write the report on the last page, it reads every showing and its feedback, adds any showings missing from the list below, and uses only the feedback from this reporting period. It is also attached to your seller\'s email.')
+    + stepHead(1,'ShowingTime report','Add the Listing Activity Report PDF. It fills in every showing, its feedback and answers, declined and canceled requests, and the price and status history. Everything stays editable below.')
     + '<input type="file" id="sr-pdf-attach" accept=".pdf" onchange="srStorePDFAttachment(event)" style="font-size:12px;"/>'
-    + (_srCurrent.pdfAttachName ? '<div style="font-size:11px;color:var(--green-dk);margin-top:4px;">✅ '+partnerEsc(_srCurrent.pdfAttachName)+' ready to attach</div>' : '<div id="sr-pdf-attach-status" style="font-size:11px;color:var(--green-dk);margin-top:4px;display:none;"></div>')
+    + '<div id="sr-pdf-attach-status" style="font-size:11px;color:var(--green-dk);margin-top:4px;'+(_srCurrent.pdfAttachName?'':'display:none;')+'">'+(_srCurrent.pdfAttachName ? '✅ '+partnerEsc(_srCurrent.pdfAttachName)+' added' : '')+'</div>'
+    + _srStAutoNote()
+    + (_srCurrent.pdfAttachName ? '<label style="display:flex;gap:7px;align-items:flex-start;font-size:11.5px;color:var(--text2);margin-top:8px;cursor:pointer;"><input type="checkbox" id="sr-pdf-include"'+(_srCurrent.pdfInclude===false?'':' checked')+' style="margin-top:1px;"/> <span>Also attach the PDF to your seller\'s email. <span style="color:var(--text3);">The PDF shows showing agents\' names and every comment as written, including ones you hide or edit here.</span></span></label>' : '')
     + '</div>';
 
   // ---- 2. Reverse prospecting ----
@@ -33494,19 +33484,20 @@ function srTabShowings() {
     + (sc.upcoming ? ' · ' + _srNum(sc.upcoming) + ' upcoming' : '') + '</span></div>';
 
   html += '<div id="sr-showings-list">';
-  s.forEach(function(sh) {
+  s.forEach(function(sh, shIx) {
     var tag = '', tagCol = 'var(--text3)';
     if (!sh.date) { tag = 'no date'; }
     else if (sh.date > today) { tag = 'upcoming'; tagCol = '#1D4ED8'; }
     else if (_srInPeriod(sh.date)) { tag = 'this report'; tagCol = 'var(--green-dk)'; }
     else { tag = 'earlier'; }
-    html += '<div class="sr-showing-row" style="background:var(--surface2);border:1px solid var(--border);border-radius:var(--r);padding:8px 10px;margin-bottom:6px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;">'
+    html += '<div class="sr-showing-row" data-ix="'+shIx+'" style="background:var(--surface2);border:1px solid var(--border);border-radius:var(--r);padding:8px 10px;margin-bottom:6px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;">'
       + '<input type="checkbox" class="sr-sh-keep"' + (sh.keep === false ? '' : ' checked') + ' style="flex-shrink:0;" title="Count this showing"/>'
       + '<input type="date" class="sr-sh-date" value="'+partnerEsc(sh.date||'')+'" style="font-size:12px;flex:1;min-width:110px;"/>'
       + '<input type="text" class="sr-sh-agent" placeholder="Agent name (not shown to seller)" value="'+partnerEsc(sh.agent||'')+'" style="font-size:12px;flex:3;min-width:150px;"/>'
       + '<input type="hidden" class="sr-sh-fb" value="'+partnerEsc(sh.feedback||'')+'"/>'
       + '<span style="font-size:10.5px;font-weight:600;color:'+tagCol+';flex-shrink:0;min-width:62px;text-align:right;">' + tag + (sh.feedback ? ' · fb' : '') + '</span>'
       + '<button onclick="this.closest(\'.sr-showing-row\').remove()" style="background:none;border:none;color:var(--text3);font-size:16px;cursor:pointer;flex-shrink:0;">✕</button>'
+      + _srFbEditor(sh)
       + '</div>';
   });
   html += '</div>';
@@ -33514,6 +33505,7 @@ function srTabShowings() {
     html += '<div style="font-size:11.5px;color:var(--text3);padding:6px 2px 8px;">No showings listed yet.</div>';
   }
   html += '<button onclick="srAddShowing()" style="width:100%;background:var(--surface2);border:1px dashed var(--border);border-radius:var(--r);padding:9px;font-size:12.5px;cursor:pointer;margin-bottom:8px;">+ Add a showing</button>';
+  html += _srDeclinesBlock();
 
   // Only used when nothing is listed above.
   html += '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding-top:10px;margin-top:4px;border-top:1px solid var(--border);">'
@@ -33524,6 +33516,133 @@ function srTabShowings() {
     + '</div>'
     + '</div>';
   return html;
+}
+
+
+// ── ShowingTime reports that arrive by email ──
+// The agent's reports address: sr-<their lead token>@ the lead email domain.
+function _srReportsAddress(tok) { return tok ? 'sr-' + tok + '@' + LEAD_EMAIL_DOMAIN : ''; }
+async function _stFetchPdf(q) {
+  var key = await _ensureLeadToken(); if (!key) return null;
+  var r = await fetch(PROXY_URL + '/api/v1/st/pdf?' + q, { headers: { 'X-Api-Key': key } });
+  if (!r.ok) return null;
+  return new Uint8Array(await r.arrayBuffer());
+}
+function _stAddrKey(a) {
+  var m = /^\s*(\d+[a-z]?)\s+([a-z0-9]+)/.exec(String(a || '').toLowerCase().replace(/[^a-z0-9 ]/g, ' '));
+  return m ? m[1] + ' ' + m[2] : '';
+}
+// Reads every report waiting for this agent, finds its listing (MLS number, then street address)
+// and files it there. Only the newest report per listing is kept.
+var _stBusy = false;
+async function _stProcessPending() {
+  if (_stBusy || !isAgent || !userProfile || !userProfile.agentId || typeof pdfjsLib === 'undefined') return 0;
+  _stBusy = true; var n = 0;
+  try {
+    var j = await _socialApi('/api/v1/st/pending');
+    var reps = (j && j.reports) || [];
+    if (!reps.length) return 0;
+    var snap = await fb.getDocs(fb.query(fb.collection(fb.db, 'offer_listings'), fb.where('agentId', '==', userProfile.agentId)));
+    var ls = []; snap.forEach(function(d){ ls.push(Object.assign({ id: d.id }, d.data())); });
+    var oldestFirst = reps.slice().sort(function(a, b){ return (a.receivedAt || 0) - (b.receivedAt || 0); });
+    for (var i = 0; i < oldestFirst.length; i++) {
+      var rp = oldestFirst[i];
+      try {
+        var bytes = await _stFetchPdf('id=' + encodeURIComponent(rp.id)); if (!bytes) continue;
+        var pdf = await pdfjsLib.getDocument({ data: bytes }).promise;
+        var r = await _srReadShowingTime(pdf);
+        var k = r ? _stAddrKey(r.meta && r.meta.address) : '', mls = r ? String((r.meta && r.meta.mls) || '') : '';
+        var hit = !r ? null : (ls.find(function(l){ return mls && String(l.mlsNumber || '').replace(/\D/g, '') === mls; })
+          || ls.find(function(l){ return k && _stAddrKey(l.address) === k && l.active !== false; })
+          || ls.find(function(l){ return k && _stAddrKey(l.address) === k; }));
+        if (!hit) { if (rp.status !== 'nomatch') await _socialApi('/api/v1/st/claim', 'POST', { id: rp.id, nomatch: true }); continue; }
+        await _socialApi('/api/v1/st/claim', 'POST', { id: rp.id, listingId: hit.id, reportTo: (r.meta && r.meta.to) || '', data: r });
+        n++;
+      } catch(e1) { console.log('st report:', e1 && e1.message); }
+    }
+  } catch(e) { console.log('st pending:', e && e.message); }
+  finally { _stBusy = false; }
+  return n;
+}
+window._stProcessPending = _stProcessPending;
+// When the builder opens: the newest report that came in for this listing is loaded like an upload,
+// unless the agent already added their own PDF.
+async function _srLoadStReport(listingId) {
+  try {
+    await _stProcessPending();
+    if (!_srCurrent || _srCurrent.listingId !== listingId) return;
+    var d = await fb.getDoc(fb.doc(fb.db, 'offer_listings', listingId));
+    var st = d.exists() ? (d.data().stReport || null) : null;
+    if (!st || !st.key || !_srCurrent || _srCurrent.listingId !== listingId) return;
+    if (_srCurrent.pdfAttachBase64 && !_srCurrent._stAuto) return;
+    if (_srCurrent._stLoadedAt === st.at && _srCurrent.pdfAttachBase64) return;
+    var bytes = await _stFetchPdf('listing=' + encodeURIComponent(listingId)); if (!bytes) return;
+    var bin = ''; for (var i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    _srCurrent.pdfAttachBase64 = btoa(bin);
+    _srCurrent.pdfAttachName = 'ShowingTime report' + (st.reportTo ? ' ' + st.reportTo : '') + '.pdf';
+    _srCurrent._stAuto = true; _srCurrent._stLoadedAt = st.at; _srCurrent._stReportTo = st.reportTo || '';
+    await _srReadPdfNow();
+    if (_srCurrent._activeTab === 'showings') _srRerender('showings');
+  } catch(e) { console.log('sr st load:', e && e.message); }
+}
+window._srLoadStReport = _srLoadStReport;
+// Fills in the reports address on the Showings page.
+async function _srShowReportsAddr() {
+  var el = document.getElementById('sr-st-addr'); if (!el) return;
+  var tok = await _ensureLeadToken();
+  el.value = _srReportsAddress(tok) || 'Could not load your address. Reload and try again.';
+}
+window._srShowReportsAddr = _srShowReportsAddr;
+
+// A comment from a showing, as the seller will see it: on by default, editable, with the answers.
+function _srFbEditor(sh) {
+  var fbk = String(sh.feedback || '').trim(), ans = (sh.answers || []).filter(function(x){ return x && x.a; });
+  if (!fbk && !ans.length) return '';
+  var txt = sh.fbEdit != null ? sh.fbEdit : fbk;
+  return '<div style="flex-basis:100%;margin:4px 0 0 22px;">'
+    + (ans.length ? '<div style="font-size:11px;color:var(--text3);margin-bottom:5px;line-height:1.5;">' + ans.map(function(x){ return partnerEsc(_srGlanceLabel(x.q)) + ': <b style="color:var(--text2);font-weight:600;">' + partnerEsc(x.a) + '</b>'; }).join(' · ') + '</div>' : '')
+    + (fbk ? '<label style="display:flex;gap:6px;align-items:center;font-size:11.5px;color:var(--text2);margin-bottom:4px;cursor:pointer;"><input type="checkbox" class="sr-sh-fbshow"' + (sh.fbHide ? '' : ' checked') + '/> Show this comment to the seller</label>'
+      + '<textarea class="sr-sh-fbedit" rows="2" style="width:100%;box-sizing:border-box;font-size:12px;resize:vertical;">' + partnerEsc(txt) + '</textarea>'
+      + (sh.fbEdit != null ? '<div style="font-size:10.5px;color:var(--text3);margin-top:2px;">Edited. Original: “' + partnerEsc(fbk) + '”</div>' : '') : '')
+    + '</div>';
+}
+// Short names for ShowingTime's usual questions, for the builder and the seller's charts.
+function _srGlanceLabel(q) {
+  q = String(q || '');
+  if (/interested/i.test(q)) return 'Is the buyer interested?';
+  if (/opinion of the price|price/i.test(q)) return 'Opinion of the price';
+  if (/rate this listing/i.test(q)) return 'Rating of the home, 1 to 5';
+  if (/experience/i.test(q)) return 'Showing experience';
+  return q.replace(/[:.]$/, '');
+}
+// The report that came in by itself, and how old it is; then the address to have ShowingTime use.
+function _srStAutoNote() {
+  var h = '';
+  if (_srCurrent._stAuto) {
+    var to = _srCurrent._stReportTo || '', age = to ? Math.round((new Date(_srToday() + 'T12:00:00') - new Date(to + 'T12:00:00')) / 86400000) : 0;
+    h += '<div style="font-size:11.5px;margin-top:6px;padding:7px 9px;border-radius:var(--r);background:' + (age > 2 ? '#FFF7ED' : 'var(--green-lt)') + ';color:' + (age > 2 ? '#9A3412' : 'var(--green-dk)') + ';">'
+      + 'Came in automatically from ShowingTime' + (to ? ', covering through ' + partnerEsc(_srFmtDay(to)) : '') + '.'
+      + (age > 2 ? ' It is ' + age + ' days old. Showings since then are in the list from your calendar, but their feedback is not. Add a newer report above for the latest.' : '')
+      + '</div>';
+  }
+  h += '<details style="margin-top:8px;"' + (_srCurrent._stAuto ? '' : '') + '><summary style="font-size:11.5px;color:var(--blue,#1D4ED8);cursor:pointer;" onclick="setTimeout(_srShowReportsAddr,0)">Have ShowingTime send it here automatically</summary>'
+    + '<div style="font-size:11.5px;color:var(--text2);line-height:1.55;margin-top:6px;">In ShowingTime, open the listing\'s <b>Listing Activity Report</b>, choose to email it on a schedule (daily is best), and add this address as a recipient. It works for all your listings. Each report goes to the right listing on its own, and only the newest is kept.</div>'
+    + '<div style="display:flex;gap:6px;margin-top:6px;"><input id="sr-st-addr" readonly value="Loading…" style="flex:1;font-size:12px;" onfocus="this.select()"/>'
+    + '<button class="btn btn-sm" onclick="var e=document.getElementById(\'sr-st-addr\');try{navigator.clipboard.writeText(e.value);showToast(\'Copied.\');}catch(x){e.select();}">Copy</button></div></details>';
+  return h;
+}
+
+function _srDeclinesBlock() {
+  var d = _srCurrent.declines || [];
+  if (!d.length) return '';
+  var h = '<div style="font-size:12px;font-weight:600;margin:10px 0 6px;">Declined and canceled requests <span style="font-weight:400;color:var(--text3);">· shown to your seller, so they see every request</span></div>';
+  d.forEach(function(x, ix){
+    var who = x.by === 'buyer' ? 'Canceled by the buyer\'s agent' : (x.by === 'seller' ? 'Declined by the seller' : 'Declined');
+    h += '<label style="display:flex;gap:8px;align-items:flex-start;font-size:12px;padding:6px 8px;border:1px solid var(--border);border-radius:var(--r);margin-bottom:5px;cursor:pointer;background:var(--surface2);">'
+      + '<input type="checkbox" class="sr-dec-keep" data-ix="'+ix+'"' + (x.keep === false ? '' : ' checked') + ' style="margin-top:1px;"/>'
+      + '<span><b>' + partnerEsc(_srFmtDay(x.date)) + '</b> · ' + who + (x.reason ? ' — ' + partnerEsc(x.reason) : '') + (_srInPeriod(x.date) ? '' : ' <span style="color:var(--text3);">(before this report)</span>') + '</span></label>';
+  });
+  return h;
 }
 
 function srAddShowing() {
@@ -33582,11 +33701,249 @@ function srStorePDFAttachment(event) {
     _srCurrent.pdfAttachBase64 = reader.result.split(',')[1];
     _srCurrent.pdfAttachName = file.name;
     var status = document.getElementById('sr-pdf-attach-status');
-    if (status) { status.style.display='block'; status.textContent='✅ '+file.name+' ready to attach'; }
+    if (status) { status.style.display='block'; status.textContent='Reading '+file.name+'…'; }
+    _srReadPdfNow().then(function(msg){
+      if (msg && _srCurrent._activeTab === 'showings') _srRerender('showings');
+      var st = document.getElementById('sr-pdf-attach-status');
+      if (st) { st.style.display='block'; st.textContent = msg ? ('✅ ' + msg) : ('✅ ' + file.name + ' added. It will be read when you press Write the report.'); }
+    });
   };
   reader.readAsDataURL(file);
 }
 window.srStorePDFAttachment = srStorePDFAttachment;
+
+// Reads a ShowingTime Listing Activity Report straight from the PDF's text and where each piece
+// sits on the page, with no AI. Returns null when the PDF is not that report.
+//   showings: [{date, time, agent, feedback, answers:[{q,a}], fbStatus}]   (past showings only)
+//   declines: [{date, by:'listing'|'seller'|'buyer', reason, keep:true}]  (declined or canceled requests)
+//   timeline: [{date, text}]   (listed, status changes, price changes)
+//   glance:   [{q, answers:[{a, n}]}]   (ShowingTime's "Feedback at a Glance" counts)
+async function _srReadShowingTime(pdf) {
+  var items = [];
+  for (var p = 1; p <= Math.min(pdf.numPages || 1, 40); p++) {
+    var pg = await pdf.getPage(p);
+    var tc = await pg.getTextContent();
+    tc.items.forEach(function(it, k){
+      var s = String(it.str || '').replace(/\s+/g, ' ').trim();
+      if (s) items.push({ p: p, k: k, x: Math.round(it.transform[4]), y: Math.round(it.transform[5]), s: s });
+    });
+  }
+  var all = items.map(function(i){ return i.s; }).join(' ');
+  if (!/Listing Activity Report/i.test(all) || !/Activity Type/.test(all)) return null;
+
+  var ymd = function(mdy){ var m = /(\d{1,2})\/(\d{1,2})\/(\d{4})/.exec(mdy || ''); return m ? m[3] + '-' + ('0' + m[1]).slice(-2) + '-' + ('0' + m[2]).slice(-2) : ''; };
+
+  // ── Feedback at a Glance: "Question" then "Answer (n)" items, closed by "* N responses".
+  // A question can wrap onto two lines, so it is every piece of text since the last one closed.
+  var glance = [], cur = null, buf = [], lastP = 0;
+  items.forEach(function(i){
+    if (i.p !== lastP) { buf = []; lastP = i.p; }
+    var m = /^(.+?)\s*\((\d+)\)$/.exec(i.s);
+    if (m && !/^\*/.test(i.s)) {
+      if (!cur) { cur = { q: buf.slice(-3).join(' ').replace(/\s+/g, ' ').trim(), answers: [] }; glance.push(cur); }
+      cur.answers.push({ a: m[1].replace(/\((best|worst)\)/i, ' ($1)').replace(/\s+/g, ' ').trim(), n: Number(m[2]) });
+      return;
+    }
+    if (/^\*\s*\d+\s+responses?/i.test(i.s)) { cur = null; buf = []; return; }
+    if (cur) { cur = null; buf = []; }
+    buf.push(i.s);
+  });
+  glance = glance.filter(function(g){ return g.q && g.answers.length; });
+
+  // ── Lay each page out as rows, top to bottom.
+  var pages = {};
+  items.forEach(function(i){ (pages[i.p] = pages[i.p] || []).push(i); });
+  var rowsOf = function(list){
+    var rows = [];
+    list.slice().sort(function(a, b){ return b.y - a.y || a.x - b.x; }).forEach(function(i){
+      var r = rows.length ? rows[rows.length - 1] : null;
+      if (r && Math.abs(r.y - i.y) <= 2) r.items.push(i); else rows.push({ y: i.y, items: [i] });
+    });
+    rows.forEach(function(r){ r.items.sort(function(a, b){ return a.x - b.x; }); });
+    return rows;
+  };
+
+  var feedback = [], activity = [];
+  Object.keys(pages).map(Number).sort(function(a, b){ return a - b; }).forEach(function(pn){
+    var rows = rowsOf(pages[pn]);
+    var mode = '', cols = null, rec = null, ansX = 0;
+    rows.forEach(function(r){
+      var t = r.items.map(function(i){ return i.s; }).join(' ');
+      // A table header sets the mode and the column edges for the rows under it.
+      if (/^Activity Details\b/.test(t) && /Available to Homeowner/.test(t)) {
+        mode = 'fb'; rec = null;
+        cols = r.items.map(function(i){ return i.x; });
+        return;
+      }
+      if (/^Activity Type\b/.test(t) && /Activity Date/.test(t)) {
+        mode = 'act'; rec = null;
+        cols = r.items.map(function(i){ return i.x; });
+        return;
+      }
+      if (/^(Feedback Responses|Listing Activity Details|Feedback at a Glance)$/.test(t) || /^Page \d+ of \d+$/.test(t)) return;
+      if (!mode || !cols) return;
+      var colOf = function(x){ var c = 0; for (var j = 0; j < cols.length; j++) if (x >= cols[j] - 6) c = j; return c; };
+
+      if (mode === 'fb') {
+        // A new response starts with "Showing" in the first column.
+        var first = r.items[0];
+        if (colOf(first.x) === 0 && /^Showing$/i.test(first.s)) {
+          rec = { date: '', time: '', agent: '', shared: '', qa: [], _q: null };
+          feedback.push(rec);
+          r.items.forEach(function(i){ var c = colOf(i.x); if (c === 1) rec.agent = i.s; if (c === 3) rec.shared = i.s; });
+          return;
+        }
+        if (!rec) return;
+        if (!rec.date && colOf(first.x) === 0 && /\d{1,2}\/\d{1,2}\/\d{4}/.test(first.s)) {
+          rec.date = ymd(first.s); rec.time = first.s.replace(/^\S+\s*/, '');
+          return;
+        }
+        if (!rec.qa.length && rec._q === null && r.items.length >= 1 && colOf(first.x) === 1 && !/[?:.]$/.test(first.s)) return;   // brokerage line
+        // Questions sit to the left, answers start at one x. The first two-piece row sets that x.
+        if (r.items.length >= 2 && /[?:.)]$/.test(first.s)) {
+          if (!ansX) ansX = r.items[1].x;
+          rec._q = { q: first.s, a: r.items.slice(1).map(function(i){ return i.s; }).join(' ') };
+          rec.qa.push(rec._q);
+          return;
+        }
+        if (r.items.length === 1 && /[?:.)]$/.test(first.s) && (!ansX || first.x < ansX - 4)) {
+          rec._q = { q: first.s, a: '' }; rec.qa.push(rec._q); return;
+        }
+        if (rec._q && (!ansX || Math.abs(first.x - ansX) <= 4)) { rec._q.a = (rec._q.a ? rec._q.a + ' ' : '') + t; }
+        return;
+      }
+
+      // Activity details: a row with a date in the date column starts a new entry.
+      var dateCell = r.items.filter(function(i){ return colOf(i.x) === 1; }).map(function(i){ return i.s; }).join(' ');
+      if (/^\d{1,2}\/\d{1,2}\/\d{4}/.test(dateCell)) { rec = { cells: ['', '', '', '', ''] }; activity.push(rec); }
+      if (!rec) return;
+      r.items.forEach(function(i){ var c = Math.min(colOf(i.x), 4); rec.cells[c] = (rec.cells[c] ? rec.cells[c] + ' ' : '') + i.s; });
+    });
+  });
+
+  // ── Showings and their feedback.
+  var fbByKey = {};
+  feedback.forEach(function(f){
+    if (!f.date) return;
+    var comment = '', answers = [];
+    f.qa.forEach(function(x){
+      var a = String(x.a || '').trim(); if (!a) return;
+      if (/^COMMENTS?\b/i.test(x.q)) comment = a;
+      else answers.push({ q: x.q.replace(/[:.]$/, ''), a: a });
+    });
+    fbByKey[f.date + '|' + f.time] = { feedback: comment, answers: answers };
+  });
+
+  var showings = [], declines = [], timeline = [];
+  var prices = [];
+  activity.forEach(function(a){
+    var type = a.cells[0], when = a.cells[1], agentCell = a.cells[2], notes = a.cells[3], fbCell = a.cells[4];
+    var date = ymd(when), time = when.replace(/^\S+\s*/, '');
+    var agent = agentCell.replace(/\(\d{3}\)\s*\d{3}-\d{4}.*$/, '').trim();
+    var clean = function(s){ return String(s || '').replace(/Prescheduling Form Accepted/gi, '').replace(/(\w)- (\w)/g, '$1-$2').replace(/\s+/g, ' ').trim(); };
+    if (/^Past Showing/i.test(type) || /^Showing\b/i.test(type) && !/cancel|declin/i.test(type)) {
+      var fbx = fbByKey[date + '|' + time] || {};
+      showings.push({ date: date, time: time, agent: agent.split(/\s{2,}/)[0], feedback: fbx.feedback || '', answers: fbx.answers || [],
+        fbStatus: /not received/i.test(fbCell) ? 'none' : (/received/i.test(fbCell) ? 'received' : '') });
+    } else if (/^(Declined|Canceled|Cancelled) Showing/i.test(type)) {
+      var t = clean(type), by = 'listing', reason = '';
+      var bm = /^(?:Declined|Canceled|Cancelled) Showing\s*(?:by\s+(.+?)\s*\((Showing Agent|Listing Agent|Seller|Owner|Homeowner|Listing Office|Showing Desk)\))?\s*(.*)$/i.exec(t);
+      if (bm) {
+        var role = (bm[2] || '').toLowerCase();
+        by = /showing agent/.test(role) ? 'buyer' : (/seller|owner/.test(role) ? 'seller' : 'listing');
+        reason = bm[3] || '';
+      }
+      // A showing dropped because the listing changed status (went under contract) is not news.
+      if (/under contract|status change|no longer showing this property/i.test(reason) || /due to listing status change/i.test(t)) return;
+      declines.push({ date: date, by: by, reason: reason.slice(0, 140), keep: true });
+    } else if (/^Price Change/i.test(type) && !/Notification/i.test(type)) {
+      var pm = /From\s+(\$[\d,]+)\s+to\s+(\$[\d,]+)/i.exec(notes);
+      if (pm) { prices.push(pm); timeline.push({ date: date, text: 'Price adjusted to ' + pm[2] }); }
+    } else if (/^Status Change/i.test(type)) {
+      var sm = /From\s+([A-Z ]+?)\s+to\s+([A-Z ]+)/i.exec(notes);
+      if (sm) {
+        var from = sm[1].trim().toUpperCase(), to = sm[2].trim().toUpperCase(), txt = '';
+        if (to === 'ACTIVE') txt = (from === 'INCOMPLETE' || from === 'COMING SOON') ? '' : 'Back on the market';
+        else if (/PENDING|UNDER CONTRACT/.test(to)) txt = 'Under contract';
+        else if (/CONTINGENT/.test(to)) txt = 'Under contract (contingent)';
+        else if (/SOLD|CLOSED/.test(to)) txt = 'Sold';
+        else if (/WITHDRAWN|CANCEL|EXPIRED|TEMP/.test(to)) txt = to.charAt(0) + to.slice(1).toLowerCase();
+        if (txt) timeline.push({ date: date, text: txt });
+      }
+    } else if (/^New Listing/i.test(type)) {
+      timeline.push({ date: date, text: 'Listed', _listed: true });
+    }
+  });
+  // "Listed at $X": the price before the first change, or today's price when it never changed.
+  var listedRow = timeline.find(function(t){ return t._listed; });
+  if (listedRow) {
+    var startPrice = prices.length ? prices[prices.length - 1][1] : ((/Price:\s*(\$[\d,]+)/.exec(all) || [])[1] || '');
+    if (startPrice) listedRow.text = 'Listed at ' + startPrice;
+    delete listedRow._listed;
+  }
+  timeline.sort(function(a, b){ return a.date < b.date ? -1 : 1; });
+  showings.sort(function(a, b){ return a.date < b.date ? -1 : 1; });
+  declines.sort(function(a, b){ return a.date < b.date ? -1 : 1; });
+  // Which listing, and the last day the report covers.
+  var hm = /Listing Activity Report for (.+?) \((\d+)\)/.exec(all);
+  var sm2 = /Snapshot for ([A-Za-z]{3,9} \d{1,2}, \d{4}) - ([A-Za-z]{3,9} \d{1,2}, \d{4})/.exec(all);
+  var toYmd = ''; if (sm2) { var dt2 = new Date(sm2[2] + ' 12:00'); if (!isNaN(dt2)) toYmd = dt2.getFullYear() + '-' + ('0' + (dt2.getMonth() + 1)).slice(-2) + '-' + ('0' + dt2.getDate()).slice(-2); }
+  var meta = { address: hm ? hm[1].trim() : '', mls: hm ? hm[2] : '', to: toYmd };
+  return { showings: showings, declines: declines, timeline: timeline, glance: glance, meta: meta };
+}
+
+// Reads the attached PDF as soon as it is added. A ShowingTime Listing Activity Report fills the
+// showings, their feedback, declined and canceled requests, the listing timeline and the answer
+// counts. Anything else is left for the AI step when the report is written. Returns a summary
+// line, or '' when the PDF was not a ShowingTime report.
+async function _srReadPdfNow() {
+  try {
+    if (!_srCurrent.pdfAttachBase64 || typeof pdfjsLib === 'undefined') return '';
+    var key = (_srCurrent.pdfAttachName || '') + ':' + _srCurrent.pdfAttachBase64.length;
+    if (_srCurrent.pdfParsedFor === key) return '';
+    var bin = atob(_srCurrent.pdfAttachBase64), bytes = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    var pdf = await pdfjsLib.getDocument({ data: bytes }).promise;
+    var r = await _srReadShowingTime(pdf);
+    if (!r) return '';
+    srSaveCurrentTab();   // keep any edits on screen before new rows join
+    _srApplyShowingTime(r);
+    _srCurrent.pdfParsedFor = key;
+    var nFb = r.showings.filter(function(s){ return s.feedback; }).length;
+    return 'Read ' + _srPlural(r.showings.length, 'showing') + ', ' + nFb + ' with comments'
+      + (r.declines.length ? ', ' + r.declines.length + ' declined or canceled' : '') + '.';
+  } catch(e) { console.log('sr pdf read:', e && e.message); return ''; }
+}
+window._srReadPdfNow = _srReadPdfNow;
+
+// One place that puts read ShowingTime data into the report, used by the upload, the reports
+// email address and the AI's draft alike.
+function _srApplyShowingTime(r) {
+  if (!r) return;
+  _srMergePdfShowings(r.showings || []);
+  if (Array.isArray(r.declines)) {
+    // Keep the agent's own on/off choices for requests they already saw.
+    var was = {}; (_srCurrent.declines || []).forEach(function(d){ was[d.date + '|' + d.reason] = d.keep; });
+    _srCurrent.declines = r.declines.map(function(d){ var k = d.date + '|' + d.reason; return Object.assign({}, d, { keep: was[k] === false ? false : true }); });
+  }
+  if (Array.isArray(r.timeline) && r.timeline.length) _srCurrent.timeline = r.timeline;
+  var g = (r.glance || []).filter(function(x){ return x && x.answers && x.answers.length; });
+  // No "Feedback at a Glance" page (a short report): count the answers from each showing instead.
+  if (!g.length) {
+    var byQ = {};
+    (_srCurrent.showings || []).forEach(function(s){
+      (s.answers || []).forEach(function(x){
+        if (!x || !x.q || !x.a) return;
+        var q = byQ[x.q] = byQ[x.q] || { q: x.q, answers: [] };
+        var hit = q.answers.find(function(y){ return y.a === x.a; });
+        if (hit) hit.n++; else q.answers.push({ a: x.a, n: 1 });
+      });
+    });
+    g = Object.keys(byQ).map(function(k){ return byQ[k]; });
+  }
+  if (g.length) _srCurrent.glance = g;
+}
+window._srApplyShowingTime = _srApplyShowingTime;
 
 // Returns each figure either as a number or as the words 'not provided', so the model can
 // tell a quiet week from an unfilled form. Portal views and reverse prospecting are never
@@ -33647,19 +34004,25 @@ function _srMergePdfShowings(got) {
     var agent = String(r.agent || '').trim();
     var fbk = String(r.feedback || '').trim();
     var na = norm(agent);
+    // Each listed showing takes one match, so two showings on the same day by the same agent stay two.
     var hit = (_srCurrent.showings || []).find(function(s){
-      if (s.date !== date) return false;
+      if (s._pdfHit || s.date !== date) return false;
       var ns = norm(s.agent);
       return !ns || !na || ns === na || ns.indexOf(na) >= 0 || na.indexOf(ns) >= 0;
     });
+    if (hit) hit._pdfHit = true;
+    var ans = Array.isArray(r.answers) ? r.answers : null;
     if (hit) {
       if (fbk && !hit.feedback) hit.feedback = fbk;
       if (agent && !hit.agent) hit.agent = agent;
+      if (ans && ans.length && !(hit.answers && hit.answers.length)) hit.answers = ans;
+      if (r.fbStatus && !hit.fbStatus) hit.fbStatus = r.fbStatus;
     } else {
-      _srCurrent.showings.push({ date: date, agent: agent, keep: true, feedback: fbk });
+      _srCurrent.showings.push({ date: date, agent: agent, keep: true, feedback: fbk, answers: ans || [], fbStatus: r.fbStatus || '', _pdfHit: true });
       added++;
     }
   });
+  (_srCurrent.showings || []).forEach(function(s){ delete s._pdfHit; });
   _srCurrent.showings.sort(function(a, b){ return String(a.date || '').localeCompare(String(b.date || '')); });
   return added;
 }
@@ -33674,6 +34037,8 @@ async function srGenerateFeedbackSummary() {
   srSaveCurrentTab();   // capture on-screen edits BEFORE state is overwritten below
   try {
     var text = '';
+    // A ShowingTime report is read straight from the PDF first; the AI only reads other PDFs.
+    if (_hasPdf) { try { await _srReadPdfNow(); } catch(re) {} }
     if (_hasPdf) {
       var bin = atob(_srCurrent.pdfAttachBase64);
       var bytes = new Uint8Array(bin.length);
@@ -33734,8 +34099,14 @@ async function srGenerateFeedbackSummary() {
 
     // Feedback from showings inside the period only, with the names left behind.
     var periodRows = (_srCurrent.showings || []).filter(function(s){ return s.keep !== false && _srInPeriod(s.date); });
-    var fbRows = periodRows.filter(function(s){ return String(s.feedback || '').trim(); });
-    var fbBlock = fbRows.map(function(s, k){ return (k + 1) + '. (' + s.date + ') ' + String(s.feedback).trim().slice(0, 1200); }).join('\n');
+    // The agent's edits replace the original wording, and a comment they hid is left out.
+    var _fbText = function(s){
+      var c = s.fbHide ? '' : String(s.fbEdit != null ? s.fbEdit : (s.feedback || '')).trim();
+      var a = (s.answers || []).filter(function(x){ return x && x.a; }).map(function(x){ return _srGlanceLabel(x.q) + ': ' + x.a; }).join('; ');
+      return [a, c].filter(Boolean).join(' — ');
+    };
+    var fbRows = periodRows.filter(function(s){ return _fbText(s); });
+    var fbBlock = fbRows.map(function(s, k){ return (k + 1) + '. (' + s.date + ') ' + _fbText(s).slice(0, 1200); }).join('\n');
 
     var stanceWord = dg.status === 'adjust' ? 'a change is worth discussing'
                    : dg.status === 'watching' ? 'worth watching but not acting on yet'
@@ -34428,314 +34799,330 @@ function _srTotalViews() {
   return t;
 }
 
+// The agent's website style and color, so the seller's email looks like their own site.
+// Loaded when the builder opens; an agent with no website gets one clean style in NestTrack green.
+var SR_EMAIL_FONTS = {
+  signature: ['Playfair Display', 'Montserrat',   'family=Montserrat:wght@400;600;700&family=Playfair+Display:wght@700'],
+  blush:     ['Cormorant Garamond', 'Jost',       'family=Cormorant+Garamond:wght@500;600&family=Jost:wght@300;400;500'],
+  horizon:   ['Manrope', 'Manrope',               'family=Manrope:wght@400;600;800'],
+  luxe:      ['Bodoni Moda', 'Montserrat',        'family=Bodoni+Moda:wght@500&family=Montserrat:wght@400;600'],
+  coastal:   ['DM Serif Display', 'DM Sans',      'family=DM+Serif+Display&family=DM+Sans:wght@400;500;700'],
+  modern:    ['Archivo', 'Archivo',               'family=Archivo:wght@400;600;700'],
+  boho:      ['Fraunces', 'Work Sans',            'family=Fraunces:wght@500&family=Work+Sans:wght@400;600'],
+  farmhouse: ['Zilla Slab', 'Mulish',             'family=Zilla+Slab:wght@600&family=Mulish:wght@400;700']
+};
+var _srBrand = null;
+function _srLoadBrand() {
+  if (_srBrand) return;
+  _srBrand = { template: '', accent: '', logo: '', photo: '' };
+  try {
+    _socialApi('/api/v1/site').then(function(j){
+      var cf = (j && j.config) || {}, a = cf.agent || {};
+      if (!a.name) return;   // no website set up: keep the plain style
+      _srBrand = { template: SR_EMAIL_FONTS[cf.template] ? cf.template : 'signature',
+        accent: /^#[0-9a-f]{6}$/i.test(cf.accent || '') ? cf.accent : '', logo: a.logo || '', photo: a.photo || '' };
+    }).catch(function(){});
+  } catch(e) {}
+}
+// Mix a #rrggbb color with white (pct 0..1 of the color kept).
+function _srTint(hex, pct) {
+  var m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex || ''); if (!m) return '#f3f4f6';
+  var c = [1,2,3].map(function(i){ var v = parseInt(m[i], 16); return Math.round(v * pct + 255 * (1 - pct)); });
+  return '#' + c.map(function(v){ return ('0' + v.toString(16)).slice(-2); }).join('');
+}
+
 function srBuildEmailHtml() {
   srSaveCurrentTab();
   var l = _srCurrent.listing;
+  var B = _srBrand || {};
+  var fonts = SR_EMAIL_FONTS[B.template] || null;
+  var ac = B.accent || '#1D9E75';
+  var acSoft = _srTint(ac, 0.1), acMid = _srTint(ac, 0.45);
+  var HF = fonts ? "'" + fonts[0] + "',Georgia,serif" : 'Georgia,serif';
+  var BF = fonts ? "'" + fonts[1] + "',Arial,sans-serif" : 'Arial,Helvetica,sans-serif';
+  var esc = function(s){ return partnerEsc(String(s == null ? '' : s)); };
+  var br = function(s){ return esc(s).replace(/\n/g, '<br/>'); };
+
   var agentName = ((userProfile.firstName||'')+' '+(userProfile.lastName||'')).trim() || 'Your Agent';
   var agentPhone = userProfile.phone || userProfile.agentPhone || '';
   var agentEmail = userProfile.email || '';
-  var agentPhoto = userProfile.profilePhotoUrl || '';
-  var brokerage = userProfile.brokerageName || userProfile.brokerage || 'Real Brokerage';
+  var agentPhoto = B.photo || userProfile.profilePhotoUrl || '';
+  var brokerage = userProfile.brokerageName || userProfile.brokerage || '';
   var address = l.address || '';
   var dom = srDom(l);
   var showings = _srCurrent.showings.filter(function(s){ return s.keep!==false && (s.date||s.agent); });
-  // One source for every count in the email: the reporting period helpers.
   var _sc = _srShowingCounts(), _vs = _srViewStats(), _oc = _srOfferCounts();
-  var totalShowings = _sc.total;
-  var thisWeekCount = _sc.period;
-
-  // Totals
   var oa = _srCurrent.onlineActivity;
   var totalViews = _srTotalViews();
+  var hasPrior = _srHasPrior(), sinceLbl = _srSinceLabel();
 
-  // Checked activity items
   var checkedByCategory = {};
   Object.keys(SR_ACTIVITY).forEach(function(cat) {
     var items = SR_ACTIVITY[cat].filter(function(item){ return _srCurrent.checkedItems[cat+'::'+item]; });
     if (_srCurrent.customItems[cat] && _srCurrent.customItems[cat].trim()) items.push(_srCurrent.customItems[cat].trim());
     if (items.length) checkedByCategory[cat] = items;
   });
-
-  // Next week items
   var nextItems = SR_NEXT_WEEK.filter(function(item){ return _srCurrent.nextWeek[item]; });
   if (_srCurrent.customNextWeek && _srCurrent.customNextWeek.trim()) nextItems.push(_srCurrent.customNextWeek.trim());
 
-  var green = '#1D9E75';
-  var darkGreen = '#157A5A';
+  // Shared pieces
+  var sec = function(inner, bg){ return '<tr><td style="padding:20px 24px;border-top:1px solid #e7e9ee;'+(bg?'background:'+bg+';':'')+'">'+inner+'</td></tr>'; };
+  var h3 = function(t){ return '<div style="font-family:'+HF+';font-size:19px;font-weight:700;color:#1d2430;margin:0 0 10px;">'+t+'</div>'; };
+  var lbl = function(t){ return '<div style="font-size:11px;font-weight:600;letter-spacing:.1em;text-transform:uppercase;color:#6b7280;margin:0 0 6px;">'+t+'</div>'; };
+  var P = 'font-size:14.5px;line-height:1.6;color:#333;margin:0;';
+  var fmtDay = function(ymd, wk){ var d = new Date(ymd+'T12:00:00'); return isNaN(d) ? esc(ymd) : d.toLocaleDateString('en-US', wk ? {weekday:'short',month:'short',day:'numeric'} : {month:'short',day:'numeric'}); };
+  // A split bar: parts [{n, label, color}], sized by share. Table cells, so every email app draws it.
+  var splitBar = function(parts){
+    var tot = parts.reduce(function(a,p){ return a + p.n; }, 0); if (!tot) return '';
+    return '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;"><tr>'
+      + parts.filter(function(p){ return p.n > 0; }).map(function(p){
+          return '<td width="'+Math.max(8, Math.round(p.n / tot * 100))+'%" style="background:'+p.color+';color:#fff;font-size:12px;font-weight:600;padding:9px 8px;white-space:nowrap;">'+esc(p.label)+' ('+p.n+')</td>';
+        }).join('') + '</tr></table>';
+  };
 
-  var html = '<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"></head><body style="margin:0;padding:0;background:#F5F4F0;font-family:Georgia,serif;">';
-  html += '<div style="max-width:600px;margin:0 auto;padding:20px 16px;">';
+  var html = '<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0">'
+    + (fonts ? '<link href="https://fonts.googleapis.com/css2?'+fonts[2]+'&display=swap" rel="stylesheet">' : '')
+    + '</head><body style="margin:0;padding:0;background:#eceef2;">'
+    + '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#eceef2;"><tr><td align="center" style="padding:20px 10px;">'
+    + '<table role="presentation" width="600" cellpadding="0" cellspacing="0" style="width:100%;max-width:600px;background:#ffffff;border-radius:8px;overflow:hidden;font-family:'+BF+';color:#1d2430;">';
 
-  // Agent header
-  html += '<div style="background:'+green+';border-radius:12px 12px 0 0;padding:24px;text-align:center;">';
-  if (agentPhoto) html += '<img src="'+agentPhoto+'" style="width:72px;height:72px;border-radius:50%;object-fit:cover;border:3px solid rgba(255,255,255,0.4);margin-bottom:10px;" /><br/>';
-  html += '<div style="font-size:20px;font-weight:600;color:#fff;">'+agentName+'</div>';
-  html += '<div style="font-size:13px;color:rgba(255,255,255,0.85);">'+brokerage+'</div>';
-  html += '</div>';
+  // Header
+  html += '<tr><td style="background:'+ac+';padding:18px 24px;"><table role="presentation" cellpadding="0" cellspacing="0"><tr>'
+    + (agentPhoto ? '<td style="padding-right:14px;"><img src="'+esc(agentPhoto)+'" width="48" height="48" style="display:block;width:48px;height:48px;border-radius:50%;object-fit:cover;border:2px solid rgba(255,255,255,.5);" alt=""/></td>' : '')
+    + '<td><div style="font-family:'+HF+';font-size:18px;font-weight:700;color:#fff;">'+esc(agentName)+'</div>'
+    + '<div style="font-size:12px;color:rgba(255,255,255,.85);">'+(brokerage ? esc(brokerage)+' · ' : '')+'Listing update</div></td></tr></table></td></tr>';
 
-  // Personal video — moved to top for immediate personal connection
+  // Listing photo and details
+  var photo = /^https:\/\//.test(l.photoUrl||'') ? l.photoUrl : '';
+  if (photo) html += '<tr><td><img src="'+esc(photo)+'" width="600" style="display:block;width:100%;max-width:600px;height:auto;" alt=""/></td></tr>';
+  var det = [];
+  if (l.price || l.listPrice) det.push('Listed at ' + esc(l.listPrice || l.price));
+  if (l.beds) det.push(esc(l.beds) + ' bd');
+  if (l.baths) det.push(esc(l.baths) + ' ba');
+  if (l.sqft) det.push(esc(l.sqft) + ' sq ft');
+  html += '<tr><td style="padding:18px 24px 0;"><div style="font-family:'+HF+';font-size:24px;font-weight:700;">'+esc(address)+'</div>'
+    + (det.length ? '<div style="font-size:13px;color:#6b7280;margin-top:3px;">'+det.join(' · ')+'</div>' : '')
+    + '<div style="font-size:11.5px;font-weight:600;letter-spacing:.14em;text-transform:uppercase;color:'+ac+';margin-top:12px;">'
+    + (hasPrior ? 'Since your last update · ' : 'Since listing · ') + fmtDay(_srPeriodStart()) + ' – ' + fmtDay(_srToday()) + '</div></td></tr>';
+
+  // A note from the agent, and their video
   if (_srCurrent.personalNote || _srCurrent.videoUrl) {
-    html += '<div style="background:#fff;padding:20px 24px;border-bottom:1px solid #e8e8e8;">';
-    html += '<div style="font-size:16px;font-weight:700;color:#111;margin-bottom:12px;">💬 A Note From '+agentName+'</div>';
-    if (_srCurrent.personalNote) html += '<div style="font-size:14px;color:#333;line-height:1.7;margin-bottom:16px;">'+_srCurrent.personalNote.replace(/\n/g,'<br/>')+'</div>';
+    var n = '';
+    if (_srCurrent.personalNote) n += '<div style="'+P+'font-size:15px;">'+br(_srCurrent.personalNote)+'</div><div style="margin-top:10px;font-size:14px;color:#6b7280;">— '+esc(userProfile.firstName || agentName)+'</div>';
     if (_srCurrent.videoUrl) {
       if (_srCurrent.videoThumbUrl) {
-        html += '<div style="text-align:center;margin:16px 0;">'
-          + '<a href="'+_srCurrent.videoUrl+'" target="_blank" style="display:inline-block;position:relative;text-decoration:none;">'
-          + '<img src="'+_srCurrent.videoThumbUrl+'" width="480" style="max-width:100%;border-radius:10px;display:block;" alt="Watch Video"/>'
-          + '<div style="position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:60px;height:60px;background:rgba(0,0,0,0.7);border-radius:50%;display:flex;align-items:center;justify-content:center;">'
-          + '<div style="width:0;height:0;border-top:12px solid transparent;border-bottom:12px solid transparent;border-left:20px solid #fff;margin-left:4px;"></div>'
-          + '</div></a>'
-          + '<div style="margin-top:8px;"><a href="'+_srCurrent.videoUrl+'" target="_blank" style="color:'+green+';font-size:13px;font-weight:600;text-decoration:none;">▶ Watch My Personal Message</a></div>'
-          + '</div>';
-      } else {
-        html += videoEmailBlock(_srCurrent.videoUrl, 'Watch My Personal Message');
-      }
+        n += '<div style="text-align:center;margin-top:14px;"><a href="'+esc(_srCurrent.videoUrl)+'" target="_blank" style="text-decoration:none;"><img src="'+esc(_srCurrent.videoThumbUrl)+'" width="552" style="display:block;width:100%;max-width:552px;border-radius:8px;" alt="Watch my video update"/></a>'
+          + '<a href="'+esc(_srCurrent.videoUrl)+'" target="_blank" style="display:inline-block;margin-top:8px;font-size:13px;font-weight:600;color:'+ac+';text-decoration:none;">▶ Watch my video update</a></div>';
+      } else n += videoEmailBlock(_srCurrent.videoUrl, 'Watch my video update');
     }
-    html += '</div>';
+    html += '<tr><td style="padding:16px 24px 18px;">'+h3('A note from '+esc(userProfile.firstName || agentName))+n+'</td></tr>';
   }
 
-  // Report title
-  html += '<div style="background:#fff;padding:20px 24px;border-bottom:1px solid #e8e8e8;">';
-  html += '<div style="font-size:22px;font-weight:700;color:#111;margin-bottom:2px;">Weekly Listing Report</div>';
-  html += '<div style="font-size:13px;color:#888;">'+address+' &nbsp;·&nbsp; '+new Date().toLocaleDateString('en-US',{month:'long',day:'numeric',year:'numeric'})+'</div>';
-  html += '</div>';
-
-  var offerCount = _oc.total;      // offers the agent left ticked for this report
-  var activeOffers = _oc.open;
-
-  // Big stats
-  var _hasPriorRpt = _srHasPrior();
-  var _sinceLbl = _srSinceLabel();
+  // The number row: one brand color, each with its change since the last report.
   var ps = _srCurrent.prevStats || null;
-  var _prevShow = (ps && ps.v === 2 && typeof ps.showings === 'number') ? ps.showings : null;
+  var prevShow = (ps && ps.v === 2 && typeof ps.showings === 'number') ? ps.showings : null;
   var stats = [
-    {label: _hasPriorRpt ? ('Showings ' + _sinceLbl) : 'Showings So Far', value:thisWeekCount, color:green,
-     sub: (_prevShow === null) ? '' : (thisWeekCount > _prevShow ? '▲ up from ' + _prevShow : (thisWeekCount < _prevShow ? '▼ down from ' + _prevShow : 'no change')),
-     subCol: (_prevShow === null) ? '' : (thisWeekCount > _prevShow ? '#157A5A' : (thisWeekCount < _prevShow ? '#B45309' : '#9CA3AF'))},
-    {label:'Total Showings', value:totalShowings, color:'#1D4ED8'},
-    {label:'Days on Market', value:dom, color:'#D97706'}
+    { v: _sc.period, l: hasPrior ? 'Showings ' + sinceLbl : 'Showings so far',
+      s: prevShow === null ? '' : (_sc.period > prevShow ? '▲ up from ' + prevShow : (_sc.period < prevShow ? '▼ down from ' + prevShow : 'no change')),
+      c: prevShow !== null && _sc.period < prevShow ? '#B45309' : '#157A5A' },
+    { v: _sc.total, l: 'Total showings' },
+    { v: dom, l: 'Days on market' }
   ];
-  // Left out entirely when no portal numbers were entered, rather than shown as zero.
-  if (_vs.entered) {
-    stats.push({label:'Total Online Views', value:_srNum(totalViews), color:'#7C3AED',
-      sub: (_hasPriorRpt && _vs.period !== null) ? ('+' + _srNum(_vs.period) + ' ' + _sinceLbl) : '', subCol:'#157A5A'});
-  }
-  if (offerCount > 0) {
-    stats.push({label:'Offers Received', value:offerCount, color:'#E24B4A',
-      sub: (_oc.fresh > 0 && _oc.fresh < offerCount) ? (_oc.fresh + ' new') : '', subCol:'#157A5A'});
-  }
-  html += '<div style="background:#fff;padding:20px 24px;border-bottom:1px solid #e8e8e8;">';
-  html += '<div style="display:grid;grid-template-columns:repeat('+stats.length+',1fr);gap:12px;text-align:center;">';
-  stats.forEach(function(s) {
-    html += '<div style="background:#F9FAFB;border-radius:10px;padding:14px 8px;">';
-    html += '<div style="font-size:28px;font-weight:800;color:'+s.color+';">'+s.value+'</div>';
-    html += '<div style="font-size:10px;color:#888;margin-top:2px;line-height:1.3;">'+s.label+'</div>';
-    if (s.sub) html += '<div style="font-size:9.5px;color:'+(s.subCol||'#9CA3AF')+';margin-top:3px;line-height:1.3;">'+s.sub+'</div>';
-    html += '</div>';
-  });
-  html += '</div></div>';
+  if (_vs.entered) stats.push({ v: _srNum(totalViews), l: 'Online views', s: (hasPrior && _vs.period !== null) ? '+' + _srNum(_vs.period) : '', c: '#157A5A' });
+  if (_oc.total > 0) stats.push({ v: _oc.total, l: 'Offers', s: _oc.fresh > 0 ? _oc.fresh + ' new' : '', c: '#157A5A' });
+  html += '<tr><td style="padding:4px 18px 18px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="6"><tr>'
+    + stats.map(function(s){
+        return '<td width="'+Math.floor(100/stats.length)+'%" style="background:'+acSoft+';border-radius:8px;text-align:center;padding:12px 4px;vertical-align:top;">'
+          + '<div style="font-family:'+HF+';font-size:26px;font-weight:700;color:'+ac+';line-height:1.1;">'+s.v+'</div>'
+          + '<div style="font-size:10px;letter-spacing:.05em;text-transform:uppercase;color:#6b7280;margin-top:4px;line-height:1.3;">'+esc(s.l)+'</div>'
+          + (s.s ? '<div style="font-size:11px;font-weight:600;color:'+s.c+';margin-top:4px;">'+esc(s.s)+'</div>' : '') + '</td>';
+      }).join('') + '</tr></table></td></tr>';
 
-  // Where we stand — the interpretation layer. Numbers above, meaning here.
-  var vk = _srCurrent.verdictStatus;
-  var vv = SR_VERDICTS[vk];
+  // Where we stand
+  var vv = SR_VERDICTS[_srCurrent.verdictStatus];
   if (vv && ((_srCurrent.verdictMeaning||'').trim() || (_srCurrent.verdictConsider||'').trim())) {
-    html += '<div style="background:'+vv.bg+';padding:20px 24px;border-bottom:1px solid #e8e8e8;">';
-    html += '<div style="margin-bottom:10px;">'
-      + '<span style="background:'+vv.pill+';color:#fff;font-size:11px;font-weight:600;padding:3px 10px;border-radius:10px;">'+vv.label+'</span>'
-      + '<span style="font-size:14px;font-weight:700;color:'+vv.text+';margin-left:8px;">Where We Stand</span>'
-      + '</div>';
-    if ((_srCurrent.verdictMeaning||'').trim()) {
-      html += '<div style="font-size:13px;line-height:1.7;color:'+vv.text+';margin-bottom:12px;">'+_srCurrent.verdictMeaning.replace(/\n/g,'<br/>')+'</div>';
-    }
-    if ((_srCurrent.verdictConsider||'').trim()) {
-      html += '<div style="background:#fff;border-radius:8px;padding:12px 14px;">'
-        + '<div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;color:#888;margin-bottom:5px;">What to consider</div>'
-        + '<div style="font-size:13px;line-height:1.65;color:#333;">'+_srCurrent.verdictConsider.replace(/\n/g,'<br/>')+'</div>'
-        + '</div>';
-    }
-    html += '</div>';
+    var w = '<div style="margin-bottom:10px;"><span style="background:'+vv.pill+';color:#fff;font-size:11px;font-weight:600;padding:3px 10px;border-radius:10px;">'+vv.label+'</span>'
+      + '<span style="font-family:'+HF+';font-size:17px;font-weight:700;color:'+vv.text+';margin-left:8px;">Where we stand</span></div>';
+    if ((_srCurrent.verdictMeaning||'').trim()) w += '<div style="'+P+'color:'+vv.text+';">'+br(_srCurrent.verdictMeaning)+'</div>';
+    if ((_srCurrent.verdictConsider||'').trim()) w += '<div style="background:#fff;border-radius:8px;padding:12px 14px;margin-top:12px;">'+lbl('What to consider')+'<div style="'+P+'">'+br(_srCurrent.verdictConsider)+'</div></div>';
+    html += sec(w, vv.bg);
   }
 
   // Online presence
-  var filledPlatforms = [
-    {name:'Zillow', data:oa.zillow, color:'#006AFF'},
-    {name:'Realtor.com', data:oa.realtor, color:'#D92228'},
-    {name:'Redfin', data:oa.redfin, color:'#CC0000'},
-    {name:'Homes.com', data:oa.homes, color:'#00A86B'},
-    {name:'Social Media', data:oa.social, color:'#E1306C'}
-  ].filter(function(e){ return e.data && parseInt(e.data.views)>0; });
-  if (filledPlatforms.length) {
-    html += '<div style="background:#fff;padding:20px 24px;border-bottom:1px solid #e8e8e8;">';
-    html += '<div style="font-size:16px;font-weight:700;color:#111;margin-bottom:14px;">🌐 Online Presence</div>';
-    html += '<div style="display:grid;grid-template-columns:repeat('+Math.min(filledPlatforms.length,2)+',1fr);gap:10px;">';
-    filledPlatforms.forEach(function(e) {
-      var name=e.name, data=e.data, color=e.color;
-      var nameHtml = data.url ? '<a href="'+data.url+'" target="_blank" style="font-size:13px;font-weight:600;color:'+color+';text-decoration:none;">'+name+' ↗</a>' : '<div style="font-size:13px;font-weight:600;color:'+color+';">'+name+'</div>';
-      html += '<div style="background:#F9FAFB;border-radius:8px;padding:12px;text-align:center;">';
-      html += nameHtml;
-      html += '<div style="font-size:22px;font-weight:800;color:'+green+';margin-top:6px;">'+(data.views||0)+'</div>';
-      html += '<div style="font-size:10px;color:#888;">Views</div>';
-      if (parseInt(data.saves)>0) html += '<div style="font-size:14px;font-weight:600;color:#555;margin-top:4px;">'+(data.saves||0)+' <span style="font-size:10px;font-weight:400;color:#888;">saves</span></div>';
-      html += '</div>';
-    });
-    html += '</div></div>';
+  var plats = [
+    {name:'Zillow', d:oa.zillow, c:'#006AFF'}, {name:'Realtor.com', d:oa.realtor, c:'#D92228'},
+    {name:'Redfin', d:oa.redfin, c:'#CC0000'}, {name:'Homes.com', d:oa.homes, c:'#00A86B'},
+    {name:'Social media', d:oa.social, c:'#E1306C'}
+  ].filter(function(e){ return e.d && parseInt(e.d.views) > 0; });
+  if (plats.length) {
+    var per = plats.length > 3 ? 2 : plats.length, rows = '', i;
+    for (i = 0; i < plats.length; i += per) {
+      rows += '<tr>' + plats.slice(i, i + per).map(function(e){
+        var nm = e.d.url ? '<a href="'+esc(e.d.url)+'" target="_blank" style="color:'+e.c+';text-decoration:none;">'+e.name+' ↗</a>' : e.name;
+        return '<td width="'+Math.floor(100/per)+'%" style="border:1px solid #e7e9ee;border-radius:8px;padding:10px 6px;text-align:center;">'
+          + '<div style="font-size:12px;font-weight:600;color:'+e.c+';">'+nm+'</div>'
+          + '<div style="font-size:20px;font-weight:700;margin-top:4px;">'+_srNum(e.d.views)+'</div>'
+          + '<div style="font-size:11px;color:#6b7280;">views'+(parseInt(e.d.saves) > 0 ? ' · '+_srNum(e.d.saves)+' saves' : '')+'</div></td>';
+      }).join('') + '</tr>';
+    }
+    html += sec(h3('Online presence') + '<table role="presentation" width="100%" cellpadding="0" cellspacing="6">'+rows+'</table>');
   }
 
-  // Offers received. Stated as fact: what came in, and where each one stands. New ones first.
-  if (offerCount > 0) {
-    html += '<div style="background:#FFF5F5;padding:20px 24px;border-bottom:1px solid #e8e8e8;">';
-    html += '<div style="font-size:16px;font-weight:700;color:#111;margin-bottom:12px;">📋 Offers Received</div>';
-    if (_oc.fresh > 0) {
-      html += '<div style="font-size:13px;color:#333;margin-bottom:10px;">We received <strong>'+_oc.fresh+' offer'+(_oc.fresh!==1?'s':'')+'</strong> '
-        + (_srHasPrior() ? 'since the last report' : 'so far') + '.</div>';
-    }
-    var _incOffers = _srOffersIncluded().slice().sort(function(a, b){ return _srOfferMs(b) - _srOfferMs(a); });
-    var _offerCard = function(o, isNew) {
+  // Offers, stated as facts, with their terms. New ones first.
+  if (_oc.total > 0) {
+    var o2 = h3('Offers received');
+    if (_oc.fresh > 0) o2 += '<div style="'+P+'margin-bottom:10px;">We received <strong>'+_oc.fresh+' offer'+(_oc.fresh!==1?'s':'')+'</strong> '+(hasPrior ? 'since the last report' : 'so far')+'.</div>';
+    var inc = _srOffersIncluded().slice().sort(function(a, b){ return _srOfferMs(b) - _srOfferMs(a); });
+    var card = function(o, isNew){
       var ms = _srOfferMs(o);
-      var c = '<div style="background:#fff;border-radius:8px;padding:10px 14px;margin-bottom:6px;border-left:4px solid '+(isNew?'#E24B4A':'#D1D5DB')+';">';
-      if (o.offerPrice) c += '<div style="font-size:14px;font-weight:700;color:'+(isNew?'#E24B4A':'#555')+';">'+o.offerPrice+'</div>';
-      if (o.agentName) c += '<div style="font-size:12px;color:#666;margin-top:2px;">From: '+o.agentName+(o.agentBrokerage?' · '+o.agentBrokerage:'')+'</div>';
-      c += '<div style="font-size:11px;color:#888;margin-top:2px;">'
-        + (ms ? 'Received ' + new Date(ms).toLocaleDateString('en-US',{month:'short',day:'numeric'}) + ' · ' : '')
-        + 'Status: ' + (o.status || 'Received') + '</div>';
-      return c + '</div>';
+      var terms = (typeof _offerTermRows === 'function' ? _offerTermRows(o, l) : []).filter(function(r){ return r[0] !== 'Submitted By' && !/offer price/i.test(r[0]); })
+        .map(function(r){ return esc(r[0]) + ': ' + esc(r[1]); });
+      return '<div style="border-left:4px solid '+(isNew?'#E24B4A':'#d1d5db')+';background:'+(isNew?'#fff7f7':'#f9fafb')+';border-radius:6px;padding:10px 14px;margin-bottom:8px;">'
+        + (o.offerPrice ? '<div style="font-size:15px;font-weight:700;color:'+(isNew?'#E24B4A':'#555')+';">'+esc(o.offerPrice)+'</div>' : '')
+        + (o.agentName ? '<div style="font-size:12.5px;color:#6b7280;margin-top:2px;">From: '+esc(o.agentName)+(o.agentBrokerage?' · '+esc(o.agentBrokerage):'')+'</div>' : '')
+        + '<div style="font-size:12.5px;color:#6b7280;margin-top:2px;">'+(ms ? 'Received '+new Date(ms).toLocaleDateString('en-US',{month:'short',day:'numeric'})+' · ' : '')+'Status: '+esc(o.status || 'Received')+'</div>'
+        + (isNew && terms.length ? '<div style="font-size:12.5px;color:#444;margin-top:6px;line-height:1.5;">'+terms.join(' · ')+'</div>' : '')
+        + '</div>';
     };
-    var _newOffers = _incOffers.filter(_srOfferIsNew);
-    var _oldOffers = _incOffers.filter(function(o){ return !_srOfferIsNew(o); });
-    if (_newOffers.length) {
-      if (_oldOffers.length) html += '<div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;color:#888;margin:4px 0 6px;">New</div>';
-      _newOffers.forEach(function(o){ html += _offerCard(o, true); });
-    }
-    if (_oldOffers.length) {
-      html += '<div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;color:#888;margin:10px 0 6px;">Earlier offers</div>';
-      _oldOffers.forEach(function(o){ html += _offerCard(o, false); });
-    }
-    html += '</div>';
+    var nw = inc.filter(_srOfferIsNew), old = inc.filter(function(o){ return !_srOfferIsNew(o); });
+    if (nw.length) { if (old.length) o2 += lbl('New'); nw.forEach(function(o){ o2 += card(o, true); }); }
+    if (old.length) { o2 += '<div style="height:6px;"></div>' + lbl('Earlier offers'); old.forEach(function(o){ o2 += card(o, false); }); }
+    html += sec(o2);
   }
 
   // Reverse prospecting
   if (_srCurrent.reverseProspecting > 0) {
-    html += '<div style="background:#EFF6FF;padding:16px 24px;border-bottom:1px solid #e8e8e8;text-align:center;">';
-    html += '<div style="font-size:28px;font-weight:800;color:#1D4ED8;">'+_srNum(_srCurrent.reverseProspecting)+'</div>';
-    html += '<div style="font-size:13px;color:#1D4ED8;margin-top:4px;max-width:460px;margin-left:auto;margin-right:auto;line-height:1.5;">active buyers in the MLS have search criteria that match your home — price range, location, and features — and your property was sent to each of them through their agent.</div>';
-    if (_srCurrent.rpNew > 0 && _srHasPrior()) {
-      html += '<div style="font-size:12px;color:#1D4ED8;opacity:0.85;margin-top:6px;">'+_srNum(_srCurrent.rpNew)+' new '+_srSinceLabel()+'</div>';
-    }
-    html += '</div>';
+    html += sec('<div style="text-align:center;"><div style="font-family:'+HF+';font-size:34px;font-weight:700;color:'+ac+';">'+_srNum(_srCurrent.reverseProspecting)+'</div>'
+      + '<div style="'+P+'font-size:13.5px;max-width:460px;margin:4px auto 0;">active buyers in the MLS have searches that match your home on price, location and features, and your home was sent to each of them through their agent.</div>'
+      + (_srCurrent.rpNew > 0 && hasPrior ? '<div style="font-size:12.5px;color:'+ac+';margin-top:6px;">'+_srNum(_srCurrent.rpNew)+' new '+sinceLbl+'</div>' : '') + '</div>', acSoft);
   }
 
-  // Showings — dates only. Who showed the home stays with the agent; a seller does not need
-  // the names of other agents in their report.
-  if (_sc.listed ? (_sc.total || _sc.upcoming) : (_sc.period || _sc.total)) {
-    html += '<div style="background:#fff;padding:20px 24px;border-bottom:1px solid #e8e8e8;">';
-    html += '<div style="font-size:16px;font-weight:700;color:#111;margin-bottom:14px;">📅 Showing Activity</div>';
-    var _byDay = {};
-    showings.forEach(function(s){ if (s.date && _srInPeriod(s.date)) _byDay[s.date] = (_byDay[s.date] || 0) + 1; });
-    var _days = Object.keys(_byDay).sort();
-    _days.forEach(function(ymd) {
-      var dateStr = new Date(ymd+'T12:00:00').toLocaleDateString('en-US',{weekday:'short',month:'short',day:'numeric'});
-      html += '<div style="display:flex;align-items:center;gap:12px;padding:8px 0;border-bottom:0.5px solid #f0f0f0;">';
-      html += '<div style="width:8px;height:8px;background:'+green+';border-radius:50%;flex-shrink:0;"></div>';
-      html += '<div style="font-size:13px;"><strong>'+dateStr+'</strong>'+(_byDay[ymd] > 1 ? ' — '+_byDay[ymd]+' showings' : '')+'</div>';
-      html += '</div>';
+  // Showing activity: showings per week, this period's days, declined and canceled requests, the timeline.
+  var declines = (_srCurrent.declines || []).filter(function(d){ return d && d.date && _srInPeriod(d.date) && d.keep !== false; });
+  var timeline = (_srCurrent.timeline || []).filter(function(t){ return t && t.date && t.text; });
+  if ((_sc.listed ? (_sc.total || _sc.upcoming) : (_sc.period || _sc.total)) || declines.length) {
+    var s2 = h3('Showing activity');
+    // Showings per week, the last 8 weeks that have any history.
+    var weeks = {}, allDates = showings.map(function(s){ return s.date; }).filter(Boolean);
+    allDates.forEach(function(ymd){ var d = new Date(ymd+'T12:00:00'); d.setDate(d.getDate() - d.getDay()); var k = _srYmd(d); weeks[k] = (weeks[k] || 0) + 1; });
+    var wk = Object.keys(weeks).sort();
+    if (wk.length > 1) {
+      var first = new Date(wk[0]+'T12:00:00'), last = new Date(_srToday()+'T12:00:00'); last.setDate(last.getDate() - last.getDay());
+      var span = [];
+      for (var d0 = new Date(first); d0 <= last; d0.setDate(d0.getDate() + 7)) span.push(_srYmd(d0));
+      span = span.slice(-8);
+      var mx = Math.max.apply(null, span.map(function(k){ return weeks[k] || 0; }).concat([1]));
+      s2 += lbl('Showings per week') + '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:4px 0 12px;"><tr>'
+        + span.map(function(k, ix){
+            var v = weeks[k] || 0, hgt = Math.round(v / mx * 90);
+            return '<td valign="bottom" align="center" style="padding:0 4px;height:120px;vertical-align:bottom;">'
+              + (hgt ? '<div style="width:70%;height:'+hgt+'px;background:'+(ix === span.length - 1 ? ac : acMid)+';border-radius:4px 4px 0 0;margin:0 auto;"></div>' : '')
+              + '<div style="font-size:13px;font-weight:700;margin-top:4px;">'+v+'</div><div style="font-size:10.5px;color:#6b7280;">'+fmtDay(k)+'</div></td>';
+          }).join('') + '</tr></table>';
+    }
+    var byDay = {};
+    showings.forEach(function(s){ if (s.date && _srInPeriod(s.date)) byDay[s.date] = (byDay[s.date] || 0) + 1; });
+    var rowsD = Object.keys(byDay).map(function(ymd){ return { ymd: ymd, html: '<b>'+fmtDay(ymd, true)+'</b>'+(byDay[ymd] > 1 ? ' — '+byDay[ymd]+' showings' : ''), dot: ac, col: '#1d2430' }; });
+    declines.forEach(function(d){
+      var who = d.by === 'buyer' ? 'canceled by the buyer\'s agent' : (d.by === 'seller' ? 'you declined this showing request' : 'showing request declined');
+      rowsD.push({ ymd: d.date, html: '<b>'+fmtDay(d.date, true)+'</b> — '+who+(d.reason ? ' ('+esc(d.reason)+')' : ''), dot: d.by === 'buyer' ? '#b8bec8' : '#c2410c', col: d.by === 'buyer' ? '#6b7280' : '#9a3412' });
     });
-    if (!_days.length) {
-      html += '<div style="font-size:13px;color:#555;">'
-        + (_sc.listed ? ('No showings ' + (_srHasPrior() ? _srSinceLabel() : 'yet') + '.')
-                      : (_srPlural(_sc.period, 'showing') + ' ' + (_srHasPrior() ? _srSinceLabel() : 'so far') + '.'))
-        + '</div>';
+    rowsD.sort(function(a, b){ return a.ymd < b.ymd ? -1 : 1; });
+    rowsD.forEach(function(r){
+      s2 += '<div style="padding:7px 0;border-bottom:1px solid #f2f3f5;font-size:14px;color:'+r.col+';"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:'+r.dot+';margin-right:10px;"></span>'+r.html+'</div>';
+    });
+    if (!rowsD.length) s2 += '<div style="'+P+'">'+(_sc.listed ? 'No showings '+(hasPrior ? sinceLbl : 'yet')+'.' : _srPlural(_sc.period, 'showing')+' '+(hasPrior ? sinceLbl : 'so far')+'.')+'</div>';
+    var foot = [];
+    if (_sc.total) foot.push(_srPlural(_sc.total, 'showing') + ' in total since listing');
+    if (_sc.upcoming) foot.push(_sc.upcoming + ' more scheduled');
+    var nDec = declines.filter(function(d){ return d.by !== 'buyer'; }).length, nCan = declines.length - nDec;
+    if (nDec) foot.push(_srPlural(nDec, 'request') + ' declined');
+    if (nCan) foot.push(nCan + ' canceled by a buyer');
+    if (foot.length) s2 += '<div style="font-size:12.5px;color:#6b7280;margin-top:10px;">'+foot.join(' · ')+'</div>';
+    if (timeline.length) {
+      s2 += '<div style="height:14px;"></div>' + lbl('Listing timeline');
+      timeline.forEach(function(t){ s2 += '<div style="font-size:13.5px;padding:5px 0 5px 14px;border-left:2px solid '+acSoft+';"><b style="display:inline-block;min-width:56px;color:'+ac+';">'+fmtDay(t.date)+'</b> '+esc(t.text)+'</div>'; });
     }
-    var _foot = [];
-    if (_sc.total) _foot.push(_srPlural(_sc.total, 'showing') + ' in total since listing');
-    if (_sc.upcoming) _foot.push(_sc.upcoming + ' more scheduled');
-    if (_foot.length) html += '<div style="font-size:12px;color:#888;margin-top:10px;">' + _foot.join(' · ') + '</div>';
-    html += '</div>';
+    html += sec(s2);
   }
 
-  // Buyer feedback summary — manual or AI-drafted, shown below activity (after the personal note up top)
-  if (_srCurrent.feedbackSummary && _srCurrent.feedbackSummary.trim()) {
-    html += '<div style="background:#fff;padding:20px 24px;border-bottom:1px solid #e8e8e8;">';
-    html += '<div style="background:#F0FDF4;border-radius:8px;padding:14px 16px;">';
-    html += '<div style="font-size:14px;font-weight:700;color:'+darkGreen+';margin-bottom:6px;">🗣️ What Buyers Are Saying</div>';
-    html += '<div style="font-size:13px;color:#333;line-height:1.7;">'+_srCurrent.feedbackSummary.replace(/\n/g,'<br/>')+'</div>';
-    html += '</div></div>';
+  // What buyers thought: counts, the summary, the answer charts, then the real feedback.
+  var quotes = showings.filter(function(s){ return s.date && _srInPeriod(s.date) && !s.fbHide && String(s.fbEdit != null ? s.fbEdit : (s.feedback || '')).trim(); })
+    .sort(function(a, b){ return a.date < b.date ? -1 : 1; });
+  var glance = (_srCurrent.glance || []).filter(function(g){ return g && g.q && (g.answers || []).some(function(a){ return a.n > 0; }); });
+  if ((_srCurrent.feedbackSummary||'').trim() || quotes.length || glance.length) {
+    var f = h3('What buyers thought');
+    if (_sc.period) f += '<div style="font-size:13px;color:#6b7280;margin-bottom:10px;">'+_srPlural(_sc.period, 'showing')+' · '+quotes.length+' shared feedback</div>';
+    if ((_srCurrent.feedbackSummary||'').trim()) f += '<div style="background:'+acSoft+';border-radius:8px;padding:12px 14px;"><div style="'+P+'">'+br(_srCurrent.feedbackSummary)+'</div></div>';
+    var shades = [ac, _srTint(ac, 0.7), acMid, '#b8bec8', '#d4d8de'];
+    glance.forEach(function(g){
+      var tot = g.answers.reduce(function(a, x){ return a + (x.n || 0); }, 0);
+      var parts = g.answers.map(function(x, ix){
+        var col = shades[Math.min(ix, shades.length - 1)];
+        if (/just right|about right/i.test(x.a)) col = '#1D9E75';
+        if (/too high/i.test(x.a)) col = '#c2410c';
+        if (/not interested/i.test(x.a)) col = '#b8bec8';
+        return { n: x.n || 0, label: x.a, color: col };
+      });
+      f += '<div style="margin-top:14px;">'+lbl(esc(_srGlanceLabel(g.q))+' <span style="text-transform:none;letter-spacing:0;">· '+tot+' answers</span>')+splitBar(parts)+'</div>';
+    });
+    quotes.forEach(function(s){
+      var txt = String(s.fbEdit != null ? s.fbEdit : s.feedback).trim();
+      f += '<div style="border-left:3px solid '+ac+';background:#fafbfc;padding:8px 12px;margin-top:10px;font-size:14px;line-height:1.55;">“'+esc(txt)+'”<div style="font-size:11.5px;color:#6b7280;margin-top:4px;">'+fmtDay(s.date)+'</div></div>';
+    });
+    html += sec(f);
   }
 
   // Market comparables
-  var hasActive = (_srCurrent.compsActive||[]).length > 0;
-  var hasSold = (_srCurrent.compsSold||[]).length > 0;
-  if (hasActive || hasSold) {
+  var hasA = (_srCurrent.compsActive||[]).length > 0, hasS = (_srCurrent.compsSold||[]).length > 0;
+  if (hasA || hasS) {
     var condColor = {'Below Average':'#DC2626','Average':'#D97706','Above Average':'#16A34A','Similar':'#2563EB'};
-    html += '<div style="background:#fff;padding:20px 24px;border-bottom:1px solid #e8e8e8;">';
-    html += '<div style="font-size:16px;font-weight:700;color:#111;margin-bottom:14px;">📊 Market Comparables</div>';
-    ['active','sold'].forEach(function(type) {
-      var comps = type==='active' ? _srCurrent.compsActive : _srCurrent.compsSold;
+    var c2 = h3('Market comparables');
+    ['active','sold'].forEach(function(type){
+      var comps = type === 'active' ? _srCurrent.compsActive : _srCurrent.compsSold;
       if (!comps || !comps.length) return;
-      var label = type==='active' ? '🏠 Currently Active on Market' : '✅ Recently Sold';
-      var priceLabel = type==='active' ? 'List Price' : 'Sold Price';
-      var labelColor = type==='active' ? '#D97706' : '#065F46';
-      html += '<div style="font-size:13px;font-weight:700;color:'+labelColor+';margin-bottom:8px;">'+label+'</div>';
-      comps.forEach(function(r) {
-        var addrHtml = r.url ? '<a href="'+r.url+'" target="_blank" style="color:#1D4ED8;text-decoration:none;font-weight:600;">'+r.address+' ↗</a>' : '<span style="font-weight:600;">'+r.address+'</span>';
-        html += '<div style="border:1px solid #e5e7eb;border-radius:8px;padding:12px 14px;margin-bottom:8px;">';
-        html += '<div style="font-size:14px;margin-bottom:8px;">'+addrHtml+'</div>';
-        var details = [];
-        if (r.price) details.push('<div style="text-align:center;"><div style="font-size:11px;color:#888;margin-bottom:2px;">'+priceLabel+'</div><div style="font-size:14px;font-weight:700;color:#111;">'+r.price+'</div></div>');
-        if (r.sqft) details.push('<div style="text-align:center;"><div style="font-size:11px;color:#888;margin-bottom:2px;">Sq Ft</div><div style="font-size:14px;font-weight:700;color:#111;">'+r.sqft+'</div></div>');
-        if (r.beds) details.push('<div style="text-align:center;"><div style="font-size:11px;color:#888;margin-bottom:2px;">Bed/Bath</div><div style="font-size:14px;font-weight:700;color:#111;">'+r.beds+'</div></div>');
-        if (r.condition) details.push('<div style="text-align:center;"><div style="font-size:11px;color:#888;margin-bottom:2px;">Condition</div><div style="font-size:12px;font-weight:700;color:'+(condColor[r.condition]||'#333')+';">'+r.condition+'</div></div>');
-        if (details.length) html += '<div style="display:grid;grid-template-columns:repeat('+details.length+',1fr);gap:8px;margin-bottom:8px;background:#F9FAFB;border-radius:6px;padding:10px;">'+details.join('')+'</div>';
-        if (r.notes) html += '<div style="font-size:12px;color:#555;line-height:1.5;border-top:1px solid #f0f0f0;padding-top:8px;margin-top:4px;">'+r.notes+'</div>';
-        html += '</div>';
+      c2 += '<div style="font-size:13px;font-weight:700;color:'+(type==='active'?'#B45309':'#065F46')+';margin:6px 0 8px;">'+(type==='active'?'Currently on the market':'Recently sold')+'</div>';
+      comps.forEach(function(r){
+        var ad = r.url ? '<a href="'+esc(r.url)+'" target="_blank" style="color:'+ac+';text-decoration:none;font-weight:600;">'+esc(r.address)+' ↗</a>' : '<span style="font-weight:600;">'+esc(r.address)+'</span>';
+        var cells = [];
+        if (r.price) cells.push([type==='active'?'List price':'Sold price', esc(r.price), '#1d2430']);
+        if (r.sqft) cells.push(['Sq ft', esc(r.sqft), '#1d2430']);
+        if (r.beds) cells.push(['Bed/Bath', esc(r.beds), '#1d2430']);
+        if (r.condition) cells.push(['Condition', esc(r.condition), condColor[r.condition] || '#333']);
+        c2 += '<div style="border:1px solid #e7e9ee;border-radius:8px;padding:12px 14px;margin-bottom:8px;"><div style="font-size:14px;">'+ad+'</div>'
+          + (cells.length ? '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f9fafb;border-radius:6px;margin-top:8px;"><tr>'
+            + cells.map(function(c){ return '<td align="center" style="padding:8px 4px;"><div style="font-size:10.5px;color:#6b7280;">'+c[0]+'</div><div style="font-size:13.5px;font-weight:700;color:'+c[2]+';">'+c[1]+'</div></td>'; }).join('') + '</tr></table>' : '')
+          + (r.notes ? '<div style="font-size:12.5px;color:#555;margin-top:8px;line-height:1.5;">'+esc(r.notes)+'</div>' : '') + '</div>';
       });
-      html += '<div style="margin-bottom:14px;"></div>';
     });
-    html += '</div>';
+    html += sec(c2);
   }
 
-  // What I did — now its own block, independent of whether comps were entered.
+  // What I did, and what's next
   if (Object.keys(checkedByCategory).length) {
-    html += '<div style="background:#fff;padding:20px 24px;border-bottom:1px solid #e8e8e8;">';
-    html += '<div style="font-size:16px;font-weight:700;color:#111;margin-bottom:6px;">💼 What I Did For You This Week</div>';
-    html += '<div style="font-size:12px;color:#888;margin-bottom:14px;">A full account of the work done on your behalf.</div>';
-    Object.keys(checkedByCategory).forEach(function(cat) {
-      html += '<div style="margin-bottom:12px;">';
-      html += '<div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;color:'+green+';margin-bottom:6px;">'+cat+'</div>';
-      checkedByCategory[cat].forEach(function(item) {
-        html += '<div style="display:flex;align-items:flex-start;gap:8px;padding:4px 0;">';
-        html += '<div style="color:'+green+';font-size:13px;flex-shrink:0;margin-top:1px;">✓</div>';
-        html += '<div style="font-size:13px;color:#333;line-height:1.5;">'+item+'</div>';
-        html += '</div>';
-      });
-      html += '</div>';
+    var d2 = h3('What I did for you');
+    Object.keys(checkedByCategory).forEach(function(cat){
+      d2 += '<div style="font-size:11px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:'+ac+';margin:10px 0 4px;">'+esc(cat)+'</div>';
+      checkedByCategory[cat].forEach(function(it){ d2 += '<div style="font-size:14px;line-height:1.5;padding:3px 0;"><span style="color:'+ac+';font-weight:700;margin-right:8px;">✓</span>'+esc(it)+'</div>'; });
     });
-    html += '</div>';
+    html += sec(d2);
   }
-
-  // What's next
   if (nextItems.length) {
-    html += '<div style="background:#fff;padding:20px 24px;border-bottom:1px solid #e8e8e8;">';
-    html += '<div style="font-size:16px;font-weight:700;color:#111;margin-bottom:12px;">🔭 What\'s Coming Next Week</div>';
-    nextItems.forEach(function(item) {
-      html += '<div style="display:flex;align-items:flex-start;gap:10px;padding:6px 0;border-bottom:0.5px solid #f5f5f5;">';
-      html += '<div style="color:#D97706;font-size:13px;flex-shrink:0;">▶</div>';
-      html += '<div style="font-size:13px;color:#333;line-height:1.5;">'+item+'</div>';
-      html += '</div>';
-    });
-    html += '</div>';
+    var x2 = h3('What\'s coming next');
+    nextItems.forEach(function(it){ x2 += '<div style="font-size:14px;line-height:1.5;padding:3px 0;"><span style="color:'+ac+';font-weight:700;margin-right:8px;">→</span>'+esc(it)+'</div>'; });
+    html += sec(x2);
   }
 
-  // Footer
-  html += '<div style="background:'+green+';border-radius:0 0 12px 12px;padding:20px 24px;text-align:center;">';
-  html += '<div style="font-size:14px;font-weight:600;color:#fff;margin-bottom:4px;">'+agentName+'</div>';
-  html += '<div style="font-size:12px;color:rgba(255,255,255,0.8);">'+brokerage+'</div>';
-  if (agentPhone) html += '<div style="font-size:12px;color:rgba(255,255,255,0.8);">'+agentPhone+'</div>';
-  if (agentEmail) html += '<div style="font-size:12px;color:rgba(255,255,255,0.8);">'+agentEmail+'</div>';
-  html += '<div style="font-size:10px;color:rgba(255,255,255,0.5);margin-top:8px;">Powered by Nest Track</div>';
-  html += '</div>';
-
-  html += '</div></body></html>';
+  // The full report link (the same page the text message links to), then the agent card.
+  if (_srCurrent._token) {
+    html += '<tr><td style="padding:6px 24px 20px;"><a href="https://app.nesttrack.io/report.html?t='+esc(_srCurrent._token)+'" target="_blank" style="display:block;background:'+ac+';color:#fff;text-align:center;text-decoration:none;padding:14px;border-radius:4px;font-size:14px;font-weight:600;">View the full report</a></td></tr>';
+  }
+  html += '<tr><td style="background:'+ac+';padding:20px 24px;"><table role="presentation" cellpadding="0" cellspacing="0"><tr>'
+    + (agentPhoto ? '<td style="padding-right:14px;"><img src="'+esc(agentPhoto)+'" width="60" height="60" style="display:block;width:60px;height:60px;border-radius:50%;object-fit:cover;" alt=""/></td>' : '')
+    + '<td style="font-size:13px;line-height:1.5;color:rgba(255,255,255,.92);"><div style="font-family:'+HF+';font-size:16px;font-weight:700;color:#fff;">'+esc(agentName)+'</div>'
+    + (brokerage ? esc(brokerage)+'<br/>' : '') + [agentPhone, agentEmail].filter(Boolean).map(esc).join(' · ') + '</td></tr></table></td></tr>';
+  html += '</table><div style="font-size:10.5px;color:#9aa1ad;padding:10px;text-align:center;font-family:Arial,sans-serif;">Powered by NestTrack</div>'
+    + '</td></tr></table></body></html>';
   return html;
 }
 
@@ -34854,6 +35241,8 @@ async function srSendReport() {
     return;
   }
   var subject = _srCurrent.subject || 'Your Weekly Listing Update';
+  // The report's link is made first, so the email's "View the full report" button can point to it.
+  _srCurrent._token = _srMakeToken();
   var emailHtml = srBuildEmailHtml();
   var btn = document.getElementById('sr-bottom-next');   // the real Send button
   _srSending = true;
@@ -34867,7 +35256,7 @@ async function srSendReport() {
       from: agentFromField(),
       reply_to: agentReplyTo(), signature: agentSignatureHtml()
     };
-    if (_srCurrent.pdfAttachBase64 && _srCurrent.pdfAttachName) {
+    if (_srCurrent.pdfAttachBase64 && _srCurrent.pdfAttachName && _srCurrent.pdfInclude !== false) {
       emailPayload.attachments = [{
         filename: _srCurrent.pdfAttachName,
         content: _srCurrent.pdfAttachBase64
@@ -34898,7 +35287,7 @@ async function srSendReport() {
         emailHtml: emailHtml,
         // Public token so the report has a URL. A seller should not need an account to read
         // their own report — requiring one is how a report goes unread.
-        token: _srMakeToken(),
+        token: _srCurrent._token,
         clientUid: client.uid,
         sentCount: 1,
         sentDateStr: new Date().toISOString().split('T')[0],
