@@ -22,6 +22,13 @@
     try { return new Date(ms).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' }); }
     catch (e) { return new Date(ms).toISOString(); }
   }
+  // "NestTrack verified 12/16/26 7:45 PM EST" (initials get just the date and time).
+  function stamp(ms, short) {
+    var t = '';
+    try { t = new Date(ms).toLocaleString('en-US', { month: 'numeric', day: 'numeric', year: '2-digit', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' }).replace(',', ''); }
+    catch (e) { t = new Date(ms).toISOString().slice(0, 16).replace('T', ' '); }
+    return short ? t : 'NestTrack verified ' + t;
+  }
   function rotMap(R, mw, mh, Dx, Dy) {
     if (R === 90) return { x: Dy, y: Dx, rot: 90 };
     if (R === 180) return { x: mw - Dx, y: Dy, rot: 180 };
@@ -89,6 +96,10 @@
         if (ih > H) { ih = H; iw = H * ratio; }
         var pi = rotMap(R, mw, mh, X, Y + H - (H - ih) / 2);
         page.drawImage(im, { x: pi.x, y: pi.y, width: iw, height: ih, rotate: P.degrees(pi.rot) });
+        // Every signature and initial carries when it was signed, right under it.
+        var st = safe(stamp(it.signedAt, it.kind === 'init')), ss = it.kind === 'init' ? 4.2 : 5;
+        var ps = rotMap(R, mw, mh, X, Y + H + ss + 0.8);
+        page.drawText(st, { x: ps.x, y: ps.y, size: ss, font: font, color: P.rgb(0.15, 0.25, 0.55), rotate: P.degrees(ps.rot) });
       }
     }
     if (opts.cert !== false) await certificate(P, pdf, font, bold, doc, signers || [], opts, img);
@@ -155,5 +166,5 @@
     text('Signed electronically with NestTrack. Each signer agreed to use electronic records and signatures, could ask for a paper copy, and received a copy of the finished document. The fingerprint is a SHA-256 hash of the original PDF and every field, change and signature on it; any change to the content gives a different fingerprint.', 8, font, gray);
   }
 
-  window.NTSign = { buildPdf: buildPdf, roleColor: roleColor, fmtTime: fmtTime, safe: safe };
+  window.NTSign = { buildPdf: buildPdf, roleColor: roleColor, fmtTime: fmtTime, safe: safe, stamp: stamp };
 })();
