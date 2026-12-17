@@ -7536,6 +7536,29 @@ function dtAiCount(){
   var n=(dtState.boxes||[]).filter(function(b){ return b.aiSet; }).length, el=document.getElementById('dt-aiclear');
   if(el){ el.style.display=n?'':'none'; el.textContent='\u2713 Clear AI highlights ('+n+')'; }
 }
+// Answer areas drawn as several line pieces / rows: boxes with the same label (page, person) on the same
+// row or the rows right below become one tall box. A first row that starts after printed words stays out.
+function dtMergeAreas(list){
+  var groups={}, out=[];
+  var normL=function(l){ return String(l||'').toLowerCase().replace(/\(if yes\)/g,'').replace(/\b(cont\.?|continued)\b.*$/,'').replace(/[\s,.;:\u2013-]+$/,'').trim(); };
+  (list||[]).forEach(function(b){ if(b.aiSet && (b.type==='custom'||b.type==='date') && b.label && !dtNeedsLabel(b)){ var k=(b.page||1)+'|'+normL(b.label)+'|'+(b.owner||''); (groups[k]=groups[k]||[]).push(b); } else out.push(b); });
+  Object.keys(groups).forEach(function(k){
+    var g=groups[k].sort(function(a,b){ return (a.y-b.y)||(a.x-b.x); }), runs=[], cur=[g[0]];
+    for(var i=1;i<g.length;i++){ var bottom=Math.max.apply(null, cur.map(function(x){ return x.y+x.h; }));
+      if(Math.abs(g[i].y-cur[cur.length-1].y)<0.006 || g[i].y-bottom<0.025) cur.push(g[i]); else { runs.push(cur); cur=[g[i]]; } }
+    runs.push(cur);
+    runs.forEach(function(r){
+      if(r.length===1){ out.push(r[0]); return; }
+      var rows=[]; r.forEach(function(b){ var row=rows.find(function(x){ return Math.abs(x.y-b.y)<0.006; }); if(row) row.items.push(b); else rows.push({ y:b.y, items:[b] }); });
+      rows.forEach(function(row){ row.x0=Math.min.apply(null,row.items.map(function(b){return b.x;})); row.x1=Math.max.apply(null,row.items.map(function(b){return b.x+b.w;})); row.y0=Math.min.apply(null,row.items.map(function(b){return b.y;})); row.y1=Math.max.apply(null,row.items.map(function(b){return b.y+b.h;})); });
+      var minX=Math.min.apply(null, rows.map(function(x){ return x.x0; }));
+      if(rows.length>1 && rows[0].x0>minX+0.1) rows.shift();
+      var x0=Math.min.apply(null,rows.map(function(x){return x.x0;})), x1=Math.max.apply(null,rows.map(function(x){return x.x1;})), y0=Math.min.apply(null,rows.map(function(x){return x.y0;})), y1=Math.max.apply(null,rows.map(function(x){return x.y1;}));
+      out.push(Object.assign({}, r[0], { x:x0, y:y0, w:x1-x0, h:y1-y0, label:String(r[0].label).replace(/,?\s*\b(cont\.?|continued)\b.*$/i,'').trim() }));
+    });
+  });
+  return out;
+}
 function dtAiClearAll(){ (dtState.boxes||[]).forEach(function(b){ delete b.aiSet; }); dtRenderBoxes(); dtAiCount(); }
 window.dtAiClearAll=dtAiClearAll;
 // When the agent comes back from their AI, offer the AI's labels.
@@ -7553,7 +7576,7 @@ function dtAiWatch(){
       if(!bar){ bar=document.createElement('div'); bar.id='dt-aibar'; bd.insertBefore(bar, bd.children[1]); }
       bar.style.cssText='padding:9px 14px;background:#F5F3FF;border-bottom:1px solid #DDD6FE;color:#5B21B6;font-size:13px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;';
       bar.innerHTML='<b>\ud83e\udd16 Your AI set up '+n+' box'+(n===1?'':'es')+'.</b> They glow purple until you click them. Look them over, then Save.<span style="flex:1;"></span><button class="btn btn-sm btn-g" id="dt-aiload">Show them</button><button class="btn btn-sm" onclick="this.parentNode.remove()">Not now</button>';
-      document.getElementById('dt-aiload').onclick=function(){ dtState.boxes=JSON.parse(JSON.stringify(d.boxes||[])); dtState.selId=null; bar.remove(); dtRenderBoxes(); dtRenderConfig(); dtRenderPalette();
+      document.getElementById('dt-aiload').onclick=function(){ dtState.boxes=dtMergeAreas(JSON.parse(JSON.stringify(d.boxes||[]))); dtState.selId=null; bar.remove(); dtRenderBoxes(); dtRenderConfig(); dtRenderPalette();
         if(typeof showToast==='function') showToast('Boxes your AI set up glow purple. Click one to look at it (that clears its glow), or tap Clear AI highlights. Then Save.'); dtAiCount(); };
     } catch(e){}
   };
