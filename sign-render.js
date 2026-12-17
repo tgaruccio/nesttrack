@@ -64,6 +64,7 @@
       var mw = page.getWidth(), mh = page.getHeight();
       var dw = (R === 90 || R === 270) ? mh : mw, dh = (R === 90 || R === 270) ? mw : mh;
       var X = it.x * dw, Y = it.y * dh, W = it.w * dw, H = it.h * dh;
+      if ((it.kind === 'text' && !String(it.text || '').trim()) || (it.kind === 'check' && it.off)) continue;   // empty form fields print nothing
       if (it.kind === 'text' || (it.kind === 'date' && it.signedAt && it.text)) {
         var fs = it.fs || 10, lh = fs * 1.2;
         var lines = wrap(font, safe(it.text), fs, Math.max(8, W - 2));

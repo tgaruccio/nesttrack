@@ -47,6 +47,8 @@ input.t,textarea{width:100%;font:inherit;font-size:16px;padding:11px 12px;border
 .tx{position:absolute;color:#000;white-space:pre-wrap;line-height:1.2;overflow:hidden;font-family:Helvetica,Arial,sans-serif}
 .sk{position:absolute;border-top:1.6px solid #000}
 .xk{position:absolute;display:flex;align-items:center;justify-content:center;font-family:Helvetica,Arial,sans-serif;color:#000}
+.btn.go:not(:disabled){animation:pulse2 1.2s infinite}
+@keyframes pulse2{0%,100%{box-shadow:0 0 0 0 #2563EBaa}50%{box-shadow:0 0 0 8px #2563EB00}}
 @keyframes pulse{0%,100%{box-shadow:0 0 0 0 #2563EB55}50%{box-shadow:0 0 0 5px #2563EB00}}
 .foot{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid var(--border);padding:12px 16px calc(12px + env(safe-area-inset-bottom,0px));display:flex;gap:10px;z-index:20}
 .err{color:var(--red);font-size:14px;margin-top:10px}
@@ -65,6 +67,7 @@ input.t,textarea{width:100%;font:inherit;font-size:16px;padding:11px 12px;border
 (function(){
   var API = 'https://app.tom-b52.workers.dev/api/v1/sign/';
   var T = new URLSearchParams(location.search).get('t') || '';
+  var IP = new URLSearchParams(location.search).get('ip') === '1';   // signing in person on the agent's device
   var V = null, PDFBYTES = null, PDF = null;
   var tapped = {}, newSig = '', newInit = '';
   var app = document.getElementById('app');
@@ -224,9 +227,10 @@ input.t,textarea{width:100%;font:inherit;font-size:16px;padding:11px 12px;border
       if ((i.page||1)!==pageNo) return;
       var st='left:'+(i.x*100)+'%;top:'+(i.y*100)+'%;width:'+(i.w*100)+'%;height:'+(i.h*100)+'%;';
       var mine = V.me.pending.indexOf(i.id)!==-1;
+      if ((i.kind==='text' && !String(i.text||'').trim()) || (i.kind==='check' && i.off)) return;
       if (i.kind==='text') html+='<div class="tx" style="'+st+'font-size:'+((i.fs||10)*scale)+'px;height:auto;min-height:'+(i.h*100)+'%">'+esc(i.text)+'</div>';
       else if (i.kind==='strike') html+='<div class="sk" style="left:'+(i.x*100)+'%;top:'+((i.y+i.h/2)*100)+'%;width:'+(i.w*100)+'%"></div>';
-      else if (i.kind==='check') html+='<div class="xk" style="'+st+'font-size:'+Math.max(9,i.h*100*0.9)+'px">X</div>';
+      else if (i.kind==='check') html+='<div class="xk" style="'+st+'font-size:'+Math.max(8,i.h*ph*0.95)+'px">X</div>';
       else if (i.signedAt){
         if (i.kind==='date') html+='<div class="f date" style="'+st+'font-size:'+((i.fs||10)*scale)+'px">'+esc(i.text||'')+'</div>';
         else { var src=sigOf(i.signedBy,i.kind); html+='<div class="f" style="'+st+'">'+(src?'<img src="'+esc(src)+'" alt="">':'')+'</div>'; }
@@ -280,10 +284,24 @@ input.t,textarea{width:100%;font:inherit;font-size:16px;padding:11px 12px;border
       var id=f.dataset.f;
       if (tapped[id]) delete tapped[id]; else tapped[id]=1;
       rerender();
-      if (tapped[id]) setTimeout(goNext, 250);
+      if (tapped[id]) setTimeout(function(){ if (left().length) goNext(); else finishPrompt(); }, 250);
     };
     updBar();
     setTimeout(goNext, 300);
+  }
+  // People forget the last step. Once every spot is tapped, say so and put Finish right there.
+  function finishPrompt(){
+    var fin=document.getElementById('fin'); if (fin) fin.classList.add('go');
+    if (document.getElementById('fp')) return;
+    var o=document.createElement('div'); o.id='fp';
+    o.style.cssText='position:fixed;inset:0;z-index:50;background:rgba(15,23,42,.55);display:flex;align-items:flex-end;justify-content:center;padding:16px;';
+    o.innerHTML='<div class="card" style="width:100%;max-width:480px;text-align:center;margin-bottom:calc(env(safe-area-inset-bottom,0px) + 8px)"><div class="ok">\u2713</div><h1>That\u2019s every spot</h1>'
+      + '<div class="muted" style="margin-bottom:16px">Tap <b>Finish</b> to sign. Your signature isn\u2019t sent until you do.</div>'
+      + '<button class="btn p w" id="fp-go" style="font-size:17px;padding:15px">Finish and sign</button>'
+      + '<button class="link" id="fp-back" style="margin-top:8px">Review the document first</button></div>';
+    document.body.appendChild(o);
+    document.getElementById('fp-go').onclick=function(){ o.remove(); finish(); };
+    document.getElementById('fp-back').onclick=function(){ o.remove(); };
   }
   async function finish(){
     var b=document.getElementById('fin'); b.disabled=true; b.textContent='Signing…';
@@ -301,10 +319,11 @@ input.t,textarea{width:100%;font:inherit;font-size:16px;padding:11px 12px;border
     var all = V.doc.status==='done';
     var others = (V.signers||[]).filter(function(s){ return s.id!==V.me.id && s.status!=='signed'; }).map(function(s){ return s.name; });
     show(card('<div class="ok">\u2713</div><h1 style="text-align:center">'+(justNow?'Thanks, '+esc(first(V.me.name))+'!':'You\u2019re all set')+'</h1>'
-      + '<div class="muted" style="text-align:center;margin-bottom:16px">'+(all ? 'Everyone has signed '+esc(V.doc.name)+'. You can download your copy any time from this link.' : 'Your part of '+esc(V.doc.name)+' is done.'+(others.length?' Still waiting on '+esc(others.join(', '))+'. You\u2019ll get an email with the finished copy.':''))+'</div>'
-      + '<button class="btn p w" id="dl">Download '+(all?'signed copy':'a copy')+'</button>'
+      + '<div class="muted" style="text-align:center;margin-bottom:16px">'+(all ? 'Everyone has signed '+esc(V.doc.name)+'.'+(IP?' You\u2019ll get your copy by email.':' You can download your copy any time from this link.') : 'Your part of '+esc(V.doc.name)+' is done.'+(others.length?' Still waiting on '+esc(others.join(', '))+'. You\u2019ll get an email with the finished copy.':''))+'</div>'
+      + (IP ? '<div style="background:#F0FDF4;border:1px solid #BBF7D0;border-radius:10px;padding:14px;text-align:center;font-weight:700;color:#166534">Please hand the device back to '+esc(first(V.agent.name)||'your agent')+'.</div>'
+            : '<button class="btn p w" id="dl">Download '+(all?'signed copy':'a copy')+'</button>')
       + '<div class="small" style="text-align:center;margin-top:14px">Questions? Contact '+contact()+'.</div>'));
-    document.getElementById('dl').onclick=download;
+    var dl=document.getElementById('dl'); if (dl) dl.onclick=download;
   }
   async function download(){
     var b=this; var old=b.textContent; b.disabled=true; b.textContent='Preparing…';
