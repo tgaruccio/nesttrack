@@ -6703,6 +6703,16 @@ function _dtFolderSvg(color, shared){
     + '<rect x="3" y="13" width="58" height="34" rx="4" fill="'+color+'"/>'
     + (shared?'<circle cx="49" cy="37" r="7" fill="#fff" opacity=".9"/><path d="M45.5 37.5l2.5 2.5 4.5-5" stroke="#2563EB" stroke-width="2" fill="none" stroke-linecap="round"/>':'')+'</svg>';
 }
+// A template can be in several folders (a consumer guide in Buyer and Seller): template.folders = [ids],
+// template.folderNames = { id: name } (so agents on the team see the names). template.folder is the old single one.
+function _dtFoldersOf(t){ var a=Array.isArray(t&&t.folders) ? t.folders.slice() : []; if (t && t.folder && a.indexOf(t.folder)===-1) a.push(t.folder); return a; }
+function _dtIn(t, fid){ return _dtFoldersOf(t).indexOf(fid)!==-1; }
+async function _dtWriteFolders(t, arr){
+  var names={}, known={}; _dtFolders().forEach(function(f){ known[f.id]=f.name; });
+  arr.forEach(function(id){ names[id]=known[id] || ((t.folderNames||{})[id]) || (t.folder===id ? t.folderName : '') || ''; });
+  await fb.updateDoc(dtDoc(t.id), { folders: arr, folderNames: names, folder: arr[0]||'', folderName: arr[0] ? names[arr[0]] : '' });
+  t.folders=arr; t.folderNames=names; t.folder=arr[0]||''; t.folderName=arr[0]?names[arr[0]]:'';
+}
 function _dtHasShares(tp){ return (tp && (tp.sharedWith||[]).some(function(e){ return e && (e.via||[]).length; })); }
 // Every folder: yours (saved on your profile) plus ones shared with you.
 function _dtFolders(){
@@ -6733,7 +6743,7 @@ function dtRenderLibrary(){
   if (_dtOpenFolder && !folders.some(function(f){ return f.id===_dtOpenFolder; })) _dtOpenFolder='';
   if (fdBox) {
     fdBox.innerHTML=folders.map(function(f){
-      var n=all.filter(function(t){ return t.folder===f.id; }).length, sh=f.mine && _dtFolderWho(f.id).length;
+      var n=all.filter(function(t){ return _dtIn(t, f.id); }).length, sh=f.mine && _dtFolderWho(f.id).length;
       return '<div class="dt-fd'+(_dtOpenFolder===f.id?' on':'')+'" onclick="dtOpenFolder(\''+f.id+'\')" title="'+escapeHtml(f.name)+(f.shared?' \u00b7 shared by '+escapeHtml(f.shared):'')+'">'
         + _dtFolderSvg(f.shared?'#BFDBFE':'#FBCB5C', !!f.shared || !!sh) + (n?'<span class="dt-fd-n" style="top:24px;">'+n+'</span>':'')
         + '<div class="dt-fd-l">'+escapeHtml(f.name)+'</div>'
@@ -6747,7 +6757,7 @@ function dtRenderLibrary(){
   var fo=document.getElementById('dt-fopen');
   if (!fo && fdBox) { fo=document.createElement('div'); fo.id='dt-fopen'; fdBox.parentNode.insertBefore(fo, fdBox.nextSibling); }
   if (fo) {
-    var inF = of ? all.filter(function(x){ return x.folder===of.id; }) : [];
+    var inF = of ? all.filter(function(x){ return _dtIn(x, of.id); }) : [];
     fo.innerHTML = !of ? '' : '<div style="margin-top:10px;border:1px solid #FDE68A;background:#FFFBEB;border-radius:10px;padding:10px 12px 12px;">'
       + '<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;"><span style="font-size:13px;font-weight:700;color:#92400E;">\ud83d\udcc2 '+escapeHtml(of.name)+'</span><span style="font-size:12px;color:#B45309;">'+inF.length+' template'+(inF.length===1?'':'s')+(of.shared?' \u00b7 shared by '+escapeHtml(of.shared):'')+'</span><span style="flex:1;"></span>'
       + '<button onclick="dtOpenFolder(\''+of.id+'\')" style="background:none;border:none;color:#92400E;font-size:18px;cursor:pointer;line-height:1;padding:0 2px;" title="Close folder">\u00d7</button></div>'
@@ -6773,7 +6783,7 @@ function _dtCard(tp){
     var nf=(tp.boxes||[]).length, np=(tp.numPages||1);
     var who=(tp.sharedWith||[]).filter(function(e){ return (e.via||[]).length; }).length;
     var meta='<span>'+nf+' field'+(nf===1?'':'s')+' \u00b7 '+np+' page'+(np===1?'':'s')+'</span>'
-      + (tp.folder && fname[tp.folder] && !of ? '<span>\ud83d\udcc1 '+escapeHtml(fname[tp.folder])+'</span>' : '')
+      + _dtFoldersOf(tp).filter(function(f){ return fname[f]; }).map(function(f){ return '<span>\ud83d\udcc1 '+escapeHtml(fname[f])+'</span>'; }).join('')
       + (tp.shared ? '<span class="dt-badge" style="background:#DBEAFE;color:#1E40AF;">Shared by '+escapeHtml(tp.shared.fromName||'another agent')+' \u00b7 updates automatically</span>' : '')
       + (who ? '<span class="dt-badge" style="background:#EEF2FF;color:#3730A3;cursor:pointer;" onclick="dtShareModal(\'tpl\',\''+tp.id+'\')">\u2197 Shared with '+who+'</span>' : '');
     var ck = tp.shared ? '' : '<input type="checkbox" class="dt-ck" data-id="'+tp.id+'"'+(_dtSel[tp.id]?' checked':'')+' onchange="dtSelToggle(\''+tp.id+'\',this.checked)" title="Select" style="width:16px;height:16px;margin:0;flex-shrink:0;cursor:pointer;accent-color:var(--green-dk,#166534);"/>';
@@ -6808,7 +6818,7 @@ function dtTplMenu(id, btn){
     ['\ud83d\uddd1 Remove from my library', 'dtDeleteTemplate(\''+id+'\')', '#DC2626']]);
   _dtMenu(btn, [
     ['\u270f\ufe0f Edit', 'dtEditTemplate(\''+id+'\')'], ['\ud83e\uddea Test fill', 'dtTestFill(\''+id+'\')'],
-    ['\ud83d\udcc1 Move to folder', 'dtMoveFolderModal(\''+id+'\')'], ['\ud83d\udce6 Add to a package', 'dtAddToPkgModal(\''+id+'\')'],
+    ['\ud83d\udcc1 Folders\u2026', 'dtMoveFolderModal(\''+id+'\')'], ['\ud83d\udce6 Add to a package', 'dtAddToPkgModal(\''+id+'\')'],
     ['\u2197 Share', 'dtShareModal(\'tpl\',\''+id+'\')'], '-', ['\ud83d\uddd1 Delete', 'dtDeleteTemplate(\''+id+'\')', '#DC2626']]);
 }
 function dtFolderMenu(fid, btn){
@@ -6830,57 +6840,72 @@ async function dtFolderRename(fid){
   var name=(prompt('Rename folder', f.name)||'').trim(); if (!name || name===f.name) return;
   f.name=name.slice(0,60);
   try { await _dtSaveFolders(list);
-    var inF=(window._dtTemplates||[]).filter(function(t){ return !t.shared && t.folder===fid; });
-    for (var i=0;i<inF.length;i++){ await fb.updateDoc(dtDoc(inF[i].id), { folderName: f.name }); inF[i].folderName=f.name; }
+    var inF=(window._dtTemplates||[]).filter(function(t){ return !t.shared && _dtIn(t, fid); });
+    for (var i=0;i<inF.length;i++){ await _dtWriteFolders(inF[i], _dtFoldersOf(inF[i])); }
     dtRenderLibrary(); if (_dtFolderWho(fid).length) await dtShareOp({ op:'sync', kind:'folder', id:fid, name:f.name }, true); }
   catch(e){ alert('Could not rename it: '+e.message); }
 }
 async function dtFolderDelete(fid){
   var list=_dtFolders().filter(function(f){ return f.mine; }), f=list.find(function(x){ return x.id===fid; }); if (!f) return;
-  var inIt=(window._dtTemplates||[]).filter(function(t){ return t.folder===fid; });
-  if (!confirm('Delete the folder "'+f.name+'"?'+(inIt.length?' The '+inIt.length+' template'+(inIt.length===1?'':'s')+' in it stay in your templates, just not in a folder.':'')+(_dtFolderWho(fid).length?' People you shared the folder with lose what came through it.':''))) return;
+  var inIt=(window._dtTemplates||[]).filter(function(t){ return !t.shared && _dtIn(t, fid); });
+  if (!confirm('Delete the folder "'+f.name+'"?'+(inIt.length?' The '+inIt.length+' template'+(inIt.length===1?'':'s')+' in it stay in your templates (and any other folders they\u2019re in).':'')+(_dtFolderWho(fid).length?' People you shared the folder with lose what came through it.':''))) return;
   try {
     if (_dtFolderWho(fid).length) await dtShareOp({ op:'unshare', kind:'folder', id:fid, team:'*' }, true);
-    for (var i=0;i<inIt.length;i++){ await fb.updateDoc(dtDoc(inIt[i].id), { folder:'' }); inIt[i].folder=''; }
+    for (var i=0;i<inIt.length;i++){ await _dtWriteFolders(inIt[i], _dtFoldersOf(inIt[i]).filter(function(x){ return x!==fid; })); }
     await _dtSaveFolders(list.filter(function(x){ return x.id!==fid; }));
     if (_dtOpenFolder===fid) _dtOpenFolder='';
     dtLoadLibrary();
   } catch(e){ alert('Could not delete it: '+e.message); }
 }
-// Move one template or several (from the checkboxes) into a folder.
+// Which folders one template (or several, from the checkboxes) is in. A template can be in more than one.
 function dtMoveFolderModal(id){
   var ids=Array.isArray(id) ? id : [id];
   var list=(window._dtTemplates||[]).filter(function(x){ return ids.indexOf(x.id)!==-1 && !x.shared; }); if (!list.length) return;
-  var tp=list[0], same=list.every(function(x){ return (x.folder||'')===(tp.folder||''); });
-  var mine=_dtFolders().filter(function(f){ return f.mine; });
-  var row=function(fid, label){ var on=same && (tp.folder||'')===fid; return '<button class="dtm-f" data-f="'+fid+'" style="display:flex;align-items:center;gap:8px;width:100%;text-align:left;background:'+(on?'#ECFDF5':'var(--surface)')+';border:1px solid '+(on?'#A7F3D0':'var(--border)')+';border-radius:8px;padding:8px 10px;margin-bottom:6px;cursor:pointer;font:600 13px -apple-system,sans-serif;color:var(--text);">'+label+(on?' <span style="margin-left:auto;color:var(--green-dk);">\u2713</span>':'')+'</button>'; };
-  var m=_sgModal('dt-movef', '\ud83d\udcc1 Move '+(list.length===1 ? '"'+escapeHtml(tp.name||'Untitled')+'"' : list.length+' templates'),
-    mine.map(function(f){ return row(f.id, '\ud83d\udcc1 '+escapeHtml(f.name)); }).join('') + row('', '<span style="color:var(--text3);">Not in a folder</span>')
+  var tp=list[0], mine=_dtFolders().filter(function(f){ return f.mine; });
+  var row=function(f){ var all=list.every(function(t){ return _dtIn(t, f.id); }), some=!all && list.some(function(t){ return _dtIn(t, f.id); });
+    return '<label style="display:flex;align-items:center;gap:9px;padding:8px 10px;margin-bottom:6px;border:1px solid var(--border);border-radius:8px;cursor:pointer;font-size:13px;"><input type="checkbox" class="dtm-ck" value="'+f.id+'" data-was="'+(all?1:some?2:0)+'"'+(all?' checked':'')+' style="width:16px;height:16px;"/> \ud83d\udcc1 '+escapeHtml(f.name)+(some?' <span style="font-size:11px;color:var(--text3);margin-left:auto;">some of them</span>':'')+'</label>'; };
+  var m=_sgModal('dt-movef', '\ud83d\udcc1 Folders for '+(list.length===1 ? '"'+escapeHtml(tp.name||'Untitled')+'"' : list.length+' templates'),
+    '<div style="font-size:12px;color:var(--text3);margin-bottom:8px;">Tick every folder it belongs in. One form can be in several, like a consumer guide in Buyer and Seller.</div>'
+    + mine.map(row).join('')
     + '<button class="btn btn-sm" id="dtm-new" style="background:var(--surface2);color:var(--text2);margin:2px 0 6px;">+ New folder</button>'
-    + '<div id="dtm-err" style="color:#DC2626;font-size:12px;"></div>');
+    + '<div id="dtm-err" style="color:#DC2626;font-size:12px;"></div><button class="btn btn-g" id="dtm-go" style="width:100%;margin-top:6px;">Save</button>');
   document.getElementById('dtm-new').onclick=async function(){
     var name=(prompt('Folder name')||'').trim(); if (!name) return;
     var fl=_dtFolders().filter(function(f){ return f.mine; }), nf={ id:'f_'+Date.now().toString(36), name:name.slice(0,60) };
-    try { await _dtSaveFolders(fl.concat([nf])); m.remove(); if (ids.length>1) _dtSel={}; await _dtSetFolder(list, nf.id); } catch(e){ document.getElementById('dtm-err').textContent=e.message; }
+    try { await _dtSaveFolders(fl.concat([nf])); m.remove(); if (ids.length>1) _dtSel={}; await _dtSetIn(list, nf.id, true); } catch(e){ document.getElementById('dtm-err').textContent=e.message; }
   };
-  m.querySelectorAll('.dtm-f').forEach(function(b){ b.onclick=async function(){
-    try { if (ids.length>1) _dtSel={}; await _dtSetFolder(list, b.dataset.f); m.remove(); } catch(e){ document.getElementById('dtm-err').textContent=e.message; }
-  }; });
+  document.getElementById('dtm-go').onclick=async function(){
+    var b=this; b.disabled=true; b.textContent='Saving\u2026';
+    try {
+      var cks=m.querySelectorAll('.dtm-ck');
+      for (var i=0;i<cks.length;i++){ var was=cks[i].dataset.was, on=cks[i].checked;
+        if (on && was!=='1') await _dtSetIn(list, cks[i].value, true, true);
+        else if (!on && was!=='0') await _dtSetIn(list, cks[i].value, false, true); }
+      if (ids.length>1) _dtSel={};
+      m.remove(); dtRenderLibrary();
+    } catch(e){ document.getElementById('dtm-err').textContent=e.message; b.disabled=false; b.textContent='Save'; }
+  };
 }
-// Put templates in a folder (or none). Folders shared with someone keep their copies in step.
+// Old name, kept for anything that still calls it: put templates in one folder ('' = take them out of every folder).
 async function _dtSetFolder(list, to){
-  var touched={};
+  if (!to) { for (var i=0;i<list.length;i++) { var was=_dtFoldersOf(list[i]); await _dtWriteFolders(list[i], []); for (var k=0;k<was.length;k++) await _dtSyncFolder(was[k]); } dtRenderLibrary(); return; }
+  await _dtSetIn(list, to, true);
+}
+// Add templates to a folder, or take them out of it. Folders shared with someone keep their copies in step.
+async function _dtSetIn(list, fid, on, noDraw){
+  var changed=false;
   for (var i=0;i<list.length;i++){
-    var t=list[i], from=t.folder||''; if (from===to) continue;
-    // The name rides along so agents on the team see the folder when they pick forms.
-    var fnm=to ? ((_dtFolders().find(function(x){ return x.id===to; })||{}).name||'') : '';
-    await fb.updateDoc(dtDoc(t.id), { folder: to, folderName: fnm }); t.folder=to; t.folderName=fnm;
-    if (from) touched[from]=1; if (to) touched[to]=1;
+    var t=list[i], cur=_dtFoldersOf(t), has=cur.indexOf(fid)!==-1;
+    if (on===has) continue;
+    await _dtWriteFolders(t, on ? cur.concat([fid]) : cur.filter(function(x){ return x!==fid; })); changed=true;
   }
-  dtRenderLibrary();
-  var fl=_dtFolders(), sync=Object.keys(touched).filter(function(f){ return _dtFolderWho(f).length; });
-  for (var k=0;k<sync.length;k++){ var ff=fl.find(function(x){ return x.id===sync[k]; }); await dtShareOp({ op:'sync', kind:'folder', id:sync[k], name:ff?ff.name:'' }, true); }
-  if (sync.length) dtLoadLibrary();
+  if (!noDraw) dtRenderLibrary();
+  if (changed) await _dtSyncFolder(fid);
+}
+async function _dtSyncFolder(fid){
+  if (!_dtFolderWho(fid).length) return;
+  var ff=_dtFolders().find(function(x){ return x.id===fid; });
+  await dtShareOp({ op:'sync', kind:'folder', id:fid, name:ff?ff.name:'' }, true); dtLoadLibrary();
 }
 // A folder's templates, picked with checkboxes (for a new folder, or ⋯ › Add or remove templates).
 function dtFolderPick(fid){
@@ -6890,8 +6915,8 @@ function dtFolderPick(fid){
   var fname={}; _dtFolders().forEach(function(x){ fname[x.id]=x.name; });
   var m=_sgModal('dt-fpick', '\ud83d\udcc1 What goes in "'+escapeHtml(f.name)+'"',
     '<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;"><input id="dtfp-q" placeholder="Search" style="flex:1;padding:7px 9px;border:1px solid var(--border);border-radius:8px;font-size:13px;"/><button class="btn btn-sm" id="dtfp-all" style="background:var(--surface2);color:var(--text2);">Select all</button></div>'
-    + '<div style="max-height:52vh;overflow:auto;">'+own.map(function(t){ var on=t.folder===fid, other=t.folder && t.folder!==fid && fname[t.folder];
-      return '<label class="dtfp-r" data-q="'+escapeHtml((t.name||'').toLowerCase())+'" style="display:flex;align-items:center;gap:9px;padding:8px 10px;margin-bottom:6px;border:1px solid var(--border);border-radius:8px;cursor:pointer;font-size:13px;"><input type="checkbox" class="dtfp-ck" value="'+t.id+'"'+(on?' checked':'')+' style="width:16px;height:16px;"/><span style="flex:1;min-width:0;">\ud83d\udcc4 '+escapeHtml(t.name||'Untitled')+'</span>'+(other?'<span style="font-size:11px;color:var(--text3);">now in '+escapeHtml(fname[t.folder])+'</span>':'')+'</label>'; }).join('')+'</div>'
+    + '<div style="max-height:52vh;overflow:auto;">'+own.map(function(t){ var on=_dtIn(t, fid), other=_dtFoldersOf(t).filter(function(x){ return x!==fid && fname[x]; }).map(function(x){ return fname[x]; });
+      return '<label class="dtfp-r" data-q="'+escapeHtml((t.name||'').toLowerCase())+'" style="display:flex;align-items:center;gap:9px;padding:8px 10px;margin-bottom:6px;border:1px solid var(--border);border-radius:8px;cursor:pointer;font-size:13px;"><input type="checkbox" class="dtfp-ck" value="'+t.id+'"'+(on?' checked':'')+' style="width:16px;height:16px;"/><span style="flex:1;min-width:0;">\ud83d\udcc4 '+escapeHtml(t.name||'Untitled')+'</span>'+(other.length?'<span style="font-size:11px;color:var(--text3);">also in '+escapeHtml(other.join(', '))+'</span>':'')+'</label>'; }).join('')+'</div>'
     + '<div id="dtfp-err" style="color:#DC2626;font-size:12px;margin-top:4px;"></div><button class="btn btn-g" id="dtfp-go" style="width:100%;margin-top:8px;">Save</button>');
   var q=document.getElementById('dtfp-q');
   q.oninput=function(){ var v=q.value.trim().toLowerCase(); m.querySelectorAll('.dtfp-r').forEach(function(r){ r.style.display=!v||r.dataset.q.indexOf(v)!==-1?'':'none'; }); };
@@ -6900,9 +6925,9 @@ function dtFolderPick(fid){
     var b=this; b.disabled=true; b.textContent='Saving\u2026';
     try {
       var add=[], out=[];
-      m.querySelectorAll('.dtfp-ck').forEach(function(c){ var t=own.find(function(x){ return x.id===c.value; }); if (c.checked && t.folder!==fid) add.push(t); else if (!c.checked && t.folder===fid) out.push(t); });
-      if (add.length) await _dtSetFolder(add, fid);
-      if (out.length) await _dtSetFolder(out, '');
+      m.querySelectorAll('.dtfp-ck').forEach(function(c){ var t=own.find(function(x){ return x.id===c.value; }); if (c.checked && !_dtIn(t, fid)) add.push(t); else if (!c.checked && _dtIn(t, fid)) out.push(t); });
+      if (add.length) await _dtSetIn(add, fid, true, true);
+      if (out.length) await _dtSetIn(out, fid, false, true);
       m.remove(); _dtOpenFolder=fid; dtRenderLibrary();
     } catch(e){ document.getElementById('dtfp-err').textContent=e.message; b.disabled=false; b.textContent='Save'; }
   };
@@ -6915,7 +6940,7 @@ function dtSelBar(){
   var ids=Object.keys(_dtSel), n=ids.length, own=(window._dtTemplates||[]).filter(function(t){ return !t.shared; }).length;
   if (!n) { el.innerHTML = own>1 ? '<div style="font-size:12px;color:var(--text3);margin:-2px 0 8px;">Tick the boxes to move, package or share several at once. <button onclick="dtSelAll(true)" style="background:none;border:none;color:var(--green-dk,#166534);font-weight:600;cursor:pointer;padding:0;font-size:12px;">Select all</button></div>' : ''; return; }
   el.innerHTML='<div class="dt-selbar"><b style="font-size:13px;margin-right:4px;">'+n+' selected</b>'
-    + '<button onclick="dtMoveFolderModal(Object.keys(_dtSel))">\ud83d\udcc1 Move to folder</button>'
+    + '<button onclick="dtMoveFolderModal(Object.keys(_dtSel))">\ud83d\udcc1 Add to folder</button>'
     + '<button onclick="dtAddToPkgModal(Object.keys(_dtSel))">\ud83d\udce6 Add to package</button>'
     + '<button onclick="dtShareMany(Object.keys(_dtSel))">\u2197 Share</button>'
     + '<span style="flex:1;"></span>'+(n<own?'<button onclick="dtSelAll(true)">Select all</button>':'')+'<button onclick="dtSelAll(false)">Clear</button></div>';
@@ -6974,7 +6999,7 @@ async function dtAddToPkgModal(id){
 async function dtOwnCopy(id){
   var tp=(window._dtTemplates||[]).find(function(x){ return x.id===id; }); if (!tp) return;
   try {
-    var c=Object.assign({}, tp); delete c.shared; delete c.folder; delete c.folderName; delete c.sharedWith;
+    var c=Object.assign({}, tp); delete c.shared; delete c.folder; delete c.folderName; delete c.folders; delete c.folderNames; delete c.sharedWith;
     c.name=(tp.name||'Template')+' (my copy)';
     await dtCopyTemplateToTeam(c, dtTeamId());
     if (typeof showToast==='function') showToast('Saved as "'+c.name+'". Edit it any way you like.');
@@ -9599,7 +9624,7 @@ var HELP_DEFAULTS = {
   calendar: { title:'Your calendar', body:'<strong>What it does:</strong> brings your calendar into NestTrack. Your events for the next week show on your to-do list, and your AI reads them for your daily wrap-ups.<br><br><strong>To set it up:</strong> tap <em>Connect Google Calendar</em> and allow access. Use Outlook, iCloud or another calendar? Copy its private calendar link (the one that ends in .ics — look for “Publish” or “Share calendar” in its settings) and paste it here.<br><br><strong>Good to know:</strong> NestTrack only reads your calendar. It never adds, changes or deletes your events.' },
   wraps: { title:'Daily wrap-ups', body:'<strong>What it does:</strong> your AI sends you a morning and an afternoon rundown — what’s due, who needs a call back, deals that need a push, today’s appointments — and saves it to your NestTrack dashboard.<br><br><strong>To set it up:</strong> connect your AI first (the card above), then turn wrap-ups on here, pick your times, and choose what your AI should read: email, business texts, Slack or iMessage. Tap <em>Set up in</em> your AI and it schedules the wrap-ups itself.<br><br><strong>Your email:</strong> for your AI to read your email and file it to your deals, turn on Gmail or Outlook <em>inside your AI app</em> (in Claude: Settings → Connectors). If it isn’t on, your wrap still runs from NestTrack and tells you at the bottom that email was skipped.<br><br><strong>Cost:</strong> wrap-ups run on your own AI plan, not NestTrack’s.' },
   custompages: { title:'How custom pages work', body:'<strong>What it is:</strong> your own landing page, built by your AI from what you describe. NestTrack hosts it, puts your contact form on it, and every lead comes straight into your CRM. Up to 10 pages.<br><br><strong>Where:</strong> Marketing → Listings &amp; Landing Pages → Lead Capture Pages, then switch to <em>My custom pages</em> at the top. It remembers the side you used last.<br><br><strong>To make one:</strong> tap <em>+ New custom page</em>, give it a name, and add any photos you want on it (<em>+ Add</em>). Then tap <em>Make it with your AI</em>. Your AI asks what the page is for, who it’s for and how it should look, builds it, and saves it here. The live preview updates on its own.<br><br><strong>To change it:</strong> tell your AI in that same chat (or tap <em>Change it with your AI</em>). It updates the page in NestTrack.<br><br><strong>Leads:</strong> every page has its own form, built in. In <em>The form on this page</em>, pick what it asks for, the lead source (it starts as the page name), the category, a segment and a Smart Plan if you want one. Pick your <em>Meta Pixel</em> so your ads count views and leads.<br><br><strong>Sharing:</strong> <em>Copy link</em> for ads, texts or bio links. Custom pages also show in the auto-DM link picker. Have HTML already? Use <em>Paste HTML instead</em>.' },
-  esign: { title:'Signing documents', body:'<strong>Add a document:</strong> <em>Create new document</em>: tick the forms (tap a package to tick its forms; tap a folder to see just what\u2019s in it), then <em>Open</em> to put them on the page now with the deal\u2019s info typed in, or <em>Add to deal</em> to just add them to the deal\u2019s documents. Writing an offer: Add to deal the purchase agreement, upload the disclosure, tick them all, then <em>Open all</em> and Send once. Tap each outlined box to fill it in and tap checkboxes to tick them. Everything lives in one list in <em>Docs & Signatures</em>: uploads and forwarded files too. A PDF file has <em>\u270d\ufe0f Prep for signing</em> (no download and re-upload), or tick it with other forms and Open all. <em>\ud83d\udcc1 New folder</em> makes collapsible folders (like Listing docs, Purchase docs). A folder\u2019s <em>+ Add</em> creates a new document, uploads files, or picks what\u2019s already on the deal, straight into it; or tick items and tap Move to folder. <em>\ud83d\udce7 Email docs</em> emails files and signed copies to anyone on the deal, plus any emails you type and CC. A signed document can still be opened: strike through or change something and everyone who signed gets initial boxes next to the change; once they initial, the new signed copy replaces the old one in the deal. In the editor, <em>\u26a1 Deal info</em> shows every deal fact; tap \u270e to fix or add one (price, dates, address and offer terms save to the deal and fill every box for them). <em>Quick fill</em> fills the same forms as a list of questions instead. Or upload any PDF. Every filled box stays editable until someone signs.<br><br><strong>Edit it:</strong> tap the document to open it. First tap who the box is for in the colored row (<em>Me</em>, Buyer 1, Seller 2\u2026), then a tool, then tap the page. Text, Number, Date, Check and Choice boxes for <em>Me</em> you fill in now; for anyone else, they fill them in while signing (great for a property disclosure), and they can\u2019t finish until every Required box is done. Signature, Initials, Date signed, Name and Email are always for a signer. A tool stays on, so tap, tap, tap; tap the button again or press Esc to stop. Tap any box to move it, resize it, or change who it\u2019s for, Required, the label, text size, or what goes under a signature (date and time, date only, or time only) in the bar at the bottom. <em>\u26a1 Deal info</em> puts any deal fact (a name, the address, the MLS #, a date) on any PDF; tap \u270e there to fix one. <em>\ud83d\udc65 Who\u2019s signing</em> (top of the editor, and it opens by itself when someone\u2019s missing) takes each person\u2019s name and email; leave a row blank if that person isn\u2019t signing this one and their spots come off this document. On a deal, new people are saved to Parties. <em>+ Add signer</em> asks who they are (Seller 3, say) and their name and email. In Doc Templates, set <em>Who fills it out</em> on a box to build the same thing into the form once. Pinch or use \u2212 / + to zoom. On a computer: S signature, I initials, D date signed, T text, N number, X check, R choice, K strike, Ctrl+D to copy a box. Tap your own agent box and choose <em>Sign now</em> to sign it right there.<br><br><strong>Send:</strong> tap Send. Everyone, you included, gets their own link by email and signs on their phone or computer, no account needed. At an appointment, tick <em>Sign in person</em> and hand your tablet to each person instead.<br><br><strong>Several at once:</strong> tick documents to download them as one PDF, delete them, or tap <em>Open all</em> to prep forms that haven\u2019t been sent yet together in one editor and send once: each person gets one email and signs everything in one pass, and when it\u2019s done each form is saved to the deal\u2019s files as its own signed PDF. Rename any document from its \u22ef menu.<br><br><strong>Offers:</strong> in Offer Manager tap <em>Add to deal for signing</em> on an offer. It lands here for your sellers to sign. When they finish, tap <em>Go under contract</em>: the offer is accepted, the dates are drafted for you to check, and anyone the signed contract names who isn\u2019t on Parties yet is added.<br><br><strong>Forward files to the deal:</strong> every deal has its own email address at the top of this tab. Forward an addendum to it and the PDF shows up in Files.<br><br><strong>Autofill:</strong> forms fill in names, emails and phones for everyone on Parties, both agents (brokerage, license), you, title and lender, every date, the address in pieces, and the offer\u2019s terms. Fix a fact with \u270e in Deal info and every box for it updates.<br><br><strong>Changes after someone signed:</strong> their signature stays. Your change gets an initial box for everyone who already signed, which you can\u2019t remove, and the document isn\u2019t complete again until they initial it. Before anyone signs you can edit freely.<br><br><strong>When everyone signs:</strong> everyone gets the finished copy, it\u2019s saved to the deal\u2019s files with a signing certificate on the last page (who signed, when, from where, and every change), and a matching checklist item gets checked off. Email a copy to the other agent, title or your brokerage from its \u22ef menu.<br><br>A document someone signed can\u2019t be deleted, only archived. Every document also shows in <em>\u270d\ufe0f NestSign</em> in the menu.' },
+  esign: { title:'Signing documents', body:'<strong>Add a document:</strong> <em>Create new document</em>: tick the forms (tap a package to tick its forms; tap a folder to see just what\u2019s in it), then <em>Open</em> to put them on the page now with the deal\u2019s info typed in, or <em>Add to deal</em> to just add them to the deal\u2019s documents. Writing an offer: Add to deal the purchase agreement, upload the disclosure, tick them all, then <em>Open all</em> and Send once. Tap each outlined box to fill it in and tap checkboxes to tick them. Everything lives in one list in <em>Docs & Signatures</em>: uploads and forwarded files too. A PDF file has <em>\u270d\ufe0f Prep for signing</em> (no download and re-upload), or tick it with other forms and Open all. <em>\ud83d\udcc1 New folder</em> makes collapsible folders (like Listing docs, Purchase docs). A folder\u2019s <em>+ Add</em> creates a new document, uploads files, or picks what\u2019s already on the deal, straight into it; or tick items and tap Move to folder. <em>\ud83d\udce7 Email docs</em> emails files and signed copies to anyone on the deal, plus any emails you type and CC. Each row has its next step: <em>Send</em> a draft, <em>\ud83d\udd14 Remind</em> when it\u2019s waiting (it says who it\u2019s waiting on), <em>\ud83d\udce7 Email</em> when it\u2019s done. \u22ef \u203a <em>Text a signing link</em> copies a signer\u2019s private link to text them (or opens Messages if we have their number). \u22ef \u203a <em>Split into separate documents</em> splits a draft by page. A signed document can still be opened: strike through or change something and everyone who signed gets initial boxes next to the change; once they initial, the new signed copy replaces the old one in the deal. In the editor, <em>\u26a1 Deal info</em> shows every deal fact; tap \u270e to fix or add one (price, dates, address and offer terms save to the deal and fill every box for them). <em>Quick fill</em> fills the same forms as a list of questions instead. Or upload any PDF. Every filled box stays editable until someone signs.<br><br><strong>Edit it:</strong> tap the document to open it. First tap who the box is for in the colored row (<em>Me</em>, Buyer 1, Seller 2\u2026), then a tool, then tap the page. Text, Number, Date, Check and Choice boxes for <em>Me</em> you fill in now; for anyone else, they fill them in while signing (great for a property disclosure), and they can\u2019t finish until every Required box is done. Signature, Initials, Date signed, Name and Email are always for a signer. A tool stays on, so tap, tap, tap; tap the button again or press Esc to stop. Tap any box to move it, resize it, or change who it\u2019s for, Required, the label, text size, or what goes under a signature (date and time, date only, or time only) in the bar at the bottom. <em>\u26a1 Deal info</em> puts any deal fact (a name, the address, the MLS #, a date) on any PDF; tap \u270e there to fix one. <em>\ud83d\udc65 Who\u2019s signing</em> (top of the editor, and it opens by itself when someone\u2019s missing) takes each person\u2019s name and email; leave a row blank if that person isn\u2019t signing this one and their spots come off this document. On a deal, new people are saved to Parties. <em>+ Add signer</em> asks who they are (Seller 3, say) and their name and email. In Doc Templates, set <em>Who fills it out</em> on a box to build the same thing into the form once. Pinch or use \u2212 / + to zoom. On a computer: S signature, I initials, D date signed, T text, N number, X check, R choice, K strike, Ctrl+D to copy a box. Tap your own agent box and choose <em>Sign now</em> to sign it right there.<br><br><strong>Send:</strong> tap Send. Everyone, you included, gets their own link by email and signs on their phone or computer, no account needed. At an appointment, tick <em>Sign in person</em> and hand your tablet to each person instead.<br><br><strong>Several at once:</strong> tick documents to download them as one PDF, delete them, or tap <em>Open all</em> to prep forms that haven\u2019t been sent yet together in one editor and send once: each person gets one email and signs everything in one pass, and when it\u2019s done each form is saved to the deal\u2019s files as its own signed PDF. Rename any document from its \u22ef menu.<br><br><strong>Offers:</strong> in Offer Manager tap <em>Add to deal for signing</em> on an offer. It lands here for your sellers to sign. When they finish, tap <em>Go under contract</em>: the offer is accepted, the dates are drafted for you to check, and anyone the signed contract names who isn\u2019t on Parties yet is added.<br><br><strong>Forward files to the deal:</strong> every deal has its own email address at the top of this tab. Forward an addendum to it and the PDF shows up in Files.<br><br><strong>Autofill:</strong> forms fill in names, emails and phones for everyone on Parties, both agents (brokerage, license), you, title and lender, every date, the address in pieces, and the offer\u2019s terms. Fix a fact with \u270e in Deal info and every box for it updates.<br><br><strong>Changes after someone signed:</strong> their signature stays. Your change gets an initial box for everyone who already signed, which you can\u2019t remove, and the document isn\u2019t complete again until they initial it. Before anyone signs you can edit freely.<br><br><strong>When everyone signs:</strong> everyone gets the finished copy, it\u2019s saved to the deal\u2019s files with a signing certificate on the last page (who signed, when, from where, and every change), and a matching checklist item gets checked off. Email a copy to the other agent, title or your brokerage from its \u22ef menu.<br><br>A document someone signed can\u2019t be deleted, only archived. Every document also shows in <em>\u270d\ufe0f NestSign</em> in the menu.' },
   nestsign: { title:'NestSign', body:'<strong>NestSign</strong> (in the menu) is every document you\u2019ve sent for signing in one place, on a deal or not.<br><br><strong>Find one:</strong> search by name or address. Tap <em>Waiting</em> for documents still out for signatures or <em>Signed</em> for finished ones. A document on a deal has a green chip with the address; tap it to jump to that deal. One that isn\u2019t on a deal says <em>No deal</em>.<br><br><strong>Send a one-off:</strong> tap <em>+ New</em>, then upload a PDF or pick from your templates. It opens in the same editor. Put boxes on the page for Signer 1, Signer 2 and so on (tap <em>+ Add signer</em> in the colored row for more), then Send and type each person\u2019s name and email.<br><br><strong>Add it to a deal any time:</strong> open the \u22ef menu and tap <em>Add to a deal</em> (or <em>Move to another deal</em> if it\u2019s on the wrong one). Signing keeps going and no one gets an email. If it\u2019s already signed, the signed copy goes into that deal\u2019s files and a matching checklist item gets checked off.<br><br><strong>Email a copy any time:</strong> \u22ef \u203a <em>Email a copy</em> sends the PDF, no download needed. A finished one includes the signing certificate.<br><br><strong>Templates:</strong> team leaders build the team\u2019s forms in the <em>Templates</em> tab.' },
 
   leadsources: { title:'Lead sources', body:'<strong>What it does:</strong> gives you a personal lead email address. Any lead sent to it — from Zillow, Realtor.com, your website or anywhere else — is read automatically, and the name, phone, email and address become a new contact in NestTrack.<br><br><strong>To set it up:</strong> tap <em>Show my lead address</em>, copy it, and paste it into your lead source’s notification settings (or auto-forward your lead emails to it).<br><br><strong>Lead addresses by segment:</strong> make a separate address for each source and tie it to a segment. Leads that arrive there drop into that segment, which starts whatever Smart Plan or team routing you’ve set for it.<br><br><strong>For developers:</strong> tools that POST leads can use the webhook URL instead.' },
@@ -9618,7 +9643,7 @@ var HELP_DEFAULTS = {
   smartplans:  { title:'How to use Smart Plans', body:'<strong>To use it:</strong> pick a contact or segment and apply a plan — NestTrack then fires the scheduled follow-ups (texts, emails, tasks) for you. <strong>Where it connects:</strong> it runs off your Clients and their status, so as people move through your pipeline the right touches keep going out in the background. Set it once; leads and past clients stop going cold.' },
   email:       { title:'How to use the Email Builder', body:'<strong>To use it:</strong> pick your contacts, choose or build a branded template, and send. <strong>Where it connects:</strong> emails go out from your own address (once your sending domain is set), and milestone emails auto-pull the real dates from the deal — you just review and approve. Everything stays on your brand.' },
   docs:        { title:'How to use Doc Generation', body:'<strong>To use it:</strong> pick a template, and NestTrack auto-fills it from the deal and client info you already have. You can also give clients a plain-English explainer of what each document means. <strong>Where it connects:</strong> filled docs feed the client timeline, so everyone can see what’s signed and what’s coming next.' },
-  doctemplates:{ title:'How to set up Doc Templates', body:'<strong>To use it (team leader):</strong> upload a blank PDF form once and place the fields it needs. Pick who it\u2019s for (Me, or Buyer 1, Seller 2\u2026 each in its own color), pick a tool (Checkbox, Date, Text, Signature, Initials, Date signed, or a deal fact like the address or closing date), then click each spot. The tool stays on until you click it again or press Esc. Boxes snap to the blank line and get a suggested label from the words around it; click the label and type to replace it. Quick fill shows only the label, so write it to make sense without the form (\u201cEarnest money deposit ($)\u201d, \u201cAppraisal contingency: IS contingent\u201d); boxes without one are marked \u201cneeds a label\u201d. To have it done for you (great for a property disclosure), tap <em>\u2728 Set up with AI</em> at the top: NestTrack finds every checkbox and blank line on every page, and your connected AI keeps the real fields, says what each one is and who fills it, and labels them. It shows you the count and labels in its chat before saving. Back in NestTrack, a purple bar loads them; the boxes it set up glow purple until you click them (or tap Clear AI highlights); look them over, then Save. Pick the person (e.g. Seller 1) first if one person fills the whole form.<br><br><strong>Packages, folders, templates:</strong> the Templates tab has three sections you can fold up. <em>Packages</em> are sets of forms you use together (like a listing packet); on a deal, tap the package and every form opens at once. <em>Folders</em> keep your forms organized (listing, buyer, investor, lease); tap a folder to see what\u2019s in it, or its \u22ef to rename, share or delete it. On any template, \u22ef has Move to folder and Add to a package.<br><br><strong>Sharing:</strong> \u2197 Share a template, folder or package with an agent on another team by their NestTrack email (your own team already sees everything). It goes into their library and updates automatically whenever you save a change; sharing again never makes a second copy. Share shows who has it, with Remove. Theirs is read-only; they can tap Make my own copy to change it (that copy stops updating). <strong>Where it connects:</strong> once a template is mapped, every agent can generate filled docs from their deals in one tap — you map it once, the whole team benefits.' },
+  doctemplates:{ title:'How to set up Doc Templates', body:'<strong>To use it (team leader):</strong> upload a blank PDF form once and place the fields it needs. Pick who it\u2019s for (Me, or Buyer 1, Seller 2\u2026 each in its own color), pick a tool (Checkbox, Date, Text, Signature, Initials, Date signed, or a deal fact like the address or closing date), then click each spot. The tool stays on until you click it again or press Esc. Boxes snap to the blank line and get a suggested label from the words around it; click the label and type to replace it. Quick fill shows only the label, so write it to make sense without the form (\u201cEarnest money deposit ($)\u201d, \u201cAppraisal contingency: IS contingent\u201d); boxes without one are marked \u201cneeds a label\u201d. To have it done for you (great for a property disclosure), tap <em>\u2728 Set up with AI</em> at the top: NestTrack finds every checkbox and blank line on every page, and your connected AI keeps the real fields, says what each one is and who fills it, and labels them. It shows you the count and labels in its chat before saving. Back in NestTrack, a purple bar loads them; the boxes it set up glow purple until you click them (or tap Clear AI highlights); look them over, then Save. Pick the person (e.g. Seller 1) first if one person fills the whole form.<br><br><strong>Packages, folders, templates:</strong> the Templates tab has three sections you can fold up. <em>Packages</em> are sets of forms you use together (like a listing packet); on a deal, tap the package and every form opens at once. <em>Folders</em> keep your forms organized (listing, buyer, investor, lease); tap a folder to see what\u2019s in it, or its \u22ef to rename, share or delete it. On any template, \u22ef has Folders (a form can be in several, like a consumer guide in Buyer and Seller) and Add to a package.<br><br><strong>Sharing:</strong> \u2197 Share a template, folder or package with an agent on another team by their NestTrack email (your own team already sees everything). It goes into their library and updates automatically whenever you save a change; sharing again never makes a second copy. Share shows who has it, with Remove. Theirs is read-only; they can tap Make my own copy to change it (that copy stops updating). <strong>Where it connects:</strong> once a template is mapped, every agent can generate filled docs from their deals in one tap — you map it once, the whole team benefits.' },
   netsheet:    { title:'How to use the Net Sheet', body:'<strong>To use it:</strong> enter the sale price and the seller’s costs, and it calculates their estimated take-home. <strong>Where it connects:</strong> use it live on listing appointments or when comparing offers — it’s a fast trust-builder when a seller asks “what do I actually walk away with?”' },
   marketing:   { title:'How to use Marketing', body:'<strong>To use it:</strong> this is your hub for staying in front of people — send branded emails, run Smart Plans, and generate marketing pieces. <strong>Where it connects:</strong> it pulls from your Clients list and their segments, so you can target the right group (past clients, sphere, leads) without building lists by hand.' },
   onboarding:  { title:'How to use Onboarding', body:'<strong>To use it:</strong> work through the checklist to set up your account — profile, integrations, branding. Team leaders can hit <em>Edit</em> to customize the steps and categories for their agents. <strong>Where it connects:</strong> your progress shows on the team’s accountability dashboard, so leaders can see who’s set up and who needs a nudge.' },
@@ -37726,7 +37751,18 @@ function _sgSub1(d){
   if (d.status==='done') return 'Signed by everyone '+_sgDate(d.doneAt);
   if (d.status==='changed') return 'Changed after signing \u00b7 send for initials';
   if (d.status==='declined') { var x=(d.signers||[]).find(function(s){ return s.status==='declined'; }); return 'Declined'+(x?' by '+x.name:'')+(x&&x.declineReason?': '+x.declineReason:''); }
-  return 'Sent '+_sgDate(d.sentAt);
+  // Who it's waiting on, by name.
+  var wait=(d.signers||[]).filter(function(s){ return s.status!=='signed' && s.status!=='declined'; }).map(function(s){ return (s.name||'').split(' ')[0] || s.role; });
+  return (wait.length ? 'Waiting on '+wait.slice(0,3).join(', ')+(wait.length>3?' +'+(wait.length-3):'')+' \u00b7 ' : '')+'sent '+_sgDate(d.sentAt);
+}
+// The one obvious next step for a document: Send a draft, Remind when it's out, Email it when it's done.
+function _sgNextBtn(d, dealId){
+  if (d.archived || d.status==='void') return '';
+  var b=function(label, fn, green){ return '<button class="btn btn-sm'+(green?' btn-g':'')+'" onclick="event.stopPropagation();'+fn+'" style="font-size:11px;padding:3px 9px;flex-shrink:0;">'+label+'</button>'; };
+  if (d.status==='draft') return b('Send', 'sgOpen(\''+d.id+'\',\''+dealId+'\')', true);
+  if (d.status==='out' || d.status==='changed') return b('\ud83d\udd14 Remind', 'sgRemind(\''+d.id+'\',\''+dealId+'\')');
+  if (d.status==='done') return b('\ud83d\udce7 Email', 'sgShare(\''+d.id+'\',\''+dealId+'\')');
+  return '';
 }
 function _sgAvatars(d){
   return (d.signers||[]).map(function(s){
@@ -37856,6 +37892,7 @@ function _sgListHtml(dealId){
         + '<div style="font-size:11px;color:var(--text3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">'+partnerEsc(_sgSub(d))+'</div></div>'
         + _sgChip(d)
         + '<span style="display:inline-flex;padding-left:5px;flex-shrink:0;">'+_sgAvatars(d)+'</span>'
+        + _sgNextBtn(d, dealId)
         + '<button class="btn btn-sm" onclick="sgMenu(\''+d.id+'\',\''+dealId+'\',this)" style="font-size:13px;padding:2px 9px;flex-shrink:0;">\u22ef</button>'
         + '</div>'; }
     var f=it.f, pdf=_ddIsPdf(f);
@@ -38066,6 +38103,8 @@ function sgMenu(id, dealId, btn){
     else if (d.status!=='done') acts.push(['\u270d\ufe0f Send again / change signers', 'sgSendModal(\''+id+'\',\''+dealId+'\')']);
     if (d.status!=='done') acts.push(['\ud83e\udd1d Sign in person (this device)', 'sgInPersonStart(\''+id+'\',\''+dealId+'\')']);
     if (d.status==='out' || d.status==='changed') acts.push(['\ud83d\udd14 Send a reminder', 'sgRemind(\''+id+'\',\''+dealId+'\')']);
+    if (d.status==='out' || d.status==='changed') acts.push(['\ud83d\udcf1 Text a signing link', 'sgTextLinks(\''+id+'\',\''+dealId+'\')']);
+    if (d.status==='draft') acts.push(['\u2702\ufe0f Split into separate documents', 'sgSplitModal(\''+id+'\',\''+dealId+'\')']);
     if (mine) acts.push(['\u270d\ufe0f Sign my part', 'window.open(\''+mine.link+'\',\'_blank\')']);
   }
   acts.push(['\ud83d\udce7 Email a copy', 'sgShare(\''+id+'\',\''+dealId+'\')']);
@@ -38166,7 +38205,8 @@ async function sgPickTemplates(dealId, intoFolder){
   // Folders that have forms in them (the leader's names, or the name saved on the forms).
   var known={}; try { (typeof _dtFolders==='function' ? _dtFolders() : []).forEach(function(f){ known[f.id]=f.name; }); } catch(_){}
   var fname={}, cnt={}, fds=[];
-  tpls.forEach(function(t){ if (!t.folder) return; var n=known[t.folder]||t.folderName||''; if (!n) return; fname[t.folder]=n; if (!cnt[t.folder]) { cnt[t.folder]=0; fds.push({ id:t.folder, name:n }); } cnt[t.folder]++; });
+  var fOf=function(t){ var a=Array.isArray(t.folders)?t.folders.slice():[]; if (t.folder && a.indexOf(t.folder)===-1) a.push(t.folder); return a; };
+  tpls.forEach(function(t){ fOf(t).forEach(function(f){ var n=known[f]||(t.folderNames||{})[f]||(t.folder===f?t.folderName:'')||''; if (!n) return; fname[f]=n; if (!cnt[f]) { cnt[f]=0; fds.push({ id:f, name:n }); } cnt[f]++; }); });
   fds.forEach(function(f){ f.n=cnt[f.id]; }); fds.sort(function(a,b){ return a.name.localeCompare(b.name); });
   var body='<div style="font-size:12px;color:var(--text3);margin-bottom:10px;">'+(dealId ? 'Tick the forms you want. <b>Open</b> puts them on the page now, filled in from the deal. <b>Add to deal</b> saves them to the deal so you can open them later with other documents.' : 'Pick the forms. <b>Open</b> puts them on the page now. <b>Save for later</b> just adds them to NestSign. Not on a deal, so nothing is filled in for you.')+'</div>'
     + (pkgs.length ? '<div style="font-size:11px;font-weight:700;text-transform:uppercase;color:var(--text3);margin-bottom:6px;">Packages <span style="font-weight:400;text-transform:none;">(tap one to tick its forms)</span></div>'
@@ -38176,7 +38216,8 @@ async function sgPickTemplates(dealId, intoFolder){
     // Folders just narrow the list down; you still tick the ones you want.
     + (fds.length ? '<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px;"><button class="btn btn-sm sgp-fd" data-f="" style="background:var(--green-dk,#166534);color:#fff;">All</button>'
       + fds.map(function(f){ return '<button class="btn btn-sm sgp-fd" data-f="'+f.id+'" style="background:#FEF3C7;color:#92400E;">\ud83d\udcc1 '+partnerEsc(f.name)+' <span style="opacity:.7;">('+f.n+')</span></button>'; }).join('')+'</div>' : '')
-    + tpls.map(function(t){ return '<label class="sgp-row" data-f="'+partnerEsc(t.folder||'')+'" style="display:flex;align-items:center;gap:9px;padding:8px 10px;margin-bottom:6px;border:1px solid var(--border);border-radius:8px;cursor:pointer;font-size:13px;"><input type="checkbox" class="sgp-ck" value="'+t.id+'" style="width:16px;height:16px;"/> \ud83d\udcc4 '+partnerEsc(t.name||'Untitled')+(t.folder&&fname[t.folder]?' <span style="margin-left:auto;font-size:11px;color:var(--text3);">\ud83d\udcc1 '+partnerEsc(fname[t.folder])+'</span>':'')+'</label>'; }).join('')
+    + tpls.map(function(t){ var fl=fOf(t).filter(function(f){ return fname[f]; });
+      return '<label class="sgp-row" data-f=" '+partnerEsc(fOf(t).join(' '))+' " style="display:flex;align-items:center;gap:9px;padding:8px 10px;margin-bottom:6px;border:1px solid var(--border);border-radius:8px;cursor:pointer;font-size:13px;"><input type="checkbox" class="sgp-ck" value="'+t.id+'" style="width:16px;height:16px;"/> \ud83d\udcc4 '+partnerEsc(t.name||'Untitled')+(fl.length?' <span style="margin-left:auto;font-size:11px;color:var(--text3);">\ud83d\udcc1 '+partnerEsc(fl.map(function(f){ return fname[f]; }).join(', '))+'</span>':'')+'</label>'; }).join('')
     + '<div id="sgp-err" style="color:#DC2626;font-size:12px;margin-top:6px;"></div>'
     + '<div style="display:flex;gap:8px;margin-top:8px;"><button class="btn btn-g" id="sgp-go" style="flex:1;">\u270d\ufe0f Open</button>'
     + '<button class="btn" id="sgp-add" style="flex:1;background:var(--surface2);color:var(--text);border:1px solid var(--border);">'+(dealId?'\u2795 Add to deal':'\u2795 Save for later')+'</button></div>';
@@ -38184,7 +38225,7 @@ async function sgPickTemplates(dealId, intoFolder){
   m.querySelectorAll('.sgp-fd').forEach(function(b){ b.onclick=function(){
     var f=b.dataset.f;
     m.querySelectorAll('.sgp-fd').forEach(function(x){ var on=x===b; x.style.background=on?'var(--green-dk,#166534)':(x.dataset.f?'#FEF3C7':'var(--surface2)'); x.style.color=on?'#fff':(x.dataset.f?'#92400E':'var(--text2)'); });
-    m.querySelectorAll('.sgp-row').forEach(function(r){ r.style.display=(!f || r.dataset.f===f)?'flex':'none'; });
+    m.querySelectorAll('.sgp-row').forEach(function(r){ r.style.display=(!f || r.dataset.f.indexOf(' '+f+' ')!==-1)?'flex':'none'; });
   }; });
   var pick=function(){ var ids=Array.prototype.map.call(m.querySelectorAll('.sgp-ck:checked'), function(c){ return c.value; });
     if (!ids.length) document.getElementById('sgp-err').textContent='Pick at least one form.'; return ids; };
@@ -38369,6 +38410,9 @@ async function sgOpen(id, dealId){
     SGE.owner = SGE.role;   // who the next box is for: 'me' or a signer role
     _sgeChrome();
     await _sgeRenderPages();
+    // Drafted by the agent's AI: say so until they look it over.
+    if (window._sgAiNote) { window._sgAiNote=false; var sc0=document.getElementById('sge-scroll');
+      if (sc0) sc0.insertAdjacentHTML('afterbegin', '<div id="sge-ainote" style="position:sticky;left:0;top:0;z-index:3;margin:10px auto 0;max-width:640px;background:#F5F3FF;border:1px solid #DDD6FE;color:#4C1D95;border-radius:10px;padding:9px 12px;font-size:13px;display:flex;gap:8px;align-items:center;"><span style="flex:1;"><b>\u2728 Filled in by your AI.</b> Check every page, then Send for signatures. Nothing has been sent.</span><button onclick="this.parentNode.remove()" style="background:none;border:none;color:#4C1D95;font-size:16px;cursor:pointer;">\u00d7</button></div>'); }
     // Someone the form needs isn't known yet: ask for their name and email first.
     if (_sgeWhoNeeded()) sgeWho();
   } catch(e){ ov.innerHTML='<div style="padding:40px;text-align:center;"><div style="color:#DC2626;margin-bottom:12px;">'+partnerEsc(e.message)+'</div><button class="btn" onclick="sgClose(true)">Close</button></div>'; }
@@ -39184,6 +39228,86 @@ async function _sgSaveParties(dealId, list){
   });
   if (changed) { try { await fb.updateDoc(_dealDoc(dealId), { parties: deal.parties }); filterDeals(_activeFilter); } catch(e){ console.log('_sgSaveParties:', e.message); } }
 }
+// Text someone their signing link (the same private link the email has). Copy it, or open Messages
+// with it typed in when we have their number.
+function sgTextLinks(id, dealId){
+  _sgCloseMenu();
+  var d=_sgFind(id, dealId); if (!d) return;
+  var deal=(_deals||[]).find(function(x){ return x.id===dealId; })||{}, roster=dealId ? _ptRoster(deal) : [];
+  var cl=(dealId && typeof allBuyers!=='undefined' && allBuyers) ? allBuyers.find(function(b){ return b.uid===deal.clientUid; }) : null;
+  var phoneOf=function(s){ var r=roster.find(function(x){ return x.role===s.role || (x.email && s.email && x.email.toLowerCase()===s.email.toLowerCase()); }); var p=(r&&r.phone)||'';
+    if (!p && cl && s.email && String(cl.email||'').toLowerCase()===String(s.email).toLowerCase()) p=cl.phone||''; return String(p||'').replace(/[^0-9+]/g,''); };
+  var left=(d.signers||[]).filter(function(s){ return s.status!=='signed' && s.status!=='declined'; });
+  if (!left.length) { alert('Everyone has signed.'); return; }
+  var m=_sgModal('sg-text', '\ud83d\udcf1 Text a signing link',
+    '<div style="font-size:12px;color:var(--text3);margin-bottom:10px;">This is the same private link they got by email. Send it only to that person.</div>'
+    + left.map(function(s){ var ph=phoneOf(s);
+      return '<div style="border:1px solid var(--border);border-left:4px solid '+_sgColor(s.role)+';border-radius:8px;padding:8px 10px;margin-bottom:8px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">'
+        + '<div style="flex:1;min-width:140px;font-size:13px;"><b>'+partnerEsc(s.name||s.role)+'</b> <span style="font-size:11px;color:var(--text3);">\u00b7 '+partnerEsc(s.role)+(ph?' \u00b7 '+partnerEsc(ph):'')+'</span></div>'
+        + '<button class="btn btn-sm sgt-copy" data-s="'+partnerEsc(s.id)+'">\ud83d\udccb Copy link</button>'
+        + (ph ? '<button class="btn btn-sm btn-g sgt-sms" data-s="'+partnerEsc(s.id)+'" data-p="'+partnerEsc(ph)+'">\ud83d\udcac Text</button>' : '')
+        + '</div>'; }).join('')
+    + '<div id="sgt-msg" style="font-size:12px;color:var(--text3);margin-top:4px;"></div>');
+  var get=async function(sid){ var j=await _sgApi('save', { id:id, linkFor:sid, by:_sgMe() }); return j; };
+  var note=document.getElementById('sgt-msg');
+  m.querySelectorAll('.sgt-copy').forEach(function(b){ b.onclick=async function(){
+    try { var j=await get(b.dataset.s); var txt='Hi '+(j.name||'').split(' ')[0]+', here\u2019s '+d.name+' to review and sign: '+j.link;
+      try { await navigator.clipboard.writeText(txt); note.textContent='Copied. Paste it into a text to them.'; }
+      catch(_){ note.innerHTML='Copy this:<br><textarea style="width:100%;height:70px;margin-top:4px;">'+partnerEsc(txt)+'</textarea>'; }
+    } catch(e){ note.textContent=e.message; } }; });
+  m.querySelectorAll('.sgt-sms').forEach(function(b){ b.onclick=async function(){
+    try { var j=await get(b.dataset.s); var txt='Hi '+(j.name||'').split(' ')[0]+', here\u2019s '+d.name+' to review and sign: '+j.link;
+      window.location.href='sms:'+b.dataset.p+'?&body='+encodeURIComponent(txt);
+      note.textContent='Opening Messages\u2026 If nothing opens, use Copy link.';
+    } catch(e){ note.textContent=e.message; } }; });
+}
+window.sgTextLinks=sgTextLinks;
+// Split a draft into separate documents (by page). Forms opened together start split where each form begins.
+async function sgSplitModal(id, dealId){
+  _sgCloseMenu();
+  if (!_sgEngines()) return;
+  var full; try { full=(await _sgApi('get?id='+id)).doc; } catch(e){ alert(e.message); return; }
+  if (full.status!=='draft') { alert('Only a document that hasn\u2019t been sent can be split.'); return; }
+  var n=(full.pages||[]).length; if (n<2) { alert('It only has one page.'); return; }
+  var cuts={}; (full.parts||[]).forEach(function(p){ if (p.from>1) cuts[p.from-1]=1; });
+  var partName=function(from){ var p=(full.parts||[]).find(function(x){ return x.from===from; }); return p ? p.name : ''; };
+  var m=_sgModal('sg-split', '\u2702\ufe0f Split "'+partnerEsc(full.name)+'"', '<div id="sgsp-b"></div>');
+  var draw=function(){
+    var groups=[], start=1; for (var p=1;p<=n;p++){ if (cuts[p] || p===n) { groups.push([start,p]); start=p+1; } }
+    document.getElementById('sgsp-b').innerHTML='<div style="font-size:12px;color:var(--text3);margin-bottom:8px;">Tap the \u2702 between pages where a new document should start.</div>'
+      + '<div style="display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin-bottom:12px;">'
+      + Array.apply(null, Array(n)).map(function(_, k){ var p=k+1;
+        return '<span style="display:inline-flex;align-items:center;justify-content:center;width:34px;height:42px;border:1px solid var(--border);border-radius:5px;background:var(--surface);font-size:12px;font-weight:700;">'+p+'</span>'
+          + (p<n ? '<button class="sgsp-cut" data-p="'+p+'" title="Split after page '+p+'" style="border:none;background:'+(cuts[p]?'#DC2626':'var(--surface2)')+';color:'+(cuts[p]?'#fff':'var(--text3)')+';border-radius:5px;width:22px;height:30px;cursor:pointer;font-size:12px;">\u2702</button>' : ''); }).join('')+'</div>'
+      + groups.map(function(g, k){ var nm=partName(g[0]) || (full.name+' ('+(g[0]===g[1]?'page '+g[0]:'pages '+g[0]+'\u2013'+g[1])+')');
+        return '<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px;"><span style="font-size:11px;color:var(--text3);width:64px;flex-shrink:0;">'+(g[0]===g[1]?'Page '+g[0]:'Pages '+g[0]+'\u2013'+g[1])+'</span><input class="sgsp-name" data-from="'+g[0]+'" data-to="'+g[1]+'" value="'+partnerEsc(nm)+'" style="flex:1;font-size:13px;padding:6px 8px;"/></div>'; }).join('')
+      + '<div id="sgsp-err" style="color:#DC2626;font-size:12px;"></div>'
+      + '<button class="btn btn-g" id="sgsp-go" style="width:100%;margin-top:8px;"'+(groups.length<2?' disabled':'')+'>Split into '+groups.length+' documents</button>';
+    m.querySelectorAll('.sgsp-cut').forEach(function(b){ b.onclick=function(){ var p=+b.dataset.p; if (cuts[p]) delete cuts[p]; else cuts[p]=1; draw(); }; });
+    document.getElementById('sgsp-go').onclick=async function(){
+      var btn=this; btn.disabled=true; btn.textContent='Splitting\u2026';
+      try {
+        var P=window.PDFLib, src=await P.PDFDocument.load(await _sgPdfBytes(id), { ignoreEncryption:true });
+        var rows=Array.prototype.map.call(m.querySelectorAll('.sgsp-name'), function(i){ return { from:+i.dataset.from, to:+i.dataset.to, name:i.value.trim()||full.name }; });
+        var deal=_ddDeal(dealId), place=deal ? _ddPlace(deal, id) : '', made=[];
+        for (var r=0;r<rows.length;r++){
+          var g=rows[r], out=await P.PDFDocument.create(), idx=[]; for (var q=g.from-1;q<g.to;q++) idx.push(q);
+          (await out.copyPages(src, idx)).forEach(function(pg){ out.addPage(pg); });
+          var bytes=await out.save();
+          var items=(full.items||[]).filter(function(it){ return it.page>=g.from && it.page<=g.to; }).map(function(it){ var c=Object.assign({}, it); c.page=it.page-g.from+1; return c; });
+          var j=await _sgApi('save', { dealId:dealId||'', oneOff:!dealId, name:g.name, pdf:_sgB64(bytes), pages:await _sgPagesInfo(bytes), items:items, source:'Split', by:_sgMe(), address:_sgAddr(dealId) });
+          made.push(j.doc.id);
+        }
+        await _sgApi('delete', { id:id, by:_sgMe() });
+        if (place && deal) { var dp=deal.docPlace||{}; delete dp[id]; made.forEach(function(x){ dp[x]=place; }); deal.docPlace=dp; try { await fb.updateDoc(_dealDoc(dealId), { docPlace: dp }); } catch(_){} }
+        m.remove(); sgLoadList(dealId, true);
+        if (typeof showToast==='function') showToast('Split into '+made.length+' documents');
+      } catch(e){ document.getElementById('sgsp-err').textContent=e.message; btn.disabled=false; btn.textContent='Try again'; }
+    };
+  };
+  draw();
+}
+window.sgSplitModal=sgSplitModal;
 async function sgRemind(id, dealId){
   try { var j=await _sgApi('send', { id:id, remind:true, by:_sgMe() }); if (typeof showToast==='function') showToast('Reminder sent to '+j.sent+' '+(j.sent===1?'person':'people')); sgLoadList(dealId, true); }
   catch(e){ alert(e.message); }
@@ -39477,6 +39601,7 @@ function nsDraw(){
       + '<div class="ns-meta">'+tag+'<span class="s">'+partnerEsc(_sgSub(d))+'</span></div></div>'
       + _sgChip(d)
       + '<span class="ns-av" style="display:inline-flex;padding-left:5px;flex-shrink:0;">'+_sgAvatars(d)+'</span>'
+      + _sgNextBtn(d, did)
       + '<button class="btn btn-sm" onclick="sgMenu(\''+d.id+'\',\''+did+'\',this)" style="font-size:13px;padding:2px 9px;flex-shrink:0;">\u22ef</button></div>';
   };
   var empty = !all.length
@@ -54691,6 +54816,26 @@ async function _docFillRun(){
   try { if ((!_deals || !_deals.length) && typeof loadDeals === 'function') await loadDeals(); } catch(e){}
   if (!(_deals || []).some(function(d){ return d.id === it.dealId; })) { toast('The deal for that document was not found.'); return; }
   try { await dtEnsureTemplates(); } catch(e){ alert('Could not load templates: ' + e.message); return; }
+  // Straight into the signing editor, filled in with the AI's answers (the deal's info for the rest).
+  if (typeof sgCreateFromTemplates === 'function' && window.pdfjsLib && window.NTSign) {
+    try {
+      var list = [], tpls = window._dtTemplates || [];
+      (it.templateIds || []).forEach(function(tid){ var t = tpls.find(function(x){ return x.id === tid; }); if (t) list.push({ tpl:t }); });
+      if (!list.length) { toast('Those templates were not found.'); return; }
+      for (var k = 0; k < list.length; k++) { var r = await fetch(list[k].tpl.pdfUrl); list[k].bytes = new Uint8Array(await r.arrayBuffer()); }
+      var deal = (_deals || []).find(function(d){ return d.id === it.dealId; }) || {}, pfd = dtResolvePrefills(deal);
+      var us = function(v){ var m = String(v || '').match(/^(\d{4})-(\d{2})-(\d{2})$/); return m ? m[2] + '/' + m[3] + '/' + m[1] : (v || ''); };
+      var val = function(b, tid){
+        if (b.type === 'prefill') return (it.pf && it.pf[b.bind]) || pfd[b.bind] || '';
+        if (b.type === 'check') return !!(it.ck && it.ck[tid] && it.ck[tid][b.id]);
+        var v = it.cs && it.cs[tid] && it.cs[tid][b.id]; return b.type === 'date' ? us(v) : (v || '');
+      };
+      window._sgAiNote = true;
+      await sgCreateFromTemplates(it.dealId, list, val, 'Your AI');
+      _docFillDrop(it.id);
+      return;
+    } catch(e){ window._sgAiNote = false; console.log('docfill to editor:', e.message); }
+  }
   await dtOpenFillMulti(it.templateIds || [], it.dealId);
   var fill = document.getElementById('dt-fill');
   if (!fill || fill.style.display === 'none') return;
