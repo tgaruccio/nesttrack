@@ -3860,7 +3860,7 @@ textarea.pln-in.short{min-height:140px;}
             <div style="font-size:12px;color:var(--text3);margin-top:2px;" id="intg-count">Bring your other tools into NestTrack.</div>
           </div>
         </div>
-        <button class="btn btn-sm btn-g" onclick="saveAgentProfile()">Save</button>
+        <span style="font-size:11.5px;color:var(--text3);white-space:nowrap;">&#10003; Saves automatically</span>
       </div>
 
       <div style="font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:var(--text3);margin-bottom:8px;">Your AI assistant</div>
@@ -3979,7 +3979,8 @@ textarea.pln-in.short{min-height:140px;}
             <label class="flabel" style="color:var(--text2);font-weight:600;display:flex;align-items:center;gap:6px;">ShowingTime iCal URL
               <span onclick="showProfileHelp('showingtime')" style="width:16px;height:16px;border-radius:50%;background:var(--surface);border:1px solid var(--border2);color:var(--text3);font-size:10px;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;">?</span>
             </label>
-            <input type="url" id="ap-showingtime" placeholder="webcal://showingti.me/cal/..." style="width:100%;box-sizing:border-box;"/>
+            <input type="url" id="ap-showingtime" placeholder="webcal://showingti.me/cal/..." onchange="intgAutoSave(this,'showingTimeUrl')" onpaste="var t=this;setTimeout(function(){intgAutoSave(t,'showingTimeUrl');},0)" style="width:100%;box-sizing:border-box;"/>
+            <div id="ap-showingtime-st" style="font-size:11.5px;margin-top:5px;min-height:14px;"></div>
           </div>
         </details>
         <details class="intg-card" id="intg-sly" style="background:var(--surface2);border:1px solid var(--border);border-radius:var(--r);">
@@ -4072,7 +4073,8 @@ textarea.pln-in.short{min-height:140px;}
             <label class="flabel" style="color:var(--text2);font-weight:600;display:flex;align-items:center;gap:6px;">Zapier Webhook
               <span onclick="showProfileHelp('zapier')" style="width:16px;height:16px;border-radius:50%;background:var(--surface);border:1px solid var(--border2);color:var(--text3);font-size:10px;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;">?</span>
             </label>
-            <input type="url" id="ap-zapier" placeholder="https://hooks.zapier.com/hooks/catch/..." style="width:100%;box-sizing:border-box;"/>
+            <input type="url" id="ap-zapier" placeholder="https://hooks.zapier.com/hooks/catch/..." onchange="intgAutoSave(this,'zapierWebhookUrl')" onpaste="var t=this;setTimeout(function(){intgAutoSave(t,'zapierWebhookUrl');},0)" style="width:100%;box-sizing:border-box;"/>
+            <div id="ap-zapier-st" style="font-size:11.5px;margin-top:5px;min-height:14px;"></div>
           </div>
         </details>
       </div>
@@ -8776,8 +8778,10 @@ function renderAgentProfileEditor() {
       var d = snap.data();
       var el=document.getElementById('ap-showingtime');
       if(el && d.showingTimeUrl) el.value=d.showingTimeUrl;
+      if(el) el.dataset.saved=d.showingTimeUrl||'';
       var ze=document.getElementById('ap-zapier');
       if(ze && d.zapierWebhookUrl) ze.value=d.zapierWebhookUrl;
+      if(ze) ze.dataset.saved=d.zapierWebhookUrl||'';
       var br=document.getElementById('ap-brokerage');
       if(br && d.brokerage) br.value=d.brokerage;
       var tg=document.getElementById('ap-tagline');
@@ -10086,7 +10090,8 @@ function intgRenderStatus() {
     el.style.color = on ? 'var(--green-dk)' : 'var(--text3)';
   };
   var p = userProfile || {};
-  var st = !!p.showingTimeUrl, zp = !!p.zapierWebhook, fb_ = !!p.fubApiKey;
+  // (The Zapier link is saved as zapierWebhookUrl; the old check looked for zapierWebhook.)
+  var st = !!p.showingTimeUrl, zp = !!(p.zapierWebhookUrl || p.zapierWebhook), fb_ = !!p.fubApiKey;
 
   set('showingtime', st ? '\u25CF Connected' : 'Not set up', st);
   set('zapier', zp ? '\u25CF Connected' : 'Not set up', zp);
@@ -10114,6 +10119,26 @@ function intgRenderStatus() {
   if (hdr) hdr.textContent = n + ' connected \u00b7 tap a card to change it';
 }
 window.intgRenderStatus = intgRenderStatus;
+// Integrations save as you go: a link saves the moment it's pasted or you leave the box.
+async function intgAutoSave(el, field){
+  if (!el) return;
+  var st=document.getElementById(el.id+'-st'), v=String(el.value||'').trim();
+  var say=function(t, ok){ if (st) { st.textContent=t; st.style.color=ok?'var(--green-dk)':'var(--red-dk)'; } };
+  if (el.dataset.saved===v) return;
+  if (v && !/^(https?|webcal):\/\//i.test(v)) { say('That doesn\u2019t look like a link. It should start with https:// or webcal://', false); return; }
+  if (window._manageAsId && !window._manageAsUid) { say('This agent needs to log in once before their settings can be changed.', false); return; }
+  say('Saving\u2026', true);
+  try {
+    var upd={}; upd[field]=v; upd.updatedAt=fb.serverTimestamp();
+    await fb.updateDoc(fb.doc(fb.db,'users',_profileUid()), upd);
+    el.dataset.saved=v;
+    if (!window._manageAsId) userProfile=Object.assign({}, userProfile, upd);
+    say(v ? '\u2713 Saved' : '\u2713 Removed', true);
+    try { intgRenderStatus(); } catch(_){}
+    setTimeout(function(){ if (st && /Saved|Removed/.test(st.textContent)) st.textContent=''; }, 3000);
+  } catch(e){ say('Didn\u2019t save: '+e.message, false); }
+}
+window.intgAutoSave = intgAutoSave;
 
 function fubRenderStatus() {
   var st = document.getElementById('fub-status');
