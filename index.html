@@ -2219,8 +2219,7 @@ setTimeout(function(){
 <div id="dt-builder" style="display:none;position:fixed;inset:0;z-index:9999;background:var(--bg,#fff);flex-direction:column;">
   <div style="display:flex;align-items:center;gap:10px;padding:calc(10px + env(safe-area-inset-top,0px)) 16px 10px;border-bottom:1px solid var(--border);background:var(--card,#fff);flex-wrap:wrap;">
     <input id="dt-name" placeholder="Template name (e.g. Inspection Contingency Amendment)" style="flex:1;min-width:200px;max-width:420px;padding:8px 10px;border:1px solid var(--border);border-radius:8px;font-size:14px;"/>
-    <button class="btn btn-sm" onclick="dtFindAll()" title="Put a box on every checkbox and blank line, for the person you pick" style="background:#059669;color:#fff;border-color:#059669;">⚡ Find the boxes</button>
-    <button class="btn btn-sm" onclick="dtAskAi()" title="Your connected AI writes clear labels for every box (and who fills what). It saves first." style="background:#7C3AED;color:#fff;border-color:#7C3AED;"><span data-ai="✨ Label with {AI}" data-ai-key="doclabels">✨ Label with AI</span></button>
+    <button class="btn btn-sm" id="dt-ai-btn" onclick="dtAskAi()" title="NestTrack finds every spot on the form; your connected AI keeps the real fields, labels them and says who fills them. Then you review." style="background:#7C3AED;color:#fff;border-color:#7C3AED;"><span data-ai="✨ Set up with {AI}" data-ai-key="doclabels">✨ Set up with AI</span></button>
     <span id="dt-pagenav" style="display:flex;align-items:center;gap:8px;font-size:13px;color:var(--text3);"></span>
     <div style="flex:1;"></div>
     <button class="btn btn-sm" style="background:var(--card2,#f3f4f6);color:var(--text2);" onclick="dtReplacePdf()">Replace PDF</button>
@@ -7025,7 +7024,7 @@ async function dtScanPage(n){
     lines.forEach(function(l){ l.items.forEach(function(it){ var re=/_{3,}/g, m;
       while ((m=re.exec(it.s))) cands.push({ kind:'blank', px:at(it, m.index), px2:at(it, m.index+m[0].length), top:it.y-it.fs, bot:it.y+1, line:l });
       for (var i=0;i<it.s.length;i++){ if ('\u2610\u2611\u2612\u25A1\u25A2\u274F\u2750\u2751\u2752\u25FB\u25FD'.indexOf(it.s[i])!==-1) cands.push({ kind:'box', px:at(it, i), px2:at(it, i+1), top:it.y-it.fs*0.85, bot:it.y, line:l }); } }); });
-    var ops=await page.getOperatorList(), ctm=[1,0,0,1,0,0], stack=[];
+    var ops=await page.getOperatorList(), ctm=[1,0,0,1,0,0], stack=[], vsegs=[];
     var map=function(p){ return U.applyTransform(U.applyTransform(p, ctm), vp.transform); };
     for (var i=0;i<ops.fnArray.length;i++){
       var fn=ops.fnArray[i], a=ops.argsArray[i];
@@ -7041,19 +7040,28 @@ async function dtScanPage(n){
           if (op===OPS.rectangle) { var q1=map([co[k],co[k+1]]), q2=map([co[k]+co[k+2], co[k+1]+co[k+3]]); k+=4;
             var bw=Math.abs(q2[0]-q1[0]), bh=Math.abs(q2[1]-q1[1]), X=Math.min(q1[0],q2[0]), Y=Math.min(q1[1],q2[1]);
             if (bw>4 && bw<18 && Math.abs(bw-bh)<2.5) cands.push({ kind:'box', px:X, px2:X+bw, top:Y, bot:Y+bh });
-            else if (bh<2 && bw>22 && bw<W*0.9) cands.push({ kind:'blank', px:X, px2:X+bw, top:Y-11, bot:Y+1 }); }
+            else if (bh<2 && bw>22 && bw<W*0.9) cands.push({ kind:'blank', draw:true, px:X, px2:X+bw, top:Y-11, bot:Y+1 });
+            // Sides of boxes and tables: used below to tell a border from a line to write on.
+            else if (bw<2 && bh>5) vsegs.push({ x:X+bw/2, y0:Y, y1:Y+bh });
+            else if (bw>=18 && bh>=8) { vsegs.push({ x:X, y0:Y, y1:Y+bh }); vsegs.push({ x:X+bw, y0:Y, y1:Y+bh }); } }
           else if (op===OPS.moveTo) { last=[co[k],co[k+1]]; k+=2; }
           else if (op===OPS.lineTo) { var pt=[co[k],co[k+1]]; k+=2; if (last) { var r1=map(last), r2=map(pt), len=Math.abs(r2[0]-r1[0]);
-              if (Math.abs(r2[1]-r1[1])<0.8 && len>22 && len<W*0.9) { var X2=Math.min(r1[0],r2[0]); cands.push({ kind:'blank', px:X2, px2:X2+len, top:r1[1]-11, bot:r1[1]+1 }); } } last=pt; }
+              if (Math.abs(r2[1]-r1[1])<0.8 && len>22 && len<W*0.9) { var X2=Math.min(r1[0],r2[0]); cands.push({ kind:'blank', draw:true, px:X2, px2:X2+len, top:r1[1]-11, bot:r1[1]+1 }); }
+              else if (Math.abs(r2[0]-r1[0])<0.8 && Math.abs(r2[1]-r1[1])>5) vsegs.push({ x:r1[0], y0:Math.min(r1[1],r2[1]), y1:Math.max(r1[1],r2[1]) }); } last=pt; }
           else if (op===OPS.curveTo) k+=6; else if (op===OPS.curveTo2 || op===OPS.curveTo3) k+=4; }
         sq(); }
     }
+    // A drawn line whose end meets a side of a box or table is that box's border, not a blank.
+    cands=cands.filter(function(c){ if (!c.draw) return true; var y=c.bot-1;
+      return !vsegs.some(function(v){ return (Math.abs(v.x-c.px)<3 || Math.abs(v.x-c.px2)<3) && y>=v.y0-3 && y<=v.y1+3; }); });
     // Lines found twice (filled and stroked) count once; each gets the line of words it sits on.
     var out=[];
     cands.forEach(function(c){ if (out.some(function(d){ return d.kind===c.kind && Math.abs(d.px-c.px)<2 && Math.abs(d.top-c.top)<2; })) return;
       // A checkbox drawn as a symbol and as a square is one checkbox.
       if (c.kind==='box' && out.some(function(d){ return d.kind==='box' && Math.min(d.px2,c.px2)-Math.max(d.px,c.px)>-1 && Math.abs((d.top+d.bot)/2-(c.top+c.bot)/2)<7; })) return;
       if (!c.line) { var cy=c.bot-3, best=null, bd=9; lines.forEach(function(l){ var d=Math.abs(l.y-cy); if (d<bd) { bd=d; best=l; } }); c.line=best; }
+      // A drawn line with words sitting on top of it is an underline (a heading), not a blank.
+      if (c.draw && c.line) { var cov=0; c.line.words.forEach(function(w){ cov+=Math.max(0, Math.min(w.x2, c.px2)-Math.max(w.x, c.px)); }); if (cov>(c.px2-c.px)*0.5) return; }
       out.push(c); });
     var clean=function(s){ return String(s||'').replace(/_{3,}/g,'___').replace(/\s+/g,' ').replace(/\s+([.,;:)])/g,'$1').trim(); };
     out.forEach(function(c){
@@ -7061,7 +7069,7 @@ async function dtScanPage(n){
       var l=c.line; c.label=''; c.before='';
       // A blank line with no words on it (an explanation line): what's written above it says what it's for.
       if (!l) { var ab=null; lines.forEach(function(o){ if (o.y<c.bot-2 && c.bot-o.y<48 && o.words.length && (!ab || o.y>ab.y)) ab=o; });
-        c.ctx=ab ? clean(ab.words.map(function(w){ return w.t; }).join(' ')).slice(0,220) : ''; return; }
+        c.ctx=ab ? clean(ab.words.map(function(w){ return w.t; }).join(' ')).slice(0,220) : ''; c.upT=c.ctx; c.lineT=''; return; }
       var marks=out.filter(function(d){ return d.line===l; }).sort(function(a,b){ return a.px-b.px; }), mi=marks.indexOf(c);
       var lo=mi>0 ? marks[mi-1].px2-1 : -1e9, hi=mi<marks.length-1 ? marks[mi+1].px+1 : 1e9;
       var bef=l.words.filter(function(w){ return w.x2<=c.px+1 && w.x>=lo && !/^_+$/.test(w.t); }).map(function(w){ return w.t; });
@@ -7081,11 +7089,11 @@ async function dtScanPage(n){
       c.label=c.kind==='box' ? c.boxLabel : clean(bef.slice(-7).join(' ')+' ___ '+aft.slice(0,5).join(' '));
       if (!c.label.replace(/_+/g,'').trim()) c.label='';
       if (!c.boxLabel.replace(/_+/g,'').trim()) c.boxLabel='';
-      c.ctx=clean(l.words.map(function(w){ return w.t; }).join(' ')).slice(0,220);
+      c.ctx=clean(l.words.map(function(w){ return w.t; }).join(' ')).slice(0,220); c.lineT=c.ctx; c.upT='';
       // The line above too: on many forms the question sits above its Yes / No boxes or its blank line.
       var up=null; lines.forEach(function(o){ if (o.y<l.y-2 && l.y-o.y<26 && o.words.length && (!up || o.y>up.y)) up=o; });
       if (up) {
-        var upT=clean(up.words.map(function(w){ return w.t; }).join(' '));
+        var upT=clean(up.words.map(function(w){ return w.t; }).join(' ')); c.upT=upT.slice(0,220);
         c.ctx=(upT.slice(0,160)+' \u2192 '+c.ctx).slice(0,300);
         // Just "☑ Yes ☐ No" on its own line: put the question from the line above in front.
         if (c.boxLabel && c.boxLabel.replace(/[\u2610\u2611]/g,'').trim().split(/\s+/).length<3) c.boxLabel=(c.boxLabel+' \u2014 '+upT).slice(0,120).trim();
@@ -7459,26 +7467,62 @@ async function dtSaveTemplate(stay){
   }catch(e){ alert('Save failed: '+e.message); return false; }
   finally{ btn.disabled=false; btn.textContent=old; }
 }
-// ── Label with AI: the agent's own connected AI writes the labels (and who fills what) ──
-// It saves first (so the AI sees this version and the words around every box), opens their AI
-// with the request written, then watches for the AI's changes to come back.
+// ── Set up with AI: NestTrack finds every possible spot (exact positions); the agent's own AI keeps
+// the real fields, says what each is, who fills it and labels it; NestTrack places them. ──
+async function dtCollectSpots(){
+  var out=[], k=0;
+  var overlaps=function(page, x, y, w, h){ return (dtState.boxes||[]).some(function(b){ if ((b.page||1)!==page) return false;
+    var ix=Math.min(x+w, b.x+b.w)-Math.max(x, b.x), iy=Math.min(y+h, b.y+b.h)-Math.max(y, b.y);
+    if (ix<=0 || iy<=0) { var cx=x+w/2, cy=y+h/2; return cx>=b.x-0.004 && cx<=b.x+b.w+0.004 && cy>=b.y-0.006 && cy<=b.y+b.h+0.006; }
+    return ix*iy > 0.2*Math.min(w*h, b.w*b.h); }); };
+  var r4=function(v){ return Math.round(v*10000)/10000; };
+  for (var p=1; p<=(dtState.numPages||1); p++){
+    var s=await dtScanPage(p), lines=[];
+    (s.cands||[]).forEach(function(c){
+      if (c.kind==='box') {
+        var sz=Math.max(c.w, 0.014), sh=sz*(s.W/s.H), bx=Math.max(0, c.x+c.w/2-sz/2), by=Math.max(0, c.y+c.h/2-sh/2);
+        if (overlaps(p, bx, by, sz, sh)) return;
+        out.push({ i:'s'+(++k), p:p, k:'box', x:r4(bx), y:r4(by), w:r4(sz), h:r4(sh), t:(c.boxLabel||c.lineT||'').slice(0,200), a:(c.upT||'').slice(0,200), g:'checkbox' });
+        return;
+      }
+      if (c.w<0.025 || c.w>0.95) return;
+      var bh=Math.min(0.022, Math.max(0.014, c.h)), y=Math.max(0, c.y+c.h-bh);
+      if (overlaps(p, c.x, y, c.w, bh)) return;
+      var bef=c.before||'', L=String(c.lineT||'').toLowerCase();
+      var g=/initials?\s*:?$/.test(bef) ? 'initials' : (/(owner|seller|buyer|purchaser|signature|signed)\s*(\(s\))?\s*:?$/.test(bef) && /date/.test(L) ? 'signature' : (/\bdate\s*:?$/.test(bef) && /(owner|seller|buyer|purchaser|signature)/.test(L) ? 'date_signed' : 'text'));
+      lines.push({ i:'', p:p, k:'line', x:c.x, y:y, w:c.w, h:bh, t:(c.lineT||'').slice(0,200), a:(c.upT||'').slice(0,200), g:g, empty:!c.lineT });
+    });
+    // Explanation lines stacked under each other with nothing printed on them are one area.
+    lines.sort(function(a,b){ return a.y-b.y; });
+    var merged=[];
+    lines.forEach(function(t){ var last=merged[merged.length-1];
+      if (last && t.empty && Math.abs(last.x-t.x)<0.02 && Math.abs((last.x+last.w)-(t.x+t.w))<0.03 && t.y-(last.y+last.h)<0.03 && t.y>last.y) { last.h=(t.y+t.h)-last.y; last.n=(last.n||1)+1; return; }
+      merged.push(t); });
+    merged.forEach(function(t){ out.push({ i:'s'+(++k), p:t.p, k:'line', x:r4(t.x), y:r4(t.y), w:r4(t.w), h:r4(t.h), t:t.t, a:t.a, g:t.g, n:t.n||1 }); });
+  }
+  return out;
+}
 async function dtAskAi(){
   if(!dtState || !dtState.pdf) return;
   var name=document.getElementById('dt-name').value.trim();
   if(!name){ alert('Give the template a name first.'); return; }
   var w=null; try { w=window.open('about:blank','_blank'); } catch(e){}
-  var ok=await dtSaveTemplate(true);
-  if(!ok){ try { if(w) w.close(); } catch(e){} return; }
-  var owners={}; (dtState.boxes||[]).forEach(function(b){ if(dtIsOwned(b) && !dtIsSignBox(b)) owners[b.owner]=1; });
-  var ow=Object.keys(owners);
-  var text='Label the blanks on my NestTrack Doc Template "'+name+'" (template_id '+dtState.id+') with label_doc_template. '
-    + 'Agents see these labels in Quick fill on a phone with no form in front of them, so each one must say what it is and its unit, and every checkbox must say what checking it means (label each side of an is / is not pair). '
-    + 'Use a deal fact only when a blank clearly is one. '
-    + (ow.length ? 'These blanks are filled in by '+ow.join(', ')+' while signing; keep that. ' : 'Ask me if any blanks are filled in by someone else, like the seller on a property disclosure. ')
-    + 'Show me the new labels before you save them.';
-  dtState.aiAskedAt=Date.now();
-  var app=await aiOpenChat(text, { win:w });
-  if(app) dtAiWatch();
+  var btn=document.getElementById('dt-ai-btn'), old=btn?btn.innerHTML:''; if(btn){ btn.disabled=true; btn.textContent='Reading the form\u2026'; }
+  try {
+    var spots=await dtCollectSpots();
+    var ok=await dtSaveTemplate(true);
+    if(!ok){ try { if(w) w.close(); } catch(e){} return; }
+    var whoP=dtState.who||'me';
+    await fb.updateDoc(dtDoc(dtState.id), { aiSpots:spots, aiWho:whoP });
+    var text='Set up my NestTrack Doc Template "'+name+'" (template_id '+dtState.id+') with setup_doc_template. '
+      + 'NestTrack found '+spots.length+' possible spots on the form at exact positions. Keep only the real fields, say what each one is and who fills it in, and label every one so it makes sense on a phone with no form in view (for Yes / No / Unknown boxes, the question and the answer). '
+      + (whoP!=='me' ? whoP+' fills this form in. ' : 'Ask me who fills it in if it isn\u2019t obvious. ')
+      + 'Show me how many fields you\u2019ll place and some of the labels before you save.';
+    dtState.aiAskedAt=Date.now();
+    var app=await aiOpenChat(text, { win:w });
+    if(app) dtAiWatch();
+  } catch(e){ try { if(w) w.close(); } catch(_){} alert('That didn\u2019t work: '+e.message); }
+  finally { if(btn){ btn.disabled=false; btn.innerHTML=old; } }
 }
 window.dtAskAi=dtAskAi;
 // When the agent comes back from their AI, offer the AI's labels.
@@ -7495,7 +7539,7 @@ function dtAiWatch(){
       var bar=document.getElementById('dt-aibar');
       if(!bar){ bar=document.createElement('div'); bar.id='dt-aibar'; bd.insertBefore(bar, bd.children[1]); }
       bar.style.cssText='padding:9px 14px;background:#F5F3FF;border-bottom:1px solid #DDD6FE;color:#5B21B6;font-size:13px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;';
-      bar.innerHTML='<b>\ud83e\udd16 Your AI labeled '+n+' box'+(n===1?'':'es')+'.</b><span style="flex:1;"></span><button class="btn btn-sm btn-g" id="dt-aiload">Show them</button><button class="btn btn-sm" onclick="this.parentNode.remove()">Not now</button>';
+      bar.innerHTML='<b>\ud83e\udd16 Your AI set up '+n+' box'+(n===1?'':'es')+'.</b> Review the ones marked AI \u00b7 check, then Save.<span style="flex:1;"></span><button class="btn btn-sm btn-g" id="dt-aiload">Show them</button><button class="btn btn-sm" onclick="this.parentNode.remove()">Not now</button>';
       document.getElementById('dt-aiload').onclick=function(){ dtState.boxes=JSON.parse(JSON.stringify(d.boxes||[])); dtState.selId=null; bar.remove(); dtRenderBoxes(); dtRenderConfig(); dtRenderPalette();
         if(typeof showToast==='function') showToast('Boxes the AI changed say \u201cAI \u00b7 check\u201d. Click one to change it, then Save.'); };
     } catch(e){}
@@ -9167,7 +9211,7 @@ var HELP_DEFAULTS = {
   smartplans:  { title:'How to use Smart Plans', body:'<strong>To use it:</strong> pick a contact or segment and apply a plan — NestTrack then fires the scheduled follow-ups (texts, emails, tasks) for you. <strong>Where it connects:</strong> it runs off your Clients and their status, so as people move through your pipeline the right touches keep going out in the background. Set it once; leads and past clients stop going cold.' },
   email:       { title:'How to use the Email Builder', body:'<strong>To use it:</strong> pick your contacts, choose or build a branded template, and send. <strong>Where it connects:</strong> emails go out from your own address (once your sending domain is set), and milestone emails auto-pull the real dates from the deal — you just review and approve. Everything stays on your brand.' },
   docs:        { title:'How to use Doc Generation', body:'<strong>To use it:</strong> pick a template, and NestTrack auto-fills it from the deal and client info you already have. You can also give clients a plain-English explainer of what each document means. <strong>Where it connects:</strong> filled docs feed the client timeline, so everyone can see what’s signed and what’s coming next.' },
-  doctemplates:{ title:'How to set up Doc Templates', body:'<strong>To use it (team leader):</strong> upload a blank PDF form once and place the fields it needs. Pick who it\u2019s for (Me, or Buyer 1, Seller 2\u2026 each in its own color), pick a tool (Checkbox, Date, Text, Signature, Initials, Date signed, or a deal fact like the address or closing date), then click each spot. The tool stays on until you click it again or press Esc. Boxes snap to the blank line and get a suggested label from the words around it; click the label and type to replace it. Quick fill shows only the label, so write it to make sense without the form (\u201cEarnest money deposit ($)\u201d, \u201cAppraisal contingency: IS contingent\u201d); boxes without one are marked \u201cneeds a label\u201d. For a form full of boxes (like a property disclosure), tap <em>\u26a1 Find the boxes</em> at the top: pick who fills them and which pages, and it puts a box on every checkbox and blank line (signature lines become Signature and Date signed) \u2014 Undo takes them back. Then tap <em>\u2728 Label with AI</em>: your connected AI writes every label and shows you before saving; boxes it changed say AI \u00b7 check. Save sets as Packages (e.g. an Offer Package). <strong>Where it connects:</strong> once a template is mapped, every agent can generate filled docs from their deals in one tap — you map it once, the whole team benefits.' },
+  doctemplates:{ title:'How to set up Doc Templates', body:'<strong>To use it (team leader):</strong> upload a blank PDF form once and place the fields it needs. Pick who it\u2019s for (Me, or Buyer 1, Seller 2\u2026 each in its own color), pick a tool (Checkbox, Date, Text, Signature, Initials, Date signed, or a deal fact like the address or closing date), then click each spot. The tool stays on until you click it again or press Esc. Boxes snap to the blank line and get a suggested label from the words around it; click the label and type to replace it. Quick fill shows only the label, so write it to make sense without the form (\u201cEarnest money deposit ($)\u201d, \u201cAppraisal contingency: IS contingent\u201d); boxes without one are marked \u201cneeds a label\u201d. To have it done for you (great for a property disclosure), tap <em>\u2728 Set up with AI</em> at the top: NestTrack finds every checkbox and blank line on every page, and your connected AI keeps the real fields, says what each one is and who fills it, and labels them. It shows you the count and labels in its chat before saving. Back in NestTrack, a purple bar loads them; review the boxes marked AI \u00b7 check, then Save. Pick the person (e.g. Seller 1) first if one person fills the whole form. Save sets as Packages (e.g. an Offer Package). <strong>Where it connects:</strong> once a template is mapped, every agent can generate filled docs from their deals in one tap — you map it once, the whole team benefits.' },
   netsheet:    { title:'How to use the Net Sheet', body:'<strong>To use it:</strong> enter the sale price and the seller’s costs, and it calculates their estimated take-home. <strong>Where it connects:</strong> use it live on listing appointments or when comparing offers — it’s a fast trust-builder when a seller asks “what do I actually walk away with?”' },
   marketing:   { title:'How to use Marketing', body:'<strong>To use it:</strong> this is your hub for staying in front of people — send branded emails, run Smart Plans, and generate marketing pieces. <strong>Where it connects:</strong> it pulls from your Clients list and their segments, so you can target the right group (past clients, sphere, leads) without building lists by hand.' },
   onboarding:  { title:'How to use Onboarding', body:'<strong>To use it:</strong> work through the checklist to set up your account — profile, integrations, branding. Team leaders can hit <em>Edit</em> to customize the steps and categories for their agents. <strong>Where it connects:</strong> your progress shows on the team’s accountability dashboard, so leaders can see who’s set up and who needs a nudge.' },
