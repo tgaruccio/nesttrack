@@ -23,12 +23,18 @@
     catch (e) { return new Date(ms).toISOString(); }
   }
   // "NestTrack verified 12/16/26 7:45 PM EST" (initials get just the date and time).
-  function stamp(ms, short) {
-    var t = '';
-    try { t = new Date(ms).toLocaleString('en-US', { month: 'numeric', day: 'numeric', year: '2-digit', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' }).replace(',', ''); }
+  // fmt: '' date and time, 'd' date only, 't' time only.
+  function stamp(ms, short, fmt) {
+    var t = '', o = { month: 'numeric', day: 'numeric', year: '2-digit', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' };
+    if (fmt === 'd') o = { month: 'numeric', day: 'numeric', year: '2-digit' };
+    if (fmt === 't') o = { hour: 'numeric', minute: '2-digit', timeZoneName: 'short' };
+    try { t = new Date(ms).toLocaleString('en-US', o).replace(',', ''); }
     catch (e) { t = new Date(ms).toISOString().slice(0, 16).replace('T', ' '); }
     return short ? t : 'NestTrack verified ' + t;
   }
+  var TEXTY = { text: 1, number: 1, name: 1, email: 1 };
+  // Is this box filled in by a signer (not the agent)?
+  function isFill(it) { return !!it.role && (it.kind === 'text' || it.kind === 'number' || it.kind === 'check' || it.kind === 'radio'); }
   function rotMap(R, mw, mh, Dx, Dy) {
     if (R === 90) return { x: Dy, y: Dx, rot: 90 };
     if (R === 180) return { x: mw - Dx, y: Dy, rot: 180 };
@@ -71,8 +77,10 @@
       var mw = page.getWidth(), mh = page.getHeight();
       var dw = (R === 90 || R === 270) ? mh : mw, dh = (R === 90 || R === 270) ? mw : mh;
       var X = it.x * dw, Y = it.y * dh, W = it.w * dw, H = it.h * dh;
-      if ((it.kind === 'text' && !String(it.text || '').trim()) || (it.kind === 'check' && it.off)) continue;   // empty form fields print nothing
-      if (it.kind === 'text' || (it.kind === 'date' && it.signedAt && it.text)) {
+      if ((TEXTY[it.kind] && !String(it.text || '').trim()) || ((it.kind === 'check' || it.kind === 'radio') && it.off)) continue;   // empty form fields print nothing
+      if (isFill(it) && !it.signedAt) continue;   // a signer's box prints only once they sign
+      if ((it.kind === 'name' || it.kind === 'email') && !it.signedAt) continue;
+      if (TEXTY[it.kind] || (it.kind === 'date' && it.signedAt && it.text)) {
         var fs = it.fs || 10, lh = fs * 1.2;
         var lines = wrap(font, safe(it.text), fs, Math.max(8, W - 2));
         for (var l = 0; l < lines.length; l++) {
@@ -88,6 +96,9 @@
         var sz = Math.max(7, Math.min(W, H) * 1.1), cw = font.widthOfTextAtSize('X', sz);
         var pc = rotMap(R, mw, mh, X + (W - cw) / 2, Y + H / 2 + sz * 0.35);
         page.drawText('X', { x: pc.x, y: pc.y, size: sz, font: font, color: black, rotate: P.degrees(pc.rot) });
+      } else if (it.kind === 'radio') {
+        var rr = Math.max(1.6, Math.min(W, H) * 0.3), pr = rotMap(R, mw, mh, X + W / 2, Y + H / 2);
+        page.drawCircle({ x: pr.x, y: pr.y, size: rr, color: black });
       } else if ((it.kind === 'sig' || it.kind === 'init') && it.signedAt) {
         var s = byId[it.signedBy] || {};
         var im = await img(it.kind === 'sig' ? s.sigImg : s.initImg);
@@ -97,7 +108,7 @@
         var pi = rotMap(R, mw, mh, X, Y + H - (H - ih) / 2);
         page.drawImage(im, { x: pi.x, y: pi.y, width: iw, height: ih, rotate: P.degrees(pi.rot) });
         // Every signature and initial carries when it was signed, right under it.
-        var st = safe(stamp(it.signedAt, it.kind === 'init')), ss = it.kind === 'init' ? 4.2 : 5;
+        var st = safe(stamp(it.signedAt, it.kind === 'init', it.stamp)), ss = it.kind === 'init' ? 4.2 : 5;
         var ps = rotMap(R, mw, mh, X, Y + H + ss + 0.8);
         page.drawText(st, { x: ps.x, y: ps.y, size: ss, font: font, color: P.rgb(0.15, 0.25, 0.55), rotate: P.degrees(ps.rot) });
       }
@@ -126,6 +137,7 @@
     if (doc.fingerprint) text('Document fingerprint (SHA-256): ' + doc.fingerprint, 8, font, gray);
     y -= 6; rule();
     text('Signers', 12, bold); y -= 2;
+    var byIdC = {}; signers.forEach(function (s) { byIdC[s.id] = s; });
     for (var i = 0; i < signers.length; i++) {
       var s = signers[i];
       need(70);
@@ -143,6 +155,19 @@
         page.drawImage(im, { x: W - M - iw, y: top - ih - 2, width: iw, height: ih });
       }
       y -= 8;
+    }
+    // What each signer typed, checked or picked, so their answers are on the record too.
+    var filled = (doc.items || []).filter(function (it) { return isFill(it) && it.signedAt; })
+      .sort(function (a, b) { return (a.page - b.page) || (a.y - b.y) || (a.x - b.x); });
+    if (filled.length) {
+      rule();
+      text('Filled in by signers', 12, bold); y -= 2;
+      filled.forEach(function (it) {
+        var s = byIdC[it.signedBy] || {};
+        var val = it.kind === 'check' ? (it.off ? 'left unchecked' : 'checked') : (it.kind === 'radio' ? (it.off ? '' : 'picked') : (it.text ? '"' + it.text + '"' : 'left blank'));
+        if (!val) return;
+        text('Page ' + it.page + (it.label ? ', ' + it.label : '') + ': ' + val + ' by ' + (s.name || it.role) + ', ' + fmtTime(it.signedAt) + '.', 9);
+      });
     }
     var changes = (doc.items || []).filter(function (it) { return it.after && (it.kind === 'text' || it.kind === 'strike' || it.kind === 'check'); })
       .sort(function (a, b) { return (a.at || 0) - (b.at || 0); });
@@ -166,5 +191,5 @@
     text('Signed electronically with NestTrack. Each signer agreed to use electronic records and signatures, could ask for a paper copy, and received a copy of the finished document. The fingerprint is a SHA-256 hash of the original PDF and every field, change and signature on it; any change to the content gives a different fingerprint.', 8, font, gray);
   }
 
-  window.NTSign = { buildPdf: buildPdf, roleColor: roleColor, fmtTime: fmtTime, safe: safe, stamp: stamp };
+  window.NTSign = { buildPdf: buildPdf, roleColor: roleColor, fmtTime: fmtTime, safe: safe, stamp: stamp, isFill: isFill };
 })();

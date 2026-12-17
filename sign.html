@@ -47,6 +47,15 @@ input.t,textarea{width:100%;font:inherit;font-size:16px;padding:11px 12px;border
 .tx{position:absolute;color:#000;white-space:pre-wrap;line-height:1.2;overflow:hidden;font-family:Helvetica,Arial,sans-serif}
 .sk{position:absolute;border-top:1.6px solid #000}
 .xk{position:absolute;display:flex;align-items:center;justify-content:center;font-family:Helvetica,Arial,sans-serif;color:#000}
+.fi{position:absolute;margin:0;padding:0 3px;border:2px solid var(--accent);background:#EFF6FFee;color:#000;border-radius:4px;font-family:Helvetica,Arial,sans-serif;line-height:1.15;resize:none;outline:none;min-height:16px}
+.fi:focus{background:#fff;box-shadow:0 0 0 3px #2563EB44}
+.fi.has{border:1px dashed #2563EB88;background:#ffffffcc}
+.fi.req:not(.has){border-color:var(--red)}
+textarea.fi{padding-top:2px}
+input[type=date].fi{min-width:120px}
+.f.mine.req:not(.done){border-color:var(--red)}
+.f.mine.ck,.f.mine.rd{animation:none;overflow:visible}
+.f.mine.ck::after,.f.mine.rd::after{content:'';position:absolute;inset:-10px}
 .btn.go:not(:disabled){animation:pulse2 1.2s infinite}
 @keyframes pulse2{0%,100%{box-shadow:0 0 0 0 #2563EBaa}50%{box-shadow:0 0 0 8px #2563EB00}}
 @keyframes pulse{0%,100%{box-shadow:0 0 0 0 #2563EB55}50%{box-shadow:0 0 0 5px #2563EB00}}
@@ -69,7 +78,7 @@ input.t,textarea{width:100%;font:inherit;font-size:16px;padding:11px 12px;border
   var T = new URLSearchParams(location.search).get('t') || '';
   var IP = new URLSearchParams(location.search).get('ip') === '1';   // signing in person on the agent's device
   var V = null, PDFBYTES = null, PDF = null;
-  var tapped = {}, newSig = '', newInit = '';
+  var tapped = {}, vals = {}, newSig = '', newInit = '';
   var app = document.getElementById('app');
   if (window.pdfjsLib) pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
 
@@ -221,20 +230,47 @@ input.t,textarea{width:100%;font:inherit;font-size:16px;padding:11px 12px;border
     var s=(V.signers||[]).find(function(x){ return x.id===signerId; })||{};
     return kind==='sig'?s.sigImg:s.initImg;
   }
+  function isFill(i){ return !!i.role && (i.kind==='text'||i.kind==='number'||i.kind==='check'||i.kind==='radio'); }
+  function tapKind(i){ return i.kind==='sig'||i.kind==='init'||i.kind==='date'; }
+  var TEXTY={text:1,number:1,name:1,email:1};
+  // Is this fill-in box of mine done? Text/number need a value; checks always count once looked at.
+  function filled(i){
+    if (i.kind==='text'||i.kind==='number') return !!String(vals[i.id]||'').trim();
+    if (i.kind==='check') return vals[i.id]===true;
+    if (i.kind==='radio') return myItems().some(function(x){ return x.kind==='radio' && x.group===i.group && vals[x.id]===true; });
+    return true;
+  }
+  function myItems(){ return V.me.pending.map(item).filter(Boolean); }
+  function blocking(i){ return tapKind(i) ? !tapped[i.id] : (isFill(i) && i.required && !filled(i)); }
+  function toMdY(v){ var m=String(v||'').match(/^(\d{4})-(\d{2})-(\d{2})$/); return m ? m[2]+'/'+m[3]+'/'+m[1] : ''; }
+  function toIso(v){ var m=String(v||'').match(/^(\d{2})\/(\d{2})\/(\d{4})$/); return m ? m[3]+'-'+m[1]+'-'+m[2] : ''; }
+  function mineFill(i, st, scale, ph){
+    var fs=(i.fs||10)*scale, req=(i.required && ((i.kind!=='check'&&i.kind!=='radio') || !filled(i))?' req':'')+((i.kind==='text'||i.kind==='number') && String(vals[i.id]||'').trim()?' has':''), ph2=esc(i.label||(i.kind==='number'?'Number':(i.fmt==='date'?'Date':'Type here')))+(i.required?' *':'');
+    if (i.kind==='text' && i.fmt==='date') return '<input type="date" class="fi'+req+'" data-v="'+i.id+'" value="'+esc(toIso(vals[i.id]))+'" style="'+st+'font-size:'+Math.max(12,fs)+'px" aria-label="'+ph2+'">';
+    if (i.kind==='text' && i.h*ph > fs*2.6) return '<textarea class="fi'+req+'" data-v="'+i.id+'" placeholder="'+ph2+'" style="'+st+'font-size:'+fs+'px">'+esc(vals[i.id]||'')+'</textarea>';
+    if (i.kind==='text'||i.kind==='number') return '<input class="fi'+req+'" data-v="'+i.id+'" '+(i.kind==='number'?'inputmode="decimal" ':'')+'value="'+esc(vals[i.id]||'')+'" placeholder="'+ph2+'" style="'+st+'font-size:'+fs+'px">';
+    var on=vals[i.id]===true;
+    if (i.kind==='check') return '<div class="f mine ck'+(on?' done':'')+req+'" data-c="'+i.id+'" style="'+st+'font-size:'+Math.max(8,i.h*ph*0.95)+'px;color:#000">'+(on?'X':'')+'</div>';
+    return '<div class="f mine rd'+(on?' done':'')+req+'" data-c="'+i.id+'" style="'+st+'border-radius:50%"><span style="width:55%;height:55%;border-radius:50%;background:'+(on?'#000':'transparent')+'"></span></div>';
+  }
   function overlay(ov, pageNo, scale){
     var html='', ph=ov.clientHeight||800, pw=ov.clientWidth||600;
     (V.doc.items||[]).forEach(function(i){
       if ((i.page||1)!==pageNo) return;
       var st='left:'+(i.x*100)+'%;top:'+(i.y*100)+'%;width:'+(i.w*100)+'%;height:'+(i.h*100)+'%;';
       var mine = V.me.pending.indexOf(i.id)!==-1;
-      if ((i.kind==='text' && !String(i.text||'').trim()) || (i.kind==='check' && i.off)) return;
-      if (i.kind==='text') html+='<div class="tx" style="'+st+'font-size:'+((i.fs||10)*scale)+'px;height:auto;min-height:'+(i.h*100)+'%">'+esc(i.text)+'</div>';
+      if (mine && isFill(i)) { html+=mineFill(i, st, scale, ph); return; }
+      if (mine && (i.kind==='name'||i.kind==='email')) { html+='<div class="f mine done date" style="'+st+'font-size:'+((i.fs||10)*scale)+'px">'+esc(i.kind==='name'?V.me.name:V.me.email)+'</div>'; return; }
+      if (!i.signedAt && (isFill(i) || i.kind==='name' || i.kind==='email')) { html+='<div class="f other" style="'+st+'font-size:'+Math.max(6, Math.min(9, i.h*ph*0.4))+'px">'+esc(i.role)+'</div>'; return; }
+      if ((TEXTY[i.kind] && !String(i.text||'').trim()) || ((i.kind==='check'||i.kind==='radio') && i.off)) return;
+      if (TEXTY[i.kind]) html+='<div class="tx" style="'+st+'font-size:'+((i.fs||10)*scale)+'px;height:auto;min-height:'+(i.h*100)+'%">'+esc(i.text)+'</div>';
       else if (i.kind==='strike') html+='<div class="sk" style="left:'+(i.x*100)+'%;top:'+((i.y+i.h/2)*100)+'%;width:'+(i.w*100)+'%"></div>';
       else if (i.kind==='check') html+='<div class="xk" style="'+st+'font-size:'+Math.max(8,i.h*ph*0.95)+'px">X</div>';
+      else if (i.kind==='radio') html+='<div class="xk" style="'+st+'"><span style="width:55%;height:55%;border-radius:50%;background:#000"></span></div>';
       else if (i.signedAt){
         if (i.kind==='date') html+='<div class="f date" style="'+st+'font-size:'+((i.fs||10)*scale)+'px">'+esc(i.text||'')+'</div>';
         else { var src=sigOf(i.signedBy,i.kind); html+='<div class="f" style="'+st+'">'+(src?'<img src="'+esc(src)+'" alt="">':'')+'</div>'
-          + '<div style="position:absolute;left:'+(i.x*100)+'%;top:'+((i.y+i.h)*100)+'%;font:'+Math.max(5,(i.kind==='init'?4.2:5)*scale)+'px Helvetica,Arial,sans-serif;color:#264190;white-space:nowrap;pointer-events:none">'+esc(window.NTSign?NTSign.stamp(i.signedAt, i.kind==='init'):'')+'</div>'; }
+          + '<div style="position:absolute;left:'+(i.x*100)+'%;top:'+((i.y+i.h)*100)+'%;font:'+Math.max(5,(i.kind==='init'?4.2:5)*scale)+'px Helvetica,Arial,sans-serif;color:#264190;white-space:nowrap;pointer-events:none">'+esc(window.NTSign?NTSign.stamp(i.signedAt, i.kind==='init', i.stamp):'')+'</div>'; }
       } else if (mine){
         var t=tapped[i.id];
         var inner = t ? (i.kind==='date' ? '<span style="color:#000;font-weight:400;font-size:'+((i.fs||10)*scale)+'px">'+today()+'</span>' : '<img src="'+esc(sigOf(V.me.id,i.kind))+'" alt="">')
@@ -247,9 +283,12 @@ input.t,textarea{width:100%;font:inherit;font-size:16px;padding:11px 12px;border
     });
     ov.innerHTML=html;
   }
-  function left(){ return V.me.pending.filter(function(id){ return !tapped[id]; }); }
+  // Spots still in the way of Finish: untapped signatures/initials/dates and empty required boxes.
+  // A group of choices counts once.
+  function spots(){ var seen={}; return myItems().filter(function(i){ if (i.kind!=='radio') return true; if (seen[i.group]) return false; seen[i.group]=1; return true; }); }
+  function left(){ return spots().filter(blocking).map(function(i){ return i.id; }); }
   function updBar(){
-    var n=left().length, tot=V.me.pending.length;
+    var n=left().length, tot=spots().filter(function(i){ return tapKind(i) || (isFill(i) && i.required); }).length;
     document.getElementById('bc').textContent = n ? (n+' of '+tot+' left') : 'All done. Tap Finish.';
     document.getElementById('fin').disabled = !!n;
     document.getElementById('nx').classList.toggle('hide', !n);
@@ -257,7 +296,9 @@ input.t,textarea{width:100%;font:inherit;font-size:16px;padding:11px 12px;border
   function rerender(){ document.querySelectorAll('.pg').forEach(function(pg){ overlay(pg.querySelector('.ov'), +pg.dataset.p, +pg.dataset.s); }); updBar(); }
   function goNext(){
     var ids=left(); if(!ids.length) return;
-    var el=document.querySelector('[data-f="'+ids[0]+'"]'); if(el) el.scrollIntoView({behavior:'smooth', block:'center'});
+    var el=document.querySelector('[data-f="'+ids[0]+'"],[data-v="'+ids[0]+'"],[data-c="'+ids[0]+'"]'); if(!el) return;
+    el.scrollIntoView({behavior:'smooth', block:'center'});
+    if (el.dataset.v && el.type!=='date') setTimeout(function(){ try { el.focus({preventScroll:true}); } catch(e){} }, 350);
   }
   async function docScreen(){
     show('<div class="bar"><div class="grow" id="bc">Loading…</div><button class="btn" id="nx" style="background:#fff;color:var(--brand);border:none">Next \u2193</button></div>'
@@ -281,12 +322,31 @@ input.t,textarea{width:100%;font:inherit;font-size:16px;padding:11px 12px;border
       overlay(ov, n, scale);
     }
     cont.onclick=function(e){
+      var c=e.target.closest('[data-c]');
+      if (c) {
+        var ci=item(c.dataset.c); if(!ci) return;
+        if (ci.kind==='radio') { var was=vals[ci.id]===true; myItems().forEach(function(x){ if(x.kind==='radio' && x.group===ci.group) delete vals[x.id]; }); if(!was) vals[ci.id]=true; }
+        else { if (vals[ci.id]===true) delete vals[ci.id]; else vals[ci.id]=true; }
+        rerender(); if (!left().length) finishPrompt();
+        return;
+      }
       var f=e.target.closest('[data-f]'); if(!f) return;
       var id=f.dataset.f;
       if (tapped[id]) delete tapped[id]; else tapped[id]=1;
       rerender();
       if (tapped[id]) setTimeout(function(){ if (left().length) goNext(); else finishPrompt(); }, 250);
     };
+    // Typing goes straight into vals; the page is not redrawn, so the keyboard stays up.
+    cont.oninput=function(e){
+      var v=e.target.closest('[data-v]'); if(!v) return;
+      vals[v.dataset.v] = v.type==='date' ? toMdY(v.value) : v.value;
+      v.classList.toggle('has', !!String(vals[v.dataset.v]||'').trim());
+      updBar();
+    };
+    cont.addEventListener('keydown', function(e){
+      var v=e.target.closest('input[data-v]'); if(!v || e.key!=='Enter') return;
+      e.preventDefault(); v.blur(); if (left().length) goNext(); else finishPrompt();
+    });
     updBar();
     setTimeout(goNext, 300);
   }
@@ -296,8 +356,9 @@ input.t,textarea{width:100%;font:inherit;font-size:16px;padding:11px 12px;border
     if (document.getElementById('fp')) return;
     var o=document.createElement('div'); o.id='fp';
     o.style.cssText='position:fixed;inset:0;z-index:50;background:rgba(15,23,42,.55);display:flex;align-items:flex-end;justify-content:center;padding:16px;';
+    var skipped=myItems().filter(function(i){ return isFill(i) && !i.required && (i.kind==='text'||i.kind==='number') && !filled(i); }).length;
     o.innerHTML='<div class="card" style="width:100%;max-width:480px;text-align:center;margin-bottom:calc(env(safe-area-inset-bottom,0px) + 8px)"><div class="ok">\u2713</div><h1>That\u2019s every spot</h1>'
-      + '<div class="muted" style="margin-bottom:16px">Tap <b>Finish</b> to sign. Your signature isn\u2019t sent until you do.</div>'
+      + '<div class="muted" style="margin-bottom:16px">Tap <b>Finish</b> to sign. Your signature isn\u2019t sent until you do.'+(skipped?'<br><span style="color:var(--amber)">'+skipped+' optional box'+(skipped===1?' is':'es are')+' still empty.</span>':'')+'</div>'
       + '<button class="btn p w" id="fp-go" style="font-size:17px;padding:15px">Finish and sign</button>'
       + '<button class="link" id="fp-back" style="margin-top:8px">Review the document first</button></div>';
     document.body.appendChild(o);
@@ -307,8 +368,8 @@ input.t,textarea{width:100%;font:inherit;font-size:16px;padding:11px 12px;border
   async function finish(){
     var b=document.getElementById('fin'); b.disabled=true; b.textContent='Signing…';
     try {
-      await api('act', { t:T, action:'sign', fields:Object.keys(tapped), sigImg:newSig||'', initImg:newInit||'', today:today() });
-      V = await api('view?t='+T); tapped={}; newSig=''; newInit='';
+      await api('act', { t:T, action:'sign', fields:Object.keys(tapped), values:vals, sigImg:newSig||'', initImg:newInit||'', today:today() });
+      V = await api('view?t='+T); tapped={}; vals={}; newSig=''; newInit='';
       doneScreen(true);
     } catch(e){
       alert(e.message);

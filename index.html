@@ -6930,8 +6930,10 @@ function dtRenderPalette(){
 var DT_SIGN_TYPES = { sig:'Signature', init:'Initials', datesigned:'Date signed' };
 var DT_SIGN_ROLES = ['Buyer 1','Buyer 2','Buyer 3','Buyer 4','Seller 1','Seller 2','Seller 3','Seller 4','Buyer\'s Agent','Seller\'s Agent','Title','Attorney','Lender','Other'];
 function dtIsSignBox(b){ return !!(b && DT_SIGN_TYPES[b.type]); }
+// A box a signer fills in while signing (not filled at draft / Quick fill).
+function dtIsOwned(b){ return dtIsSignBox(b) || !!(b && b.owner && b.owner!=='me' && b.type!=='prefill'); }
 function dtBoxColor(t){ return t==='prefill'?'#2563EB':(t==='check'?'#7C3AED':(t==='date'?'#0891B2':(t==='sig'?'#059669':(t==='init'?'#DB2777':(t==='datesigned'?'#4F46E5':'#D97706'))))); }
-function dtBoxLabel(b){ if (dtIsSignBox(b)) return (b.role||'Buyer 1')+' \u00b7 '+DT_SIGN_TYPES[b.type]; return b.type==='prefill'?dtPrefillLabel(b.bind):(b.label||(b.type==='check'?'Checkbox':'Field')); }
+function dtBoxLabel(b){ if (dtIsSignBox(b)) return (b.role||'Buyer 1')+' \u00b7 '+DT_SIGN_TYPES[b.type]; var l=b.type==='prefill'?dtPrefillLabel(b.bind):(b.label||(b.type==='check'?'Checkbox':'Field')); return (dtIsOwned(b) ? b.owner+' fills \u00b7 ' : '')+l+(dtIsOwned(b)&&b.required?' *':''); }
 function dtFindBox(id){ return (dtState.boxes||[]).find(function(x){return x.id===id;}); }
 function dtToggleStage(key,on){
   if(!dtState.stages) dtState.stages=[];
@@ -7058,6 +7060,14 @@ function dtRenderConfig(){
     html+='<label style="font-size:11px;color:var(--text3);">Label '+(b.type==='check'?'(what this checkbox means)':'(prompt shown at draft)')+'</label>';
     html+='<input value="'+escapeHtml(b.label||'')+'" oninput="dtUpdateBox(\'label\',this.value)" placeholder="'+(b.type==='check'?'e.g. General Home Inspection — removed':'e.g. Conditions')+'" style="width:100%;padding:6px;border:1px solid var(--border);border-radius:6px;font-size:13px;margin:4px 0 12px;"/>';
   }
+  if(b.type!=='prefill'){
+    html+='<label style="font-size:11px;color:var(--text3);">Who fills it out</label>';
+    html+='<select onchange="dtUpdateBox(\'owner\',this.value)" style="width:100%;padding:6px;border:1px solid var(--border);border-radius:6px;font-size:13px;margin:4px 0 6px;">'
+      + '<option value="me"'+(!dtIsOwned(b)?' selected':'')+'>Me (filled in before sending)</option>'
+      + DT_SIGN_ROLES.map(function(r){ return '<option'+(r===b.owner?' selected':'')+'>'+escapeHtml(r)+'</option>'; }).join('')+'</select>';
+    if(dtIsOwned(b)) html+='<label style="display:flex;align-items:center;gap:6px;font-size:12px;margin:2px 0 12px;"><input type="checkbox"'+(b.required?' checked':'')+' onchange="dtUpdateBox(\'required\',this.checked)"/> Required: they can\u2019t finish without it</label>';
+    else html+='<div style="height:8px;"></div>';
+  }
   if(b.type!=='check'){
     html+='<label style="font-size:11px;color:var(--text3);">Text size</label>';
     html+='<input type="number" min="6" max="24" value="'+(b.fontSize||10)+'" onchange="dtUpdateBox(\'fontSize\',parseInt(this.value)||10)" style="width:100%;padding:6px;border:1px solid var(--border);border-radius:6px;font-size:13px;margin:4px 0 12px;"/>';
@@ -7066,7 +7076,9 @@ function dtRenderConfig(){
   html+='<button class="btn btn-sm" style="width:100%;background:#E24B4A;color:#fff;" onclick="dtDeleteBox()">Delete field</button>';
   c.innerHTML=html;
 }
-function dtUpdateBox(field,val){ var b=dtFindBox(dtState.selId); if(!b) return; b[field]=val; if(field==='bind') b.label=dtPrefillLabel(val); if(field==='role') window._dtLastRole=val; dtRenderBoxes(); }
+function dtUpdateBox(field,val){ var b=dtFindBox(dtState.selId); if(!b) return; b[field]=val; if(field==='bind') b.label=dtPrefillLabel(val); if(field==='role') window._dtLastRole=val;
+  if(field==='owner'){ if(val==='me'){ delete b.owner; delete b.required; } else if(b.required===undefined && b.type!=='check') b.required=true; dtRenderConfig(); }
+  dtRenderBoxes(); }
 function dtDeleteBox(){ dtState.boxes=(dtState.boxes||[]).filter(function(x){return x.id!==dtState.selId;}); dtState.selId=null; document.getElementById('dt-config').style.display='none'; dtRenderBoxes(); }
 
 async function dtSaveTemplate(){
@@ -7344,7 +7356,7 @@ function dtFillRenderFields(){
       +'<input type="date" class="dt-fill-cs" data-date="1" data-tpl="'+tplId+'" data-id="'+b.id+'" style="width:100%;padding:7px;border:1px solid var(--border);border-radius:7px;font-size:13px;box-sizing:border-box;"/></div>';
   }
   function fieldHtml(b,tplId){
-    if(dtIsSignBox(b)) return '';
+    if(dtIsOwned(b)) return '';
     return b.type==='prefill'?pfField(b):(b.type==='check'?ckField(b,tplId):(b.type==='date'?dateField(b,tplId):csField(b,tplId)));
   }
 
@@ -7436,7 +7448,7 @@ async function dtRenderFilledPdf(tpl, pdfBytes, pfVals, ckVals, csVals){
   var font=await pdfDoc.embedFont(P.StandardFonts.Helvetica);
   var pages=pdfDoc.getPages();
   (tpl.boxes||[]).forEach(function(b){
-    if(dtIsSignBox(b)) return;   // filled by the signers, not at draft
+    if(dtIsOwned(b)) return;   // filled by the signers, not at draft
     var page=pages[b.page-1]; if(!page) return;
     var _R=((page.getRotation().angle % 360)+360)%360;
     if(_R!==0){
@@ -8733,7 +8745,7 @@ var HELP_DEFAULTS = {
   calendar: { title:'Your calendar', body:'<strong>What it does:</strong> brings your calendar into NestTrack. Your events for the next week show on your to-do list, and your AI reads them for your daily wrap-ups.<br><br><strong>To set it up:</strong> tap <em>Connect Google Calendar</em> and allow access. Use Outlook, iCloud or another calendar? Copy its private calendar link (the one that ends in .ics — look for “Publish” or “Share calendar” in its settings) and paste it here.<br><br><strong>Good to know:</strong> NestTrack only reads your calendar. It never adds, changes or deletes your events.' },
   wraps: { title:'Daily wrap-ups', body:'<strong>What it does:</strong> your AI sends you a morning and an afternoon rundown — what’s due, who needs a call back, deals that need a push, today’s appointments — and saves it to your NestTrack dashboard.<br><br><strong>To set it up:</strong> connect your AI first (the card above), then turn wrap-ups on here, pick your times, and choose what your AI should read: email, business texts, Slack or iMessage. Tap <em>Set up in</em> your AI and it schedules the wrap-ups itself.<br><br><strong>Your email:</strong> for your AI to read your email and file it to your deals, turn on Gmail or Outlook <em>inside your AI app</em> (in Claude: Settings → Connectors). If it isn’t on, your wrap still runs from NestTrack and tells you at the bottom that email was skipped.<br><br><strong>Cost:</strong> wrap-ups run on your own AI plan, not NestTrack’s.' },
   custompages: { title:'How custom pages work', body:'<strong>What it is:</strong> your own landing page, built by your AI from what you describe. NestTrack hosts it, puts your contact form on it, and every lead comes straight into your CRM. Up to 10 pages.<br><br><strong>Where:</strong> Marketing → Listings &amp; Landing Pages → Lead Capture Pages, then switch to <em>My custom pages</em> at the top. It remembers the side you used last.<br><br><strong>To make one:</strong> tap <em>+ New custom page</em>, give it a name, and add any photos you want on it (<em>+ Add</em>). Then tap <em>Make it with your AI</em>. Your AI asks what the page is for, who it’s for and how it should look, builds it, and saves it here. The live preview updates on its own.<br><br><strong>To change it:</strong> tell your AI in that same chat (or tap <em>Change it with your AI</em>). It updates the page in NestTrack.<br><br><strong>Leads:</strong> every page has its own form, built in. In <em>The form on this page</em>, pick what it asks for, the lead source (it starts as the page name), the category, a segment and a Smart Plan if you want one. Pick your <em>Meta Pixel</em> so your ads count views and leads.<br><br><strong>Sharing:</strong> <em>Copy link</em> for ads, texts or bio links. Custom pages also show in the auto-DM link picker. Have HTML already? Use <em>Paste HTML instead</em>.' },
-  esign: { title:'Signing documents', body:'<strong>Add a document:</strong> <em>From Doc Templates</em> opens the forms on the page with the deal\u2019s info typed in; tap each outlined box to fill it in and tap checkboxes to tick them. <em>Quick fill</em> fills the same forms as a list of questions instead. Or upload any PDF. Every filled box stays editable until someone signs.<br><br><strong>Edit it:</strong> tap the document to open it. Type anywhere (a missing zip code, say), strike through, check boxes, and place Signature, Initials and Date signed boxes for each person (Buyer 1, Seller 2, Buyer\u2019s Agent\u2026). A tool stays on until you pick another, so tap, tap, tap. On a computer: S signature, I initials, D date, T text, X check, Esc to stop, Ctrl+D to copy a box. Tap your own agent box and choose <em>Sign now</em> to sign it right there.<br><br><strong>Send:</strong> tap Send. Everyone, you included, gets their own link by email and signs on their phone or computer, no account needed. At an appointment, tick <em>Sign in person</em> and hand your tablet to each person instead.<br><br><strong>Several at once:</strong> tick documents to download them as one PDF, or combine drafts into one packet so each person signs everything in one pass. Rename any document from its \u22ef menu.<br><br><strong>Offers:</strong> in Offer Manager tap <em>Add to deal for signing</em> on an offer. It lands here for your sellers to sign. When they finish, tap <em>Go under contract</em>: the offer is accepted, the dates are drafted for you to check, and anyone the signed contract names who isn\u2019t on Parties yet is added.<br><br><strong>Forward files to the deal:</strong> every deal has its own email address at the top of this tab. Forward an addendum to it and the PDF shows up in Files.<br><br><strong>Autofill:</strong> forms fill in names, emails and phones for everyone on Parties, both agents (brokerage, license), you, title and lender, every date, the address in pieces, and the offer\u2019s terms. Fix a party or a date, then tap <em>Autofill</em> in the editor to refill the boxes.<br><br><strong>Changes after someone signed:</strong> their signature stays. Your change gets an initial box for everyone who already signed, which you can\u2019t remove, and the document isn\u2019t complete again until they initial it. Before anyone signs you can edit freely.<br><br><strong>When everyone signs:</strong> everyone gets the finished copy, it\u2019s saved to the deal\u2019s files with a signing certificate on the last page (who signed, when, from where, and every change), and a matching checklist item gets checked off. Share it as a PDF with the other agent, title or your brokerage.<br><br>A document someone signed can\u2019t be deleted, only archived.' },
+  esign: { title:'Signing documents', body:'<strong>Add a document:</strong> <em>From Doc Templates</em> opens the forms on the page with the deal\u2019s info typed in; tap each outlined box to fill it in and tap checkboxes to tick them. <em>Quick fill</em> fills the same forms as a list of questions instead. Or upload any PDF. Every filled box stays editable until someone signs.<br><br><strong>Edit it:</strong> tap the document to open it. First tap who the box is for in the colored row (<em>Me</em>, Buyer 1, Seller 2\u2026), then a tool, then tap the page. Text, Number, Date, Check and Choice boxes for <em>Me</em> you fill in now; for anyone else, they fill them in while signing (great for a property disclosure), and they can\u2019t finish until every Required box is done. Signature, Initials, Date signed, Name and Email are always for a signer. A tool stays on, so tap, tap, tap; tap the button again or press Esc to stop. Tap any box to move it, resize it, or change who it\u2019s for, Required, the label, text size, or what goes under a signature (date and time, date only, or time only) in the bar at the bottom. <em>\u26a1 Deal info</em> puts any deal fact (a name, the address, the MLS #, a date) on any PDF, and <em>Refill from deal</em> updates them later. In Doc Templates, set <em>Who fills it out</em> on a box to build the same thing into the form once. Pinch or use \u2212 / + to zoom. On a computer: S signature, I initials, D date signed, T text, N number, X check, R choice, K strike, Ctrl+D to copy a box. Tap your own agent box and choose <em>Sign now</em> to sign it right there.<br><br><strong>Send:</strong> tap Send. Everyone, you included, gets their own link by email and signs on their phone or computer, no account needed. At an appointment, tick <em>Sign in person</em> and hand your tablet to each person instead.<br><br><strong>Several at once:</strong> tick documents to download them as one PDF, delete them, or tap <em>Open all</em> to prep forms that haven\u2019t been sent yet together in one editor and send once: each person gets one email and signs everything in one pass, and when it\u2019s done each form is saved to the deal\u2019s files as its own signed PDF. Rename any document from its \u22ef menu.<br><br><strong>Offers:</strong> in Offer Manager tap <em>Add to deal for signing</em> on an offer. It lands here for your sellers to sign. When they finish, tap <em>Go under contract</em>: the offer is accepted, the dates are drafted for you to check, and anyone the signed contract names who isn\u2019t on Parties yet is added.<br><br><strong>Forward files to the deal:</strong> every deal has its own email address at the top of this tab. Forward an addendum to it and the PDF shows up in Files.<br><br><strong>Autofill:</strong> forms fill in names, emails and phones for everyone on Parties, both agents (brokerage, license), you, title and lender, every date, the address in pieces, and the offer\u2019s terms. Fix a party or a date, then tap <em>Refill from deal</em> in the editor to refill the boxes.<br><br><strong>Changes after someone signed:</strong> their signature stays. Your change gets an initial box for everyone who already signed, which you can\u2019t remove, and the document isn\u2019t complete again until they initial it. Before anyone signs you can edit freely.<br><br><strong>When everyone signs:</strong> everyone gets the finished copy, it\u2019s saved to the deal\u2019s files with a signing certificate on the last page (who signed, when, from where, and every change), and a matching checklist item gets checked off. Share it as a PDF with the other agent, title or your brokerage.<br><br>A document someone signed can\u2019t be deleted, only archived.' },
 
   leadsources: { title:'Lead sources', body:'<strong>What it does:</strong> gives you a personal lead email address. Any lead sent to it — from Zillow, Realtor.com, your website or anywhere else — is read automatically, and the name, phone, email and address become a new contact in NestTrack.<br><br><strong>To set it up:</strong> tap <em>Show my lead address</em>, copy it, and paste it into your lead source’s notification settings (or auto-forward your lead emails to it).<br><br><strong>Lead addresses by segment:</strong> make a separate address for each source and tie it to a segment. Leads that arrive there drop into that segment, which starts whatever Smart Plan or team routing you’ve set for it.<br><br><strong>For developers:</strong> tools that POST leads can use the webhook URL instead.' },
   dealtabs:    { title:'The deal tabs', body:'<strong>Timeline</strong> \u2014 the running record of the transaction: milestones, key dates, and status. Set the dates here and the client\u2019s portal timeline, the milestone emails, and your to-dos all update off them.<br><br><strong>Parties</strong> \u2014 everyone on the deal: you, your client, the other agent, lender, title, inspector. Add another buyer or seller and they number themselves (Buyer 2, Seller 3). You default to Buyer\u2019s Agent on a buyer deal and Seller\u2019s Agent on a seller deal; change it with the \u201cYou\u2019re the\u201d switch. Parties feed the Comms tab, get CC\u2019d on the right emails, fill in on generated documents, and are who you send documents to for signing.<br><br><strong>Documents</strong> \u2014 the deal\u2019s loop. Add forms from Doc Templates (auto-filled) or upload any PDF, edit them, and send them for e-signature. Below that, the deal\u2019s other files.<br><br><strong>Comms</strong> \u2014 the communication log: messages, emails, and notes in one place, plus every email from your NestTrack inbox tagged to this deal. When someone asks what was said in week two, this is where you look.' },
@@ -35877,7 +35889,7 @@ function renderDealCards(deals) {
       +(deal.clientUid?'<button class="btn btn-sm btn-g" onclick="openBuyerDetail(\''+deal.clientUid+'\')">\ud83d\udc64 '+partnerEsc(deal.clientName||'Client')+'</button>':'')
       +(deal.clientUid?'<button class="btn btn-sm btn-g" onclick="openDealRoom(\''+deal.clientUid+'\')">\ud83d\udcac Chat</button>':'')
       +(deal.offerListingId?'<button class="btn btn-sm" onclick="switchAgentTab(\'offers\');renderOfferManager()">\ud83d\udccb Offers</button>':'')
-      +'<button class="btn btn-sm" onclick="editDealAddress(\''+deal.id+'\')">\ud83d\udccd '+(deal.dealType==='seller'?'Address':'Offer Sent')+'</button>'
+      +'<button class="btn btn-sm" onclick="editDealAddress(\''+deal.id+'\')">\ud83d\udccd Address</button>'
       +(deal.clientUid?'<button class="btn btn-sm" onclick="emailDealDates(\''+deal.id+'\')" style="font-size:11px;">\u2709\ufe0f Send Timeline</button>':'')
       +'<select onchange="setDealType(\''+deal.id+'\',this.value)" title="Deal type" style="font-size:11px;padding:4px 6px;border:1px solid var(--border);border-radius:var(--r-sm);background:var(--surface);color:var(--text);font-family:inherit;cursor:pointer;"><option value="buyer"'+(deal.dealType!=='seller'?' selected':'')+'>\ud83d\udd0d Buyer</option><option value="seller"'+(deal.dealType==='seller'?' selected':'')+'>\ud83c\udfe1 Seller</option></select>'
       +'<button class="btn btn-sm" onclick="deleteDeal(\''+deal.id+'\')" style="color:#E24B4A;">\ud83d\uddd1</button>'
@@ -36822,7 +36834,10 @@ async function _sgPdfBytes(id, signed){
 function _sgEngines(){ if (!window.PDFLib || !window.pdfjsLib || !window.NTSign) { alert('The PDF tools are still loading. Give it a second and try again.'); return false; } return true; }
 function _sgDate(ms){ if(!ms) return ''; var d=new Date(ms); return (d.getMonth()+1)+'/'+d.getDate()+'/'+String(d.getFullYear()).slice(-2); }
 function _sgColor(role){ return (window.NTSign ? NTSign.roleColor(role, SG_ROLES_STD) : '#2563EB'); }
-function _sgIsSigner(i){ return i && (i.kind==='sig' || i.kind==='init' || i.kind==='date'); }
+// A signer's spot: signatures, initials, date signed, their name and email, and any fill-in box handed to them.
+function _sgIsSigner(i){ return !!i && (i.kind==='sig' || i.kind==='init' || i.kind==='date' || i.kind==='name' || i.kind==='email' || _sgIsFillOwned(i)); }
+function _sgIsFillOwned(i){ return !!i && !!i.role && (i.kind==='text' || i.kind==='number' || i.kind==='check' || i.kind==='radio'); }
+function _sgShort(role){ return String(role||'').replace(/'s Agent$/,'A').replace(/^(\w)\w* (\d+)$/,'$1$2').replace(/^(\w)\w*$/,'$1'); }
 function _sgChip(d){
   var c = function(t, bg, fg){ return '<span style="font-size:10.5px;font-weight:700;padding:2px 8px;border-radius:10px;white-space:nowrap;background:'+bg+';color:'+fg+';">'+t+'</span>'; };
   if (d.archived) return c('Archived','var(--surface2)','var(--text3)');
@@ -36835,6 +36850,10 @@ function _sgChip(d){
   return c(n+' of '+sg.length+' signed','#FEF3C7','#92400E');
 }
 function _sgSub(d){
+  var n=Array.isArray(d.parts) && d.parts.length>1 ? d.parts.length : 0;
+  return (n ? n+' forms \u00b7 ' : '')+_sgSub1(d);
+}
+function _sgSub1(d){
   if (d.archived) return 'Archived';
   if (d.status==='draft') return 'Not sent yet';
   if (d.status==='done') return 'Signed by everyone '+_sgDate(d.doneAt);
@@ -36937,8 +36956,8 @@ function _sgListHtml(dealId){
   var bar = nSel ? '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;background:#EFF6FF;border:1px solid #BFDBFE;border-radius:8px;padding:6px 10px;margin-bottom:6px;font-size:12px;">'
     + '<b style="color:#1E40AF;">'+nSel+' selected</b><span style="flex:1;"></span>'
     + '<button class="btn btn-sm" onclick="sgBulkDownload(\''+dealId+'\')" style="font-size:11px;">\u2b07\ufe0f Download</button>'
-    + '<button class="btn btn-sm btn-g" onclick="sgBulkPacket(\''+dealId+'\')" style="font-size:11px;">\u270d\ufe0f Send as one packet</button>'
-    + '<button class="btn btn-sm" onclick="sgSelAll(\''+dealId+'\',false)" style="font-size:11px;">Clear</button></div>' : '';
+    + '<button class="btn btn-sm btn-g" onclick="sgBulkPacket(\''+dealId+'\')" title="Open them together, prep them, and send once: everyone signs all of them in one pass" style="font-size:11px;">\u270d\ufe0f Open all</button>'
+    + '<button class="btn btn-sm" onclick="sgBulkDelete(\''+dealId+'\')" style="font-size:11px;color:#DC2626;">\ud83d\uddd1 Delete</button></div>' : '';
   var allOn = list.length && nSel===list.length;
   var head = list.length>1 ? '<label style="display:flex;align-items:center;gap:6px;font-size:11px;color:var(--text3);padding:2px 0 4px;cursor:pointer;"><input type="checkbox"'+(allOn?' checked':'')+' onchange="sgSelAll(\''+dealId+'\',this.checked)" style="width:14px;height:14px;"/> Select all</label>' : '';
   var offers = list.filter(function(d){ return d.offer && d.status==='done' && !d.offerDone && !d.archived; }).map(function(d){
@@ -37051,6 +37070,8 @@ async function _sgTplBuild(list, val){
     (it.tpl.boxes||[]).forEach(function(b){
       var base={ id:'t'+k+'_'+b.id, page:(b.page||1)+off, x:b.x, y:b.y, w:b.w, h:b.h };
       if (dtIsSignBox(b)) items.push(Object.assign(base, { kind:b.type==='datesigned'?'date':b.type, role:b.role||'Buyer 1', fs:b.fontSize||10 }));
+      else if (dtIsOwned(b)) items.push(Object.assign(base, b.type==='check' ? { kind:'check', off:true } : { kind:'text', text:'', fs:b.fontSize||10 },
+        { role:b.owner, label:b.label||'', required:!!b.required }, b.type==='date' ? { fmt:'date' } : {}));
       else if (b.type==='check') items.push(Object.assign(base, { kind:'check', field:true, label:b.label||'Checkbox', off:!val(b, it.tpl.id) }));
       else items.push(Object.assign(base, { kind:'text', field:true, label:(b.type==='prefill'?dtPrefillLabel(b.bind):(b.label||'Field')), text:String(val(b, it.tpl.id)||''), fs:b.fontSize||10 }, b.type==='prefill'?{ bind:b.bind }:{}));
     });
@@ -37119,33 +37140,57 @@ async function sgBulkDownload(dealId){
   } catch(e){ alert('The download did not work: '+e.message); }
 }
 window.sgBulkDownload = sgBulkDownload;
-// Drafts are combined into one packet: each person gets one email and signs everything in one pass.
+// Open all: the checked drafts open together in one editor. You prep them and send once, so each
+// person gets one email and signs all of them in one pass. When everyone signs, the deal's files get
+// each form back as its own PDF (the record keeps which pages are which form).
 async function sgBulkPacket(dealId){
   if (!_sgEngines()) return;
   var docs=_sgSelected(dealId); if (!docs.length) return;
-  var notDraft=docs.filter(function(d){ return d.status!=='draft'; });
-  if (notDraft.length) { alert('Only documents that haven\u2019t been sent can go in a packet. Uncheck: '+notDraft.map(function(d){ return d.name; }).join(', ')); return; }
-  if (docs.length===1) { sgSendModal(docs[0].id, dealId); return; }
-  if (!confirm('Combine these '+docs.length+' documents into one packet to send?\n\n'+docs.map(function(d){ return '\u2022 '+d.name; }).join('\n')+'\n\nThe separate drafts are replaced by the packet.')) return;
+  if (docs.length===1) { sgOpen(docs[0].id, dealId); return; }
+  var notDraft=docs.filter(function(d){ return d.status!=='draft' || d.archived; });
+  if (notDraft.length) { alert('Only documents that haven\u2019t been sent yet can open together. Uncheck: '+notDraft.map(function(d){ return d.name; }).join(', ')); return; }
+  var el=document.getElementById('sg-list-'+dealId); if (el) el.insertAdjacentHTML('afterbegin','<div style="font-size:11px;color:var(--text3);padding:4px 0;">Opening '+docs.length+' forms together\u2026</div>');
   try {
-    var P=window.PDFLib, merged=await P.PDFDocument.create(), items=[], off=0;
+    // Oldest first, so the forms stay in the order you added them.
+    docs=docs.slice().sort(function(a,b){ return (a.createdAt||0)-(b.createdAt||0); });
+    var P=window.PDFLib, merged=await P.PDFDocument.create(), items=[], parts=[], off=0;
     for (var i=0;i<docs.length;i++){
       var full=(await _sgApi('get?id='+docs[i].id)).doc, base=await _sgPdfBytes(docs[i].id);
       var src=await P.PDFDocument.load(base, { ignoreEncryption:true });
       var pages=await merged.copyPages(src, src.getPageIndices()); pages.forEach(function(p){ merged.addPage(p); });
-      (full.items||[]).forEach(function(it){ var c=Object.assign({}, it); c.id='p'+i+'_'+it.id; c.page=(it.page||1)+off; items.push(c); });
+      (full.items||[]).forEach(function(it){ var c=Object.assign({}, it); c.id='p'+i+'_'+it.id; c.page=(it.page||1)+off; if (c.kind==='radio' && c.group) c.group='p'+i+'_'+c.group; items.push(c); });
+      // A form that was itself opened together keeps its own forms.
+      var sub=Array.isArray(full.parts) && full.parts.length>1 ? full.parts : [{ name:full.name, from:1, to:pages.length }];
+      sub.forEach(function(p){ parts.push({ name:p.name, from:p.from+off, to:p.to+off }); });
       off+=pages.length;
     }
     var bytes=await merged.save();
-    var name=docs.map(function(d){ return d.name; }).join(' + ').slice(0,120);
-    var j=await _sgApi('save', { dealId:dealId, name:name, pdf:_sgB64(bytes), pages:await _sgPagesInfo(bytes), items:items, source:'packet', by:_sgMe(), address:_sgAddr(dealId) });
+    var name=parts.map(function(p){ return p.name; }).join(' + ').slice(0,140);
+    var j=await _sgApi('save', { dealId:dealId, name:name, pdf:_sgB64(bytes), pages:await _sgPagesInfo(bytes), items:items, parts:parts, source:'Open all', by:_sgMe(), address:_sgAddr(dealId) });
     for (var k=0;k<docs.length;k++){ try { await _sgApi('delete', { id:docs[k].id, by:_sgMe() }); } catch(_){} }
     _sg.sel[dealId]={};
     await sgLoadList(dealId, true);
-    sgSendModal(j.doc.id, dealId, j.doc);
-  } catch(e){ alert('The packet could not be made: '+e.message); }
+    sgOpen(j.doc.id, dealId);
+  } catch(e){ alert('Those forms could not be opened together: '+e.message); sgLoadList(dealId, true); }
 }
 window.sgBulkPacket = sgBulkPacket;
+// Delete what's checked. Anything someone signed is archived instead (signing that isn't finished is canceled).
+async function sgBulkDelete(dealId){
+  var docs=_sgSelected(dealId); if (!docs.length) return;
+  var signed=function(d){ return (d.signers||[]).some(function(s){ return s.signedAt; }); };
+  var del=docs.filter(function(d){ return !signed(d); }), arc=docs.filter(function(d){ return signed(d) && !d.archived; });
+  var msg=(del.length ? 'Delete for good (nobody signed):\n'+del.map(function(d){ return '\u2022 '+d.name; }).join('\n') : '')
+    + (arc.length ? (del.length?'\n\n':'')+'Archive (someone signed, so it\u2019s kept; signing that isn\u2019t finished is canceled):\n'+arc.map(function(d){ return '\u2022 '+d.name; }).join('\n') : '');
+  if (!msg) return;
+  if (!confirm(msg+'\n\nThis can\u2019t be undone for the deleted ones.')) return;
+  var bad=[];
+  for (var i=0;i<del.length+arc.length;i++){ var d=(del.concat(arc))[i]; try { await _sgApi('delete', { id:d.id, by:_sgMe() }); } catch(e){ bad.push(d.name); } }
+  _sg.sel[dealId]={};
+  await sgLoadList(dealId, true);
+  if (bad.length) alert('These didn\u2019t go through: '+bad.join(', '));
+  else if (typeof showToast==='function') showToast((del.length?del.length+' deleted':'')+(del.length&&arc.length?', ':'')+(arc.length?arc.length+' archived':''));
+}
+window.sgBulkDelete = sgBulkDelete;
 function sgRename(id, dealId){
   var d=(_sg.lists[dealId]||[]).find(function(x){ return x.id===id; })||{ name:'' };
   var m=_sgModal('sg-rename', '\ud83c\udff7\ufe0f Rename document', '<input id="sgr-name" value="'+partnerEsc(d.name)+'" maxlength="140" style="width:100%;font-size:14px;padding:8px;"/>'
@@ -37203,60 +37248,210 @@ async function sgOpen(id, dealId){
     var j=await _sgApi('get?id='+id);
     var bytes=await _sgPdfBytes(id);
     var pdf=await pdfjsLib.getDocument({ data: bytes.slice() }).promise;
-    SGE={ id:id, dealId:dealId, doc:j.doc, items:JSON.parse(JSON.stringify(j.doc.items||[])), bytes:bytes, pdf:pdf, tool:'select', sel:null, dirty:false, drag:null, dims:{} };
+    SGE={ id:id, dealId:dealId, doc:j.doc, items:JSON.parse(JSON.stringify(j.doc.items||[])), bytes:bytes, pdf:pdf, tool:null, sel:null, dirty:false, drag:null, dims:{}, zoom:1, group:'' };
     var roles=_sgeRoles(); SGE.role = roles.find(function(r){ return /^(Buyer|Seller) 1$/.test(r); }) || roles[0];
+    SGE.owner = SGE.role;   // who the next box is for: 'me' or a signer role
     _sgeChrome();
     await _sgeRenderPages();
   } catch(e){ ov.innerHTML='<div style="padding:40px;text-align:center;"><div style="color:#DC2626;margin-bottom:12px;">'+partnerEsc(e.message)+'</div><button class="btn" onclick="sgClose(true)">Close</button></div>'; }
 }
 window.sgOpen = sgOpen;
 function _sgeChrome(){
-  if (!document.getElementById('sge-css')) { var st=document.createElement('style'); st.id='sge-css'; st.textContent='.sge-it{touch-action:none;box-sizing:border-box}.sge-after:hover{box-shadow:0 0 0 3px #FDE68A;background:#FEF9C3AA}'; document.head.appendChild(st); }
+  if (!document.getElementById('sge-css')) { var st=document.createElement('style'); st.id='sge-css';
+    st.textContent='.sge-it{touch-action:none;box-sizing:border-box}.sge-after:hover{box-shadow:0 0 0 3px #FDE68A;background:#FEF9C3AA}'
+      + '.sge-row{display:flex;align-items:center;gap:6px;padding:6px 14px;flex-wrap:nowrap;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none}.sge-row::-webkit-scrollbar{display:none}'
+      + '.sge-tool{font-size:12.5px!important;padding:7px 11px!important;flex-shrink:0}.sge-sep{width:1px;align-self:stretch;background:var(--border);margin:2px 3px;flex-shrink:0}'
+      + '.sge-chipb{display:inline-flex;align-items:center;gap:6px;flex-shrink:0;border:1.5px solid var(--border);background:var(--surface);border-radius:999px;padding:5px 11px;font:600 12.5px -apple-system,sans-serif;cursor:pointer;color:var(--text)}'
+      + '.sge-chipb i{width:10px;height:10px;border-radius:50%;display:inline-block;flex-shrink:0}'
+      + '#sge-sheet{background:var(--surface);border-top:1px solid var(--border);padding:8px 14px calc(8px + env(safe-area-inset-bottom,0px));display:none;gap:8px;align-items:center;flex-wrap:wrap;font-size:12.5px}'
+      + '#sge-sheet .b{background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:6px 10px;font:600 12.5px -apple-system,sans-serif;cursor:pointer;color:var(--text);white-space:nowrap}'
+      + '#sge-sheet select,#sge-sheet input[type=text]{font-size:13px;padding:6px;border:1px solid var(--border);border-radius:8px;background:var(--surface);color:var(--text)}';
+    document.head.appendChild(st); }
   var ov=document.getElementById('sg-ed'), d=SGE.doc;
-  var tools=[['select','\ud83d\udc46 Select'],['text','T  Text'],['strike','S\u0336 Strike'],['check','\u2611 Check'],['sig','\u270d\ufe0f Signature'],['init','Initials'],['date','\ud83d\udcc5 Date signed']];
+  // Fill-in boxes (yours, or a signer's) | what only a signer can do | deal facts.
+  var tools=[['text','T Text'],['number','# Number'],['fdate','\ud83d\udcc6 Date'],['check','\u2611 Check'],['radio','\u25c9 Choice'],['strike','S\u0336 Strike'],'|',
+    ['sig','\u270d\ufe0f Signature'],['init','Initials'],['date','Date signed'],['name','Name'],['email','Email'],'|'];
   ov.innerHTML='<div style="display:flex;align-items:center;gap:8px;padding:calc(10px + env(safe-area-inset-top,0px)) 14px 10px;background:var(--surface);border-bottom:1px solid var(--border);flex-wrap:wrap;">'
     + '<input id="sge-name" value="'+partnerEsc(d.name)+'" oninput="SGE.dirty=true" style="flex:1;min-width:160px;max-width:380px;padding:7px 10px;border:1px solid var(--border);border-radius:8px;font-size:14px;font-weight:600;"/>'
     + '<span id="sge-chip">'+_sgChip(Object.assign({}, d, { archived:false }))+'</span><span style="flex:1;"></span>'
     + '<button class="btn btn-sm" onclick="sgClose()">Close</button>'
-    + (SGE.items.some(function(i){ return i.bind; }) ? '<button class="btn btn-sm" onclick="sgeAutofill()" title="Fill every autofill box again from the deal (after you change Parties or dates)">\u26a1 Autofill</button>' : '')
+    + '<button class="btn btn-sm" id="sge-refill" onclick="sgeAutofill()" title="Fill every deal-info box again from the deal (after you change Parties or dates)" style="display:none;">\u21bb Refill from deal</button>'
     + '<button class="btn btn-sm" id="sge-save" onclick="sgeSave()">Save</button>'
     + '<button class="btn btn-sm btn-g" onclick="sgeSend()">'+(d.status==='draft'?'Send for signatures \u2192':'Send \u2192')+'</button></div>'
-    + '<div style="background:var(--surface2);border-bottom:1px solid var(--border);"><div style="display:flex;align-items:center;gap:6px;padding:8px 14px 4px;flex-wrap:nowrap;overflow-x:auto;-webkit-overflow-scrolling:touch;">'
-    + tools.map(function(t){ return '<button class="btn btn-sm sge-tool" data-tool="'+t[0]+'" onclick="sgeTool(\''+t[0]+'\')" style="font-size:12.5px;padding:7px 11px;flex-shrink:0;">'+t[1]+'</button>'; }).join('')
-    + '<span style="font-size:11px;color:var(--text3);margin-left:4px;flex-shrink:0;">for</span><select id="sge-role" onchange="sgeRole(this.value)" style="font-size:12.5px;padding:6px;max-width:220px;flex-shrink:0;"></select>'
-    + '<button class="btn btn-sm" id="sge-del" onclick="sgeDelete()" style="font-size:12px;color:#DC2626;display:none;flex-shrink:0;">\ud83d\uddd1 Remove</button></div>'
+    + '<div style="background:var(--surface2);border-bottom:1px solid var(--border);">'
+    + '<div class="sge-row" id="sge-chips" style="padding-top:8px;"></div>'
+    + '<div class="sge-row">'
+    + tools.map(function(t){ return t==='|' ? '<span class="sge-sep"></span>' : '<button class="btn btn-sm sge-tool" data-tool="'+t[0]+'" onclick="sgeTool(\''+t[0]+'\')">'+t[1]+'</button>'; }).join('')
+    + '<button class="btn btn-sm sge-tool" data-tool="bind" onclick="sgeDealInfo()" style="background:#FEF3C7;color:#92400E;">\u26a1 Deal info</button>'
+    + '<span class="sge-sep"></span><button class="btn btn-sm sge-tool" onclick="sgeZoom(-1)" title="Zoom out">\u2212</button><span id="sge-zl" style="font-size:11px;color:var(--text3);min-width:34px;text-align:center;flex-shrink:0;">100%</span><button class="btn btn-sm sge-tool" onclick="sgeZoom(1)" title="Zoom in">+</button></div>'
     + '<div id="sge-hint" style="font-size:11.5px;color:var(--text3);padding:0 14px 7px;"></div></div>'
-    + '<div id="sge-scroll" style="flex:1;overflow:auto;-webkit-overflow-scrolling:touch;"><div id="sge-pages" style="display:flex;flex-direction:column;align-items:center;gap:14px;padding:16px 8px 90px;"></div></div>';
+    + '<div id="sge-scroll" style="flex:1;overflow:auto;-webkit-overflow-scrolling:touch;touch-action:pan-x pan-y;"><div id="sge-pages" style="display:flex;flex-direction:column;align-items:center;gap:14px;padding:16px 8px 90px;width:max-content;min-width:100%;box-sizing:border-box;"></div></div>'
+    + '<div id="sge-sheet"></div>';
   _sgeToolbar();
 }
+// Who the next box is for. "Me" = you fill it in now (and sign as your side); a person = they fill it in or sign.
+function _sgeChipsHtml(){
+  var deal=(_deals||[]).find(function(x){ return x.id===SGE.dealId; })||{};
+  var cur=SGE.owner;   // the chips are for the next box; the selected box changes in the bar at the bottom
+  if (cur===_ptMySide(deal)) cur='me';
+  var roster=_ptRoster(deal), roles=[];
+  roster.forEach(function(r){ if (roles.indexOf(r.role)===-1) roles.push(r.role); });
+  SGE.items.forEach(function(i){ if (_sgIsSigner(i) && roles.indexOf(i.role)===-1) roles.push(i.role); });
+  if (cur && cur!=='me' && roles.indexOf(cur)===-1) roles.push(cur);
+  var mine=_ptMySide(deal);
+  var chip=function(val, dot, label, name){ var on=val===cur;
+    return '<button class="sge-chipb" data-owner="'+partnerEsc(val)+'" style="'+(on?'border-color:'+dot+';background:'+dot+'1F;box-shadow:0 0 0 1px '+dot+' inset;':'')+'"><i style="background:'+dot+'"></i>'
+      + '<span>'+partnerEsc(label)+(name?' \u00b7 <b style="color:'+dot+'">'+partnerEsc(name)+'</b>':'')+'</span></button>'; };
+  var html='<span style="font-size:11px;color:var(--text3);flex-shrink:0;">For</span>' + chip('me', '#374151', 'Me', '');
+  roles.filter(function(r){ return r!==mine; }).forEach(function(r){ var p=roster.find(function(x){ return x.role===r; }); html+=chip(r, _sgColor(r), r, p&&p.name?p.name:''); });
+  var more=SG_ROLES_STD.filter(function(r){ return roles.indexOf(r)===-1 && r!==mine; });
+  html+='<select id="sge-more" style="font-size:12px;padding:5px;border-radius:999px;flex-shrink:0;max-width:130px;"><option value="">+ Someone else</option>'+more.map(function(r){ return '<option>'+partnerEsc(r)+'</option>'; }).join('')+'</select>';
+  return html;
+}
+function sgeOwner(v){ SGE.owner=v; if (v!=='me') SGE.role=v; _sgeToolbar(); }
+// Hand the selected box to someone else (from the bar at the bottom).
+function _sgeSetOwner(s, v){
+  if (!s || s.locked || s.signedAt || s.auto) return;
+  var deal=(_deals||[]).find(function(x){ return x.id===SGE.dealId; })||{};
+  if (_sgeSignerOnly(s)) s.role = v==='me' ? _ptMySide(deal) : v;
+  else if (v==='me') { delete s.role; delete s.required; }
+  else { if (!s.role) { s.required = s.kind!=='check'; if (s.kind==='text'||s.kind==='number') s.text=''; if (s.kind==='check'||s.kind==='radio') s.off=true; } s.role=v; }
+  SGE.dirty=true; _sgeDraw(s.page); _sgeToolbar();
+}
+window.sgeOwner = sgeOwner;
+function _sgeSignerOnly(i){ return i.kind==='sig' || i.kind==='init' || i.kind==='date' || i.kind==='name' || i.kind==='email'; }
+function _sgeOwnerName(o){
+  if (!o || o==='me') return 'you';
+  var deal=(_deals||[]).find(function(x){ return x.id===SGE.dealId; })||{}, p=_ptRoster(deal).find(function(x){ return x.role===o; });
+  return p && p.name ? p.name.split(' ')[0] : o;
+}
 function _sgeToolbar(){
-  document.querySelectorAll('.sge-tool').forEach(function(b){ var on=b.dataset.tool===SGE.tool; b.style.background=on?'var(--text)':''; b.style.color=on?'#fff':''; });
-  var sel=_sgeSel(), rs=document.getElementById('sge-role');
-  var cur = (sel && _sgIsSigner(sel)) ? sel.role : SGE.role;
-  if (rs) rs.innerHTML=_sgeRoles().map(function(r){ return '<option value="'+partnerEsc(r)+'"'+(r===cur?' selected':'')+'>'+partnerEsc(_sgeRoleName(r))+'</option>'; }).join('');
-  var del=document.getElementById('sge-del'); if (del) del.style.display=(sel && !sel.locked && !sel.auto && !sel.signedAt)?'':'none';
+  document.querySelectorAll('.sge-tool[data-tool]').forEach(function(b){ var on=b.dataset.tool===SGE.tool;
+    b.style.background=on?'var(--text)':(b.dataset.tool==='bind'?'#FEF3C7':''); b.style.color=on?'#fff':(b.dataset.tool==='bind'?'#92400E':''); });
+  var ch=document.getElementById('sge-chips');
+  if (ch) {
+    ch.innerHTML=_sgeChipsHtml();
+    ch.querySelectorAll('[data-owner]').forEach(function(b){ b.onclick=function(){ sgeOwner(b.dataset.owner); }; });
+    var mo=document.getElementById('sge-more'); if (mo) mo.onchange=function(){ if (mo.value) sgeOwner(mo.value); };
+  }
+  var zl=document.getElementById('sge-zl'); if (zl) zl.textContent=Math.round((SGE.zoom||1)*100)+'%';
+  var rf=document.getElementById('sge-refill'); if (rf) rf.style.display=SGE.items.some(function(i){ return i.bind && !i.locked; })?'':'none';
+  _sgeSheet();
   var h=document.getElementById('sge-hint'); if (!h) return;
-  var signedAny=SGE.items.some(function(i){ return i.signedAt; });
-  var keys = window.innerWidth>820 ? '  Keys: S sign, I initials, D date, T text, X check, K strike, Esc stop.' : '';
-  var tips={ select:'Tap a box to fill it in or select it; drag to move, drag the corner dot to resize. Tap a checkbox to tick it.'+keys,
-    text:'Tap where the text goes, then type. The tool stays on: tap again for the next one.'+keys, strike:'Drag across the words to strike through. Stays on until you pick another tool.', check:'Tap to put an X. Stays on: tap the next spot.',
-    sig:'Tap each spot this person signs. It stays on, so tap, tap, tap. Change the person in the \u201cfor\u201d list.', init:'Tap each spot this person initials. Stays on until you pick another tool.', date:'Tap where the date goes. It fills in when they sign.' };
+  var sel=_sgeSel(), signedAny=SGE.items.some(function(i){ return i.signedAt; });
+  var who=_sgeOwnerName(SGE.owner), them=SGE.owner==='me';
+  var keys = window.innerWidth>820 ? '  Keys: S sign, I initials, D date signed, T text, X check, K strike, Esc stop.' : '';
+  var fill=function(what){ return them ? 'Tap where '+what+' goes. You fill it in now.' : 'Tap where '+what+' goes. '+who+' fills it in while signing.'; };
+  var tips={ text:fill('the text'), number:fill('the number'), fdate:fill('the date'), check:them?'Tap to put an X.':'Tap each box '+who+' can check while signing.',
+    radio:them?'Tap each choice in the group, then tap the one that\u2019s picked.':'Tap each choice. '+who+' picks one while signing. \u201cNew group\u201d starts another set.',
+    strike:'Drag across the words to strike through.', sig:'Tap each spot '+(them?'you sign':who+' signs')+'.', init:'Tap each spot '+(them?'you initial':who+' initials')+'.',
+    date:'Tap where the date goes. It fills in by itself when '+(them?'you sign':who+' signs')+'.', name:'Their full name goes here when they sign.', email:'Their email goes here when they sign.',
+    bind:'Tap where '+(SGE.bindLabel||'it')+' goes. Tap \u26a1 Deal info again to pick something else.' };
   h.textContent = (sel && sel.locked) ? 'Locked: this was on the page when someone signed, so it can\u2019t be changed.'
     : (sel && sel.auto) ? 'Initials for a change made after signing. It stays until they initial it.'
-    : (tips[SGE.tool]||'') + (signedAny ? '  Someone has signed: anything you add now gets initial boxes for them.' : '');
+    : SGE.tool ? (tips[SGE.tool]||'')+' Stays on: tap the button again or press Esc to stop.'+keys+(signedAny ? '  Someone has signed: anything you add now gets initial boxes for them.' : '')
+    : 'Pick who it\u2019s for, then a tool, then tap the page. Tap any box to move, resize or change it.'+(window.innerWidth<820?' Pinch to zoom.':'')+keys;
 }
 function _sgeSel(){ return SGE && SGE.sel ? SGE.items.find(function(i){ return i.id===SGE.sel; }) : null; }
-function sgeTool(t){ SGE.tool=t; if (t!=='select') SGE.sel=null; _sgeToolbar(); _sgeDrawAll(); }
-function sgeRole(r){ var s=_sgeSel(); if (s && _sgIsSigner(s) && !s.signedAt && !s.auto) { s.role=r; SGE.dirty=true; _sgeDrawAll(); } else SGE.role=r; }
+// Tapping the tool that is on turns it off.
+function sgeTool(t){ SGE.tool = (t==='select' || SGE.tool===t) ? null : t; if (t==='radio' && SGE.tool) SGE.group=''; SGE.sel=null; _sgeToolbar(); _sgeDrawAll(); }
+function sgeRole(r){ sgeOwner(r); }
 function sgeDelete(){ var s=_sgeSel(); if (!s || s.locked || s.auto || s.signedAt) return; SGE.items=SGE.items.filter(function(i){ return i.id!==s.id; }); SGE.sel=null; SGE.dirty=true; _sgeToolbar(); _sgeDrawAll(); }
 window.sgeTool=sgeTool; window.sgeRole=sgeRole; window.sgeDelete=sgeDelete;
+// The settings for the selected box, docked at the bottom: who, required, size, label, stamp, copy, remove.
+function _sgeSheet(){
+  var sh=document.getElementById('sge-sheet'); if (!sh) return;
+  var i=_sgeSel();
+  if (!i || i.locked || i.signedAt || i.auto) { sh.style.display='none'; sh.innerHTML=''; return; }
+  var deal=(_deals||[]).find(function(d){ return d.id===SGE.dealId; })||{}, mySide=_ptMySide(deal);
+  var names={ text:i.fmt==='date'?'Date':'Text', number:'Number', check:'Checkbox', radio:'Choice', strike:'Strike', sig:'Signature', init:'Initials', date:'Date signed', name:'Name', email:'Email' };
+  var own = _sgeSignerOnly(i) ? (i.role===mySide?'me':i.role) : (i.role||'me');
+  var opts='<option value="me"'+(own==='me'?' selected':'')+'>Me'+(_sgeSignerOnly(i)?' ('+partnerEsc(mySide)+')':' (I fill it in)')+'</option>'
+    + _sgeRoles().filter(function(r){ return r!==mySide; }).map(function(r){ return '<option value="'+partnerEsc(r)+'"'+(r===own?' selected':'')+'>'+partnerEsc(_sgeRoleName(r))+'</option>'; }).join('');
+  var texty=i.kind==='text'||i.kind==='number'||i.kind==='date'||i.kind==='name'||i.kind==='email';
+  var h='<b style="color:'+(own==='me'?'var(--text)':_sgColor(own))+'">'+names[i.kind]+'</b>'
+    + (i.kind!=='strike' ? '<select id="sgs-own">'+opts+'</select>' : '')
+    + (_sgIsFillOwned(i) ? '<label style="display:flex;align-items:center;gap:4px;"><input type="checkbox" id="sgs-req"'+(i.required?' checked':'')+'/> Required</label>' : '')
+    + (_sgIsFillOwned(i) || (i.field && !i.role) ? '<input type="text" id="sgs-lbl" placeholder="Label (what goes here)" value="'+partnerEsc(i.label||'')+'" style="width:150px;"/>' : '')
+    + (texty ? '<span style="display:inline-flex;align-items:center;gap:3px;"><button class="b" id="sgs-fm">A\u2212</button><span style="min-width:24px;text-align:center;">'+(i.fs||10)+'</span><button class="b" id="sgs-fp">A+</button></span>' : '')
+    + (i.kind==='sig'||i.kind==='init' ? '<select id="sgs-st" title="What goes under it"><option value=""'+(!i.stamp?' selected':'')+'>Stamp: date & time</option><option value="d"'+(i.stamp==='d'?' selected':'')+'>Stamp: date only</option><option value="t"'+(i.stamp==='t'?' selected':'')+'>Stamp: time only</option></select>' : '')
+    + (i.kind==='radio' ? '<button class="b" id="sgs-ng" title="The next choice you place starts a new group">New group</button>' : '')
+    + (_sgIsSigner(i) && i.role===mySide && _sgeSignerOnly(i) ? '<button class="b" onclick="sgeSignNow(\''+i.id+'\')" style="background:#2563EB;color:#fff;border-color:#2563EB;">\u270d\ufe0f Sign now</button>' : '')
+    + '<span style="flex:1;"></span><button class="b" onclick="sgeDup()" title="Copy it one line down (Ctrl+D)">\u29c9 Copy</button>'
+    + '<button class="b" onclick="sgeDelete()" style="color:#DC2626;">\ud83d\uddd1 Remove</button>'
+    + '<button class="b" onclick="SGE.sel=null;_sgeDrawAll();_sgeToolbar();" title="Done">\u2713</button>';
+  sh.innerHTML=h; sh.style.display='flex';
+  var g=function(id){ return document.getElementById(id); };
+  if (g('sgs-own')) g('sgs-own').onchange=function(){ _sgeSetOwner(i, this.value); };
+  if (g('sgs-req')) g('sgs-req').onchange=function(){ i.required=this.checked; SGE.dirty=true; _sgeDraw(i.page); };
+  if (g('sgs-lbl')) g('sgs-lbl').oninput=function(){ i.label=this.value.slice(0,60); SGE.dirty=true; _sgeDraw(i.page); };
+  var fz=function(d){ i.fs=Math.max(6, Math.min(24, (i.fs||10)+d)); SGE.dirty=true; _sgeDraw(i.page); _sgeSheet(); };
+  if (g('sgs-fm')) g('sgs-fm').onclick=function(){ fz(-1); };
+  if (g('sgs-fp')) g('sgs-fp').onclick=function(){ fz(1); };
+  if (g('sgs-st')) g('sgs-st').onchange=function(){ if (this.value) i.stamp=this.value; else delete i.stamp; SGE.dirty=true; };
+  if (g('sgs-ng')) g('sgs-ng').onclick=function(){ SGE.group='g'+Date.now().toString(36); SGE.tool='radio'; _sgeToolbar(); if (typeof showToast==='function') showToast('Tap the page: the next choices start a new group.'); };
+}
+// ── Deal info: pick a fact from the deal, then tap the page where it goes. Works on any PDF. ──
+function sgeDealInfo(){
+  if (SGE.tool==='bind') { SGE.tool=null; _sgeToolbar(); }
+  var deal=(_deals||[]).find(function(d){ return d.id===SGE.dealId; })||{}, pf=dtResolvePrefills(deal);
+  var body='<div style="font-size:12px;color:var(--text3);margin-bottom:8px;">Tap one, then tap the page where it goes. It fills in from the deal, and \u21bb Refill from deal updates it later.</div>'
+    + '<input id="sgd-q" placeholder="Search" style="width:100%;font-size:14px;padding:8px;margin-bottom:8px;box-sizing:border-box;"/><div id="sgd-list" style="max-height:55vh;overflow:auto;">'
+    + DT_PREFILLS.map(function(g){ return '<div class="sgd-g"><div style="font-size:11px;font-weight:700;text-transform:uppercase;color:var(--text3);margin:10px 0 4px;">'+partnerEsc(g.g)+'</div>'
+      + g.items.map(function(it){ var v=pf[it.k]||'';
+        return '<button class="sgd-it" data-k="'+it.k+'" data-l="'+partnerEsc(it.label)+'" style="display:flex;width:100%;justify-content:space-between;gap:10px;text-align:left;padding:8px 10px;margin-bottom:4px;border:1px solid var(--border);border-radius:8px;background:var(--surface);cursor:pointer;font-size:13px;color:var(--text);">'
+          + '<span>'+partnerEsc(it.label)+'</span><span style="color:'+(v?'var(--text2)':'var(--text3)')+';font-size:12px;max-width:55%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">'+(v?partnerEsc(v):'not on the deal yet')+'</span></button>'; }).join('')+'</div>'; }).join('')
+    + '</div>';
+  var m=_sgModal('sg-deal', '\u26a1 Deal info', body);
+  var q=document.getElementById('sgd-q');
+  q.oninput=function(){ var s=q.value.toLowerCase(); m.querySelectorAll('.sgd-it').forEach(function(b){ b.style.display=b.textContent.toLowerCase().indexOf(s)!==-1?'':'none'; }); };
+  m.querySelectorAll('.sgd-it').forEach(function(b){ b.onclick=function(){ SGE.tool='bind'; SGE.bindKey=b.dataset.k; SGE.bindLabel=b.dataset.l; SGE.sel=null; m.remove(); _sgeToolbar(); _sgeDrawAll(); }; });
+}
+window.sgeDealInfo = sgeDealInfo;
+// ── Zoom: buttons and pinch. Pages are drawn again at the new size so the text stays sharp. ──
+function sgeZoom(dir, to){
+  if (!SGE) return;
+  var z = to || Math.round(((SGE.zoom||1) + dir*0.25)*100)/100;
+  z=Math.max(0.5, Math.min(3, z)); if (Math.abs(z-(SGE.zoom||1))<0.01) return;
+  var sc=document.getElementById('sge-scroll'), fy=sc ? (sc.scrollTop+sc.clientHeight/2)/Math.max(1, sc.scrollHeight) : 0, fx=sc ? (sc.scrollLeft+sc.clientWidth/2)/Math.max(1, sc.scrollWidth) : 0;
+  SGE.zoom=z; _sgeToolbar();
+  _sgeRenderPages().then(function(){ if (sc) { sc.scrollTop=fy*sc.scrollHeight-sc.clientHeight/2; sc.scrollLeft=fx*sc.scrollWidth-sc.clientWidth/2; } });
+}
+window.sgeZoom = sgeZoom;
+function _sgePinch(){
+  var sc=document.getElementById('sge-scroll'); if (!sc || sc._pinch) return; sc._pinch=true;
+  var st=null;
+  var dist=function(t){ var dx=t[0].clientX-t[1].clientX, dy=t[0].clientY-t[1].clientY; return Math.sqrt(dx*dx+dy*dy); };
+  sc.addEventListener('touchstart', function(e){ if (e.touches.length===2) { st={ d:dist(e.touches), z:SGE.zoom||1 }; SGE.pend=null; SGE.drag=null; } }, { passive:true });
+  sc.addEventListener('touchmove', function(e){
+    if (!st || e.touches.length!==2) return;
+    e.preventDefault();
+    var r=dist(e.touches)/st.d, pg=document.getElementById('sge-pages');
+    if (pg) { pg.style.transformOrigin='center top'; pg.style.transform='scale('+Math.max(0.5/st.z, Math.min(3/st.z, r))+')'; }
+    st.r=r;
+  }, { passive:false });
+  var end=function(){ if (!st) return; var r=st.r||1, z=st.z; st=null; var pg=document.getElementById('sge-pages'); if (pg) pg.style.transform='';
+    if (Math.abs(r-1)>0.04) sgeZoom(0, Math.max(0.5, Math.min(3, Math.round(z*r*20)/20))); };
+  sc.addEventListener('touchend', function(e){ if (e.touches.length<2) end(); });
+  sc.addEventListener('touchcancel', end);
+}
 async function _sgeRenderPages(){
   var cont=document.getElementById('sge-pages'); if (!cont) return;
   cont.innerHTML='';
-  var avail=Math.min((document.getElementById('sge-scroll').clientWidth||800)-24, 900), dpr=Math.min(window.devicePixelRatio||1, 2);
+  var avail=Math.round(Math.min((document.getElementById('sge-scroll').clientWidth||800)-24, 900)*(SGE.zoom||1)), dpr=Math.min(window.devicePixelRatio||1, 2);
+  if (avail*dpr > 4000) dpr=Math.max(1, 4000/avail);   // very big zoom: keep the canvas a size phones can draw
+  _sgePinch();
+  var tok=SGE.rtok=(SGE.rtok||0)+1, me=SGE;
   for (var n=1;n<=SGE.pdf.numPages;n++){
+    if (SGE!==me || SGE.rtok!==tok) return;   // zoomed again while drawing: that newer pass wins
     var page=await SGE.pdf.getPage(n), v1=page.getViewport({ scale:1 }), scale=avail/v1.width, vp=page.getViewport({ scale:scale*dpr });
+    if (SGE!==me || SGE.rtok!==tok) return;
     SGE.dims[n]={ w:v1.width, h:v1.height, s:scale };
+    // Forms opened together: a label where each form starts.
+    var part=(SGE.doc.parts||[]).length>1 ? SGE.doc.parts.find(function(p){ return p.from===n; }) : null;
+    if (part) { var lb=document.createElement('div'); lb.style.cssText='width:'+avail+'px;font:700 12px -apple-system,sans-serif;color:#374151;display:flex;align-items:center;gap:8px;margin-bottom:-6px;';
+      lb.innerHTML='<span style="background:#111827;color:#fff;border-radius:6px;padding:3px 9px;">\ud83d\udcc4 '+partnerEsc(part.name)+'</span><span style="color:var(--text3);font-weight:500;">page'+(part.to>part.from?'s '+part.from+'\u2013'+part.to:' '+part.from)+'</span>';
+      cont.appendChild(lb); }
     var pg=document.createElement('div'); pg.className='sge-pg'; pg.dataset.p=n;
     pg.style.cssText='position:relative;background:#fff;box-shadow:0 2px 12px rgba(0,0,0,.12);width:'+avail+'px;height:'+(v1.height*scale)+'px;touch-action:'+(SGE.tool==='strike'?'none':'auto')+';';
     var cv=document.createElement('canvas'); cv.width=vp.width; cv.height=vp.height; cv.style.cssText='display:block;width:100%;height:100%;';
@@ -37277,37 +37472,50 @@ function _sgeDraw(n){
     var ring = sel ? 'outline:2px solid #10B981;outline-offset:2px;' : '';
     var tip = i.after ? ' title="'+partnerEsc('Added by '+(i.by||'the agent')+' on '+_sgDate(i.at)+' after signing')+'"' : (i.locked ? ' title="Locked: on the page when someone signed"' : '');
     var cls='sge-it'+(i.after?' sge-after':'');
-    var handle = (sel && !i.locked && !i.auto && !i.signedAt && i.kind!=='check') ? '<span class="sge-rz" style="position:absolute;right:-7px;bottom:-7px;width:13px;height:13px;background:#10B981;border:2px solid #fff;border-radius:50%;cursor:nwse-resize;"></span>' : '';
-    if (i.kind==='text') {
+    var handle = (sel && !i.locked && !i.auto && !i.signedAt && ((i.kind!=='check' && i.kind!=='radio') || i.role)) ? '<span class="sge-rz" style="position:absolute;right:-7px;bottom:-7px;width:13px;height:13px;background:#10B981;border:2px solid #fff;border-radius:50%;cursor:nwse-resize;"></span>' : '';
+    var dimH=SGE.dims[n].h*sc, dimW=SGE.dims[n].w*sc;
+    if (!i.signedAt && (_sgIsFillOwned(i) || i.kind==='name' || i.kind==='email')) {
+      // A signer fills this in: a box in their color with what goes there.
+      var oc=_sgColor(i.role), what={ text:i.fmt==='date'?'Date':'Text', number:'Number', check:'', radio:'', name:'Name', email:'Email' }[i.kind];
+      var lab=(i.label && (i.kind==='text'||i.kind==='number') ? i.label : what);
+      var txt=(i.w*dimW<90 ? _sgShort(i.role) : i.role)+(lab?' \u00b7 '+lab:'')+(i.required?' *':'');
+      var round=i.kind==='radio'?'border-radius:50%;':'border-radius:3px;';
+      html+='<div class="'+cls+'" data-id="'+i.id+'"'+tip+' title="'+partnerEsc(i.role+' fills in: '+(i.label||what||(i.kind==='check'?'checkbox':'choice'))+(i.required?' (required)':''))+'" style="position:absolute;'+pos+ring+'border:1.5px dashed '+oc+';background:'+oc+'22;'+round+'display:flex;align-items:center;justify-content:'+(i.kind==='check'||i.kind==='radio'?'center':'flex-start')+';overflow:hidden;cursor:move;padding-left:2px;">'
+        + (i.kind==='check'||i.kind==='radio' ? '<span style="width:40%;height:40%;border-radius:'+(i.kind==='radio'?'50%':'1px')+';background:'+oc+';opacity:.55;pointer-events:none;"></span>'
+          : '<span style="font:700 '+Math.max(7, Math.min(11, i.h*dimH*0.5))+'px -apple-system,sans-serif;color:'+oc+';white-space:nowrap;pointer-events:none;">'+partnerEsc(txt)+'</span>')
+        + handle+'</div>';
+    } else if (i.kind==='text' || i.kind==='number' || ((i.kind==='name'||i.kind==='email') && i.signedAt)) {
       var emptyField = i.field && !String(i.text||'').trim();
       var fbox = i.field && !i.locked ? 'outline:1px dashed #F59E0B;background:#FFFBEB99;' : '';
       html+='<div class="'+cls+'" data-id="'+i.id+'"'+tip+' style="position:absolute;'+pos+'height:auto;min-height:'+(i.h*100)+'%;'+fbox+ring+'font:'+((i.fs||10)*sc)+'px/1.2 Helvetica,Arial,sans-serif;color:#000;white-space:pre-wrap;cursor:'+(i.locked?'default':'text')+';">'
-        + '<div class="sge-txt" '+(sel&&!i.locked?'contenteditable="true"':'')+' data-ph="'+partnerEsc(i.label||'')+'" style="outline:none;min-height:1em;'+(sel&&!i.locked?'background:#EFF6FF;':'')+'">'+partnerEsc(i.text||'')+'</div>'
+        + '<div class="sge-txt" '+(sel&&!i.locked?'contenteditable="true"':'')+(i.kind==='number'?' inputmode="decimal"':'')+' data-ph="'+partnerEsc(i.label||'')+'" style="outline:none;min-height:1em;'+(sel&&!i.locked?'background:#EFF6FF;':'')+'">'+partnerEsc(i.text||'')+'</div>'
         + (emptyField && !sel ? '<span style="position:absolute;left:2px;top:0;color:#B45309;font:'+Math.max(7,(i.fs||10)*sc*0.85)+'px -apple-system,sans-serif;opacity:.75;pointer-events:none;white-space:nowrap;overflow:hidden;max-width:100%;">'+partnerEsc(i.label||'Type here')+'</span>' : '')
         + handle+'</div>';
     } else if (i.kind==='strike') {
       html+='<div class="'+cls+'" data-id="'+i.id+'"'+tip+' style="position:absolute;'+pos+ring+'cursor:'+(i.locked?'default':'move')+';"><div style="position:absolute;left:0;right:0;top:50%;border-top:1.6px solid #000;"></div>'+handle+'</div>';
     } else if (i.kind==='check') {
       html+='<div class="'+cls+'" data-id="'+i.id+'"'+tip+' title="'+partnerEsc(i.label||'Checkbox')+'" style="position:absolute;'+pos+ring+(i.off?'outline:1px dashed #7C3AED;background:#F5F3FF88;':'')+'display:flex;align-items:center;justify-content:center;font:'+Math.max(8, i.h*SGE.dims[n].h*sc*0.95)+'px Helvetica,Arial,sans-serif;color:#000;cursor:'+(i.locked?'default':'pointer')+';">'+(i.off?'':'X')+'</div>';
+    } else if (i.kind==='radio') {
+      html+='<div class="'+cls+'" data-id="'+i.id+'"'+tip+' title="'+partnerEsc(i.label||'Choice')+'" style="position:absolute;'+pos+ring+(i.off&&!i.locked?'outline:1px dashed #7C3AED;background:#F5F3FF88;':'')+'border-radius:50%;display:flex;align-items:center;justify-content:center;cursor:'+(i.locked?'default':'pointer')+';">'
+        + (i.off?'':'<span style="width:55%;height:55%;border-radius:50%;background:#000;pointer-events:none;"></span>')+'</div>';
     } else if (i.signedAt) {
       var inner = i.kind==='date' ? '<span style="font:'+((i.fs||10)*sc)+'px Helvetica,Arial,sans-serif;color:#000;">'+partnerEsc(i.text||'')+'</span>' : (_sgeSigImg(i) ? '<img src="'+partnerEsc(_sgeSigImg(i))+'" style="max-width:100%;max-height:100%;object-fit:contain;" alt="">' : '');
       html+='<div class="'+cls+'" data-id="'+i.id+'" title="Signed '+_sgDate(i.signedAt)+'" style="position:absolute;'+pos+ring+'display:flex;align-items:center;justify-content:'+(i.kind==='date'?'flex-start':'center')+';">'+inner+'</div>';
-      if (i.kind!=='date' && window.NTSign) html+='<div style="position:absolute;left:'+(i.x*100)+'%;top:'+((i.y+i.h)*100)+'%;font:'+Math.max(5,(i.kind==='init'?4.2:5)*sc)+'px Helvetica,Arial,sans-serif;color:#264190;white-space:nowrap;pointer-events:none;">'+partnerEsc(NTSign.stamp(i.signedAt, i.kind==='init'))+'</div>';
+      if (i.kind!=='date' && window.NTSign) html+='<div style="position:absolute;left:'+(i.x*100)+'%;top:'+((i.y+i.h)*100)+'%;font:'+Math.max(5,(i.kind==='init'?4.2:5)*sc)+'px Helvetica,Arial,sans-serif;color:#264190;white-space:nowrap;pointer-events:none;">'+partnerEsc(NTSign.stamp(i.signedAt, i.kind==='init', i.stamp))+'</div>';
     } else {
       var col=_sgColor(i.role), lbl=i.kind==='sig'?'Sign':(i.kind==='init'?'Initial':'Date');
-      var wpx=i.w*SGE.dims[n].w*sc, short=String(i.role).replace(/'s Agent$/,'A').replace(/^(\w)\w* (\d+)$/,'$1$2').replace(/^(\w)\w*$/,'$1');
-      var text = wpx<110 ? short+(i.kind==='init'?'':' \u00b7 '+lbl) : i.role+' \u00b7 '+lbl;
+      var wpx=i.w*SGE.dims[n].w*sc, short=_sgShort(i.role);
+      var text = (wpx<110 ? short+(i.kind==='init'?'':' \u00b7 '+lbl) : i.role+' \u00b7 '+lbl) + (wpx>=110 && i.stamp==='d'?' (date only)':(wpx>=110 && i.stamp==='t'?' (time only)':''));
       html+='<div class="'+cls+'" data-id="'+i.id+'"'+tip+' title="'+partnerEsc(i.role+' \u00b7 '+lbl)+'" style="position:absolute;'+pos+ring+'border:1.5px '+(i.auto?'solid':'dashed')+' '+col+';background:'+col+'1A;border-radius:3px;display:flex;align-items:center;justify-content:center;overflow:hidden;cursor:'+(i.auto?'default':'move')+';">'
         + '<span style="font:700 '+Math.max(7, Math.min(11, i.h*SGE.dims[n].h*sc*0.45))+'px -apple-system,sans-serif;color:'+col+';white-space:nowrap;pointer-events:none;">'+partnerEsc(text)+'</span>'+handle+'</div>';
     }
-    if (sel) html += _sgePop(i);
   });
   lay.innerHTML=html;
-  var rs=lay.querySelector('.sge-pop select'); if (rs) rs.onchange=function(){ sgeRole(rs.value); };
   var ed=lay.querySelector('[contenteditable="true"]');
   if (ed) {
-    ed.oninput=function(){ var it=_sgeSel(); if (!it) return; it.text=ed.innerText.replace(/\n+$/,''); SGE.dirty=true; var dm=SGE.dims[it.page]; var lines=Math.max(1, (it.text.match(/\n/g)||[]).length+1); it.h=Math.max(it.h, Math.min(0.5, lines*(it.fs||10)*1.25/dm.h)); };
-    ed.onblur=function(){ var it=_sgeSel(); if (it && it.kind==='text' && !it.field && !String(it.text||'').trim()) { SGE.items=SGE.items.filter(function(x){ return x.id!==it.id; }); SGE.sel=null; _sgeDraw(n); _sgeToolbar(); } };
+    ed.oninput=function(){ var it=_sgeSel(); if (!it) return; var t=ed.innerText.replace(/\n+$/,''); if (it.kind==='number') t=t.replace(/\n/g,' ');
+      it.text=t; SGE.dirty=true; var dm=SGE.dims[it.page]; var lines=Math.max(1, (it.text.match(/\n/g)||[]).length+1); it.h=Math.max(it.h, Math.min(0.5, lines*(it.fs||10)*1.25/dm.h)); };
+    ed.onblur=function(){ var it=_sgeSel(); if (it && (it.kind==='text'||it.kind==='number') && !it.field && !it.role && !String(it.text||'').trim()) { SGE.items=SGE.items.filter(function(x){ return x.id!==it.id; }); SGE.sel=null; _sgeDraw(n); _sgeToolbar(); } };
     if (SGE._focus) { SGE._focus=false; ed.focus(); try { var r=document.createRange(); r.selectNodeContents(ed); r.collapse(false); var s=window.getSelection(); s.removeAllRanges(); s.addRange(r); } catch(_){} }
   }
 }
@@ -37330,7 +37538,7 @@ function _sgePop(i){
 // Refill every autofill box from the deal as it is now. Boxes someone already signed over stay.
 function sgeAutofill(){
   var deal=(_deals||[]).find(function(d){ return d.id===SGE.dealId; })||{}, pf=dtResolvePrefills(deal), n=0;
-  SGE.items.forEach(function(i){ if (i.bind && i.kind==='text' && !i.locked && pf[i.bind] && pf[i.bind]!==i.text) { i.text=pf[i.bind]; n++; } });
+  SGE.items.forEach(function(i){ if (i.bind && i.kind==='text' && !i.locked && !i.role && pf[i.bind] && pf[i.bind]!==i.text) { i.text=pf[i.bind]; n++; } });
   if (n) { SGE.dirty=true; _sgeDrawAll(); }
   if (typeof showToast==='function') showToast(n ? n+' box'+(n===1?'':'es')+' filled from the deal. Save to keep them.' : 'Everything already matches the deal.');
 }
@@ -37347,12 +37555,30 @@ window.sgeDup = sgeDup;
 function _sgeNewItem(tool, n, fx, fy){
   var dm=SGE.dims[n], id='e'+Date.now().toString(36)+Math.floor(Math.random()*1e4);
   var hpt=function(pt){ return pt/dm.h; }, wpt=function(pt){ return pt/dm.w; }, it=null;
-  if (tool==='text') it={ id:id, kind:'text', page:n, x:fx, y:fy-hpt(6), w:Math.min(0.42, 1-fx), h:hpt(12.5), fs:10, text:'' };
+  var deal=(_deals||[]).find(function(d){ return d.id===SGE.dealId; })||{};
+  var who=SGE.owner && SGE.owner!=='me' ? SGE.owner : '', signRole=who || _ptMySide(deal);
+  if (tool==='text') it={ id:id, kind:'text', page:n, x:fx, y:fy-hpt(6), w:Math.min(who?0.3:0.42, 1-fx), h:hpt(12.5), fs:10, text:'' };
+  else if (tool==='number') it={ id:id, kind:'number', page:n, x:fx, y:fy-hpt(6), w:wpt(70), h:hpt(12.5), fs:10, text:'' };
+  else if (tool==='fdate') it={ id:id, kind:'text', fmt:'date', page:n, x:fx, y:fy-hpt(6), w:wpt(72), h:hpt(12.5), fs:10, text:'', field:!who, label:who?'Date':'MM/DD/YYYY' };
   else if (tool==='check') it={ id:id, kind:'check', page:n, x:fx-wpt(5), y:fy-hpt(5), w:wpt(10), h:hpt(10) };
-  else if (tool==='sig') it={ id:id, kind:'sig', page:n, x:fx-wpt(4), y:fy-hpt(22), w:wpt(150), h:hpt(26), role:SGE.role };
-  else if (tool==='init') it={ id:id, kind:'init', page:n, x:fx-wpt(4), y:fy-hpt(20), w:wpt(44), h:hpt(22), role:SGE.role };
-  else if (tool==='date') it={ id:id, kind:'date', page:n, x:fx-wpt(2), y:fy-hpt(12), w:wpt(80), h:hpt(14), role:SGE.role, fs:10 };
+  else if (tool==='radio') {
+    if (!SGE.group) SGE.group='g'+Date.now().toString(36);
+    it={ id:id, kind:'radio', page:n, x:fx-wpt(5), y:fy-hpt(5), w:wpt(10), h:hpt(10), group:SGE.group, off:true };
+  }
+  else if (tool==='sig') it={ id:id, kind:'sig', page:n, x:fx-wpt(4), y:fy-hpt(22), w:wpt(150), h:hpt(26), role:signRole };
+  else if (tool==='init') it={ id:id, kind:'init', page:n, x:fx-wpt(4), y:fy-hpt(20), w:wpt(44), h:hpt(22), role:signRole };
+  else if (tool==='date') it={ id:id, kind:'date', page:n, x:fx-wpt(2), y:fy-hpt(12), w:wpt(80), h:hpt(14), role:signRole, fs:10 };
+  else if (tool==='name') it={ id:id, kind:'name', page:n, x:fx-wpt(2), y:fy-hpt(12), w:wpt(140), h:hpt(14), role:signRole, fs:10 };
+  else if (tool==='email') it={ id:id, kind:'email', page:n, x:fx-wpt(2), y:fy-hpt(12), w:wpt(170), h:hpt(14), role:signRole, fs:10 };
+  else if (tool==='bind') {
+    var pf=dtResolvePrefills(deal);
+    it={ id:id, kind:'text', page:n, x:fx, y:fy-hpt(6), w:Math.min(0.36, 1-fx), h:hpt(12.5), fs:10, text:String(pf[SGE.bindKey]||''), bind:SGE.bindKey, field:true, label:SGE.bindLabel||'' };
+  }
   if (!it) return null;
+  // A fill-in box for a signer: they fill it in while signing. Required unless it's a checkbox.
+  if (who && (it.kind==='text' || it.kind==='number' || it.kind==='check' || it.kind==='radio') && tool!=='bind') {
+    it.role=who; it.required = it.kind!=='check'; if (it.kind==='check') it.off=true;
+  }
   it.x=Math.max(0, Math.min(1-it.w, it.x)); it.y=Math.max(0, Math.min(1-it.h, it.y));
   return it;
 }
@@ -37372,12 +37598,11 @@ function _sgeWire(){
       SGE.sel=it.id;
       if (!it.locked && !it.auto && !it.signedAt) {
         SGE.drag={ id:it.id, mode:e.target.classList.contains('sge-rz')?'resize':'move', sx:e.clientX, sy:e.clientY, ox:it.x, oy:it.y, ow:it.w, oh:it.h, rw:rect.width, rh:rect.height, moved:false, was:was };
-        if (it.kind==='text') SGE._focus=true;                              // tap a text box and type
+        if ((it.kind==='text' || it.kind==='number') && !it.role) SGE._focus=true;   // tap your text box and type
       }
-      if (SGE.role && _sgIsSigner(it)) SGE.role=it.role;
       _sgeDraw(n); _sgeToolbar(); e.preventDefault(); return;
     }
-    if (SGE.tool==='select') { if (SGE.sel) { SGE.sel=null; _sgeDrawAll(); _sgeToolbar(); } return; }
+    if (!SGE.tool) { if (SGE.sel) { SGE.sel=null; _sgeDrawAll(); _sgeToolbar(); } return; }
     if (SGE.tool==='strike') {
       var id='e'+Date.now().toString(36)+Math.floor(Math.random()*1e4), dm=SGE.dims[n];
       SGE.items.push({ id:id, kind:'strike', page:n, x:fx, y:fy-5/dm.h, w:2/dm.w, h:10/dm.h });
@@ -37409,7 +37634,7 @@ function _sgeWire(){
     var p=SGE.pend; SGE.pend=null;
     if (p) {
       var it=_sgeNewItem(SGE.tool, p.n, p.fx, p.fy);
-      if (it) { SGE.items.push(it); SGE.sel=it.id; SGE.dirty=true; if (it.kind==='text') SGE._focus=true; _sgeDraw(p.n); _sgeToolbar(); }
+      if (it) { SGE.items.push(it); SGE.sel=it.id; SGE.dirty=true; if ((it.kind==='text'||it.kind==='number') && !it.role && !it.bind) SGE._focus=true; _sgeDraw(p.n); _sgeToolbar(); }
       return;
     }
     var dg=SGE.drag; if (!dg) return;
@@ -37419,8 +37644,12 @@ function _sgeWire(){
       if (cur && cur.w < 0.01) { SGE.items=SGE.items.filter(function(i){ return i.id!==cur.id; }); SGE.sel=null; }
       if (cur) _sgeDraw(cur.page); _sgeToolbar(); return;
     }
-    // A tap on a checkbox ticks or unticks it.
-    if (cur && !dg.moved && cur.kind==='check') { cur.off=!cur.off; SGE.dirty=true; _sgeDraw(cur.page); }
+    // A tap on your own checkbox ticks or unticks it; on your own choice, picks it (one per group).
+    if (cur && !dg.moved && !cur.role && cur.kind==='check') { cur.off=!cur.off; SGE.dirty=true; _sgeDraw(cur.page); }
+    if (cur && !dg.moved && !cur.role && cur.kind==='radio') {
+      var pick=cur.off; SGE.items.forEach(function(x){ if (x.kind==='radio' && x.group===cur.group && !x.role && !x.locked) x.off=true; });
+      cur.off=!pick; SGE.group=cur.group; SGE.dirty=true; _sgeDrawAll();
+    }
   });
   document.addEventListener('keydown', function(e){
     if (!SGE || !document.getElementById('sg-ed')) return;
@@ -37431,7 +37660,8 @@ function _sgeWire(){
     if ((e.ctrlKey||e.metaKey) && (e.key==='s'||e.key==='S')) { sgeSave(); e.preventDefault(); return; }
     if (e.ctrlKey||e.metaKey||e.altKey) return;
     if (e.key==='Delete' || e.key==='Backspace') { sgeDelete(); e.preventDefault(); return; }
-    var map={ v:'select', s:'sig', i:'init', d:'date', t:'text', x:'check', k:'strike' }, t=map[String(e.key).toLowerCase()];
+    var map={ v:'select', s:'sig', i:'init', d:'date', t:'text', n:'number', x:'check', r:'radio', k:'strike' }, t=map[String(e.key).toLowerCase()];
+    if (t && t!=='select' && SGE.tool===t) return;   // the key for the tool that's on keeps it on
     if (t) { sgeTool(t); e.preventDefault(); }
   });
 }
@@ -37532,7 +37762,7 @@ async function sgeSave(quiet){
   try {
     var before=SGE.items.filter(function(i){ return i.auto; }).length;
     var j=await _sgApi('save', { id:SGE.id, name:(document.getElementById('sge-name')||{}).value||SGE.doc.name, by:_sgMe(),
-      items:SGE.items.filter(function(i){ return i.kind!=='text' || String(i.text||'').trim(); }) });
+      items:SGE.items.filter(function(i){ return (i.kind!=='text' && i.kind!=='number') || i.role || i.field || String(i.text||'').trim(); }) });
     SGE.doc=j.doc; SGE.items=JSON.parse(JSON.stringify(j.doc.items||[])); SGE.dirty=false; SGE.sel=null;
     var after=SGE.items.filter(function(i){ return i.auto; }).length;
     _sgeDrawAll(); _sgeToolbar();
@@ -37572,7 +37802,7 @@ async function sgSendModal(id, dealId, doc, inPerson){
   var deal=(_deals||[]).find(function(d){ return d.id===dealId; })||{};
   var roster=_ptRoster(deal), roles=[];
   (doc.items||[]).forEach(function(i){ if (_sgIsSigner(i) && roles.indexOf(i.role)===-1) roles.push(i.role); });
-  if (!roles.length) { alert('Add at least one Signature, Initials or Date signed box first. Open the document and use the toolbar.'); return; }
+  if (!roles.length) { alert('Add at least one box for someone to sign or fill in first. Open the document, pick who it\u2019s for, then a tool.'); return; }
   var rows=roles.map(function(role, k){
     var s=(doc.signers||[]).find(function(x){ return x.role===role; }), r=roster.find(function(x){ return x.role===role; })||{};
     var name=(s&&s.name)||r.name||'', email=(s&&s.email)||r.email||'', col=_sgColor(role);
@@ -37699,20 +37929,43 @@ async function sgSeal(dealId, id){
     await _sgApi('sealed', { id:id, fingerprint:d.fingerprint, pdf:_sgB64(r.bytes) });
     var deal=(_deals||[]).find(function(x){ return x.id===dealId; });
     if (deal) {
-      var safe=String(d.name||'document').replace(/[^a-zA-Z0-9.]/g,'_');
-      var path='deals/'+dealId+'/docs/'+Date.now()+'_'+safe+'_signed.pdf';
-      var snap=await fb.uploadBytes(fb.storageRef(fb.storage, path), new Blob([r.bytes], { type:'application/pdf' }));
-      var url=await fb.getDownloadURL(snap.ref);
+      // Forms opened together go back into the deal's files as separate forms, each with the certificate.
+      var files=await _sgSplitParts(d, r.bytes);
       deal.documents=(deal.documents||[]).filter(function(x){ return x.signDocId!==id; });
-      deal.documents.push({ name:d.name+' (signed).pdf', url:url, path:path, uploadedAt:Date.now(), signDocId:id });
+      var ticks=[];
+      for (var f=0; f<files.length; f++){
+        var safe=String(files[f].name||'document').replace(/[^a-zA-Z0-9.]/g,'_');
+        var path='deals/'+dealId+'/docs/'+Date.now()+'_'+f+'_'+safe+'_signed.pdf';
+        var snap=await fb.uploadBytes(fb.storageRef(fb.storage, path), new Blob([files[f].bytes], { type:'application/pdf' }));
+        var url=await fb.getDownloadURL(snap.ref);
+        deal.documents.push({ name:files[f].name+' (signed).pdf', url:url, path:path, uploadedAt:Date.now(), signDocId:id });
+      }
       await fb.updateDoc(_dealDoc(dealId), { documents: deal.documents });
-      var ticked=_sgTick(deal, d.name);
-      try { logDealComm(dealId, 'doc', d.name+' signed by everyone'+(ticked?' \u00b7 checked off "'+ticked+'"':'')); } catch(_){}
+      files.forEach(function(x){ var t=_sgTick(deal, x.name); if (t) ticks.push(t); });
+      try { logDealComm(dealId, 'doc', d.name+' signed by everyone'+(ticks.length?' \u00b7 checked off "'+ticks.join('", "')+'"':'')); } catch(_){}
       filterDeals(_activeFilter);
     }
     sgLoadList(dealId, true);
   } catch(e){ console.log('sgSeal:', e.message); }
   finally { setTimeout(function(){ _sg.sealing[id]=false; }, 30000); }
+}
+// One file per form for a document made with Open all; each keeps the signing certificate pages.
+async function _sgSplitParts(d, bytes){
+  var parts=Array.isArray(d.parts) ? d.parts : [];
+  if (parts.length<2) return [{ name:d.name, bytes:bytes }];
+  var P=window.PDFLib, src=await P.PDFDocument.load(bytes, { ignoreEncryption:true });
+  var total=src.getPageCount(), body=(d.pages||[]).length || total, cert=[];
+  for (var c=body; c<total; c++) cert.push(c);
+  var out=[];
+  for (var k=0;k<parts.length;k++){
+    var p=parts[k], idx=[];
+    for (var n=p.from; n<=p.to && n<=body && n<=total; n++) idx.push(n-1);
+    if (!idx.length) continue;
+    var doc=await P.PDFDocument.create();
+    (await doc.copyPages(src, idx.concat(cert))).forEach(function(pg){ doc.addPage(pg); });
+    out.push({ name:p.name, bytes:await doc.save() });
+  }
+  return out.length ? out : [{ name:d.name, bytes:bytes }];
 }
 function _sgTick(deal, name){
   var list=deal._mergedChecklist || deal.checklist || [];
