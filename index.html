@@ -2219,6 +2219,7 @@ setTimeout(function(){
 <div id="dt-builder" style="display:none;position:fixed;inset:0;z-index:9999;background:var(--bg,#fff);flex-direction:column;">
   <div style="display:flex;align-items:center;gap:10px;padding:calc(10px + env(safe-area-inset-top,0px)) 16px 10px;border-bottom:1px solid var(--border);background:var(--card,#fff);flex-wrap:wrap;">
     <input id="dt-name" placeholder="Template name (e.g. Inspection Contingency Amendment)" style="flex:1;min-width:200px;max-width:420px;padding:8px 10px;border:1px solid var(--border);border-radius:8px;font-size:14px;"/>
+    <button class="btn btn-sm" id="dt-aiclear" onclick="dtAiClearAll()" title="The softly highlighted boxes are the ones your AI set up. Clicking one clears its highlight; this clears them all." style="display:none;background:#F5F3FF;color:#5B21B6;border-color:#DDD6FE;">✓ Clear AI highlights</button>
     <button class="btn btn-sm" id="dt-ai-btn" onclick="dtAskAi()" title="NestTrack finds every spot on the form; your connected AI keeps the real fields, labels them and says who fills them. Then you review." style="background:#7C3AED;color:#fff;border-color:#7C3AED;"><span data-ai="✨ Set up with {AI}" data-ai-key="doclabels">✨ Set up with AI</span></button>
     <span id="dt-pagenav" style="display:flex;align-items:center;gap:8px;font-size:13px;color:var(--text3);"></span>
     <div style="flex:1;"></div>
@@ -6808,9 +6809,11 @@ async function dtEditTemplate(id){
   if(!tp){ return; }
   if(!window.pdfjsLib){ alert('PDF engine still loading — give it a second and try again.'); return; }
   try{
+    // The list can be older than the template (the agent's AI may have just set it up): read it fresh.
+    try { var fs=await fb.getDoc(dtDoc(id)); if(fs.exists()){ var fd=fs.data(); tp.boxes=fd.boxes||[]; tp.aiLabeledAt=fd.aiLabeledAt||0; if(fd.pdfUrl) tp.pdfUrl=fd.pdfUrl; } } catch(_){}
     var resp=await fetch(tp.pdfUrl);
     var ab=await resp.arrayBuffer();
-    dtState={ id:tp.id, name:tp.name||'', pdfBytes:new Uint8Array(ab), pdf:null, numPages:tp.numPages||1, curPage:1, pageSizes:[], boxes:JSON.parse(JSON.stringify(tp.boxes||[])), stages:(tp.stages||[]).slice(), trailStages:(tp.trailStages||[]).slice(), sellerStages:(tp.sellerStages||[]).slice(), selId:null, drag:null, dirtyPdf:false, pdfPath:tp.pdfPath, pdfUrl:tp.pdfUrl };
+    dtState={ id:tp.id, name:tp.name||'', pdfBytes:new Uint8Array(ab), pdf:null, numPages:tp.numPages||1, curPage:1, pageSizes:[], boxes:JSON.parse(JSON.stringify(tp.boxes||[])), stages:(tp.stages||[]).slice(), trailStages:(tp.trailStages||[]).slice(), sellerStages:(tp.sellerStages||[]).slice(), selId:null, drag:null, dirtyPdf:false, pdfPath:tp.pdfPath, pdfUrl:tp.pdfUrl, aiAskedAt:Number(tp.aiLabeledAt)||Date.now() };
     document.getElementById('dt-name').value=tp.name||'';
     dtOpenBuilder();
   }catch(e){ alert('Could not open template: '+e.message); }
@@ -6822,6 +6825,8 @@ async function dtOpenBuilder(){
   document.getElementById('dt-config').style.display='none';
   dtRenderPalette();
   dtWireDragOnce();
+  // Watch for the agent's AI setting the template up, even if they went to their AI on their own.
+  if(dtState.id) dtAiWatch();
   try{
     var task=pdfjsLib.getDocument({data:dtState.pdfBytes.slice()});
     dtState.pdf=await task.promise;
@@ -7306,17 +7311,17 @@ function dtRenderBoxes(){
     d.dataset.id=b.id;
     d.style.cssText='position:absolute;left:'+(b.x*100)+'%;top:'+(b.y*100)+'%;width:'+(b.w*100)+'%;height:'+(b.h*100)+'%;'
       +'border:2px solid '+col+';background:'+col+'1f;border-radius:'+(b.type==='check'?'2px':'3px')+';cursor:move;box-sizing:border-box;'
-      +(dtState.selId===b.id?'outline:2px solid #1D9E75;outline-offset:1px;z-index:5;':(b.aiSet?'outline:2px dashed #7C3AED;outline-offset:2px;':''));
+      +(dtState.selId===b.id?'outline:2px solid #1D9E75;outline-offset:1px;z-index:5;':(b.aiSet?'box-shadow:0 0 0 3px #C4B5FD99;':''));
     d.title=(b.ctx?'On the form: '+b.ctx:'');
     if(b.type==='check') d.title=dtBoxLabel(b)+(b.ctx?'\nOn the form: '+b.ctx:'');
     // Checkboxes sit close together, so their label shows only when selected (hover shows it too).
     d.innerHTML=(b.type==='check' && dtState.selId!==b.id ? '' : '<span style="position:absolute;top:-15px;left:0;white-space:nowrap;font-size:9px;font-weight:700;color:'+col+';background:#fff;padding:0 3px;border-radius:3px;pointer-events:none;max-width:320px;overflow:hidden;text-overflow:ellipsis;">'+escapeHtml(dtBoxLabel(b))+'</span>')
       +(need?'<span style="position:absolute;bottom:-14px;left:0;white-space:nowrap;font-size:8.5px;font-weight:700;color:#92400E;background:#FDE68A;padding:0 4px;border-radius:3px;pointer-events:none;">needs a label</span>':'')
-      +(b.aiSet&&dtState.selId!==b.id?'<span style="position:absolute;bottom:-14px;right:0;white-space:nowrap;font-size:8.5px;font-weight:700;color:#fff;background:#7C3AED;padding:0 4px;border-radius:3px;pointer-events:none;">AI \u00b7 check</span>':'')
       +(b.type==='check'?'<span style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-weight:700;color:'+col+';font-size:11px;pointer-events:none;">✓</span>':'')
       +(b.type==='check' && dtState.selId!==b.id ? '' : '<span class="dt-rz" style="position:absolute;right:-'+(b.type==='check'?4:6)+'px;bottom:-'+(b.type==='check'?4:6)+'px;width:'+(b.type==='check'?8:13)+'px;height:'+(b.type==='check'?8:13)+'px;background:'+col+';border:2px solid #fff;border-radius:50%;cursor:nwse-resize;"></span>');
     layer.appendChild(d);
   });
+  dtAiCount();
 }
 
 function dtWireDragOnce(){
@@ -7335,6 +7340,7 @@ function dtWireDragOnce(){
     }
     var b=dtFindBox(boxEl.dataset.id); if(!b) return;
     dtState.selId=b.id;
+    if(b.aiSet){ delete b.aiSet; dtAiCount(); }   // clicking an AI box means it's been looked at
     if(e.target.classList.contains('dt-rz')){
       dtState.drag={ id:b.id, mode:'resize', sx:e.clientX, sy:e.clientY, ow:b.w, oh:b.h, rw:rect.width, rh:rect.height };
     } else {
@@ -7525,6 +7531,13 @@ async function dtAskAi(){
   finally { if(btn){ btn.disabled=false; btn.innerHTML=old; } }
 }
 window.dtAskAi=dtAskAi;
+// Boxes the AI set up glow softly until they've been looked at; this keeps the "Clear" button's count right.
+function dtAiCount(){
+  var n=(dtState.boxes||[]).filter(function(b){ return b.aiSet; }).length, el=document.getElementById('dt-aiclear');
+  if(el){ el.style.display=n?'':'none'; el.textContent='\u2713 Clear AI highlights ('+n+')'; }
+}
+function dtAiClearAll(){ (dtState.boxes||[]).forEach(function(b){ delete b.aiSet; }); dtRenderBoxes(); dtAiCount(); }
+window.dtAiClearAll=dtAiClearAll;
 // When the agent comes back from their AI, offer the AI's labels.
 function dtAiWatch(){
   if(window._dtAiWired) return; window._dtAiWired=true;
@@ -7539,9 +7552,9 @@ function dtAiWatch(){
       var bar=document.getElementById('dt-aibar');
       if(!bar){ bar=document.createElement('div'); bar.id='dt-aibar'; bd.insertBefore(bar, bd.children[1]); }
       bar.style.cssText='padding:9px 14px;background:#F5F3FF;border-bottom:1px solid #DDD6FE;color:#5B21B6;font-size:13px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;';
-      bar.innerHTML='<b>\ud83e\udd16 Your AI set up '+n+' box'+(n===1?'':'es')+'.</b> Review the ones marked AI \u00b7 check, then Save.<span style="flex:1;"></span><button class="btn btn-sm btn-g" id="dt-aiload">Show them</button><button class="btn btn-sm" onclick="this.parentNode.remove()">Not now</button>';
+      bar.innerHTML='<b>\ud83e\udd16 Your AI set up '+n+' box'+(n===1?'':'es')+'.</b> They glow purple until you click them. Look them over, then Save.<span style="flex:1;"></span><button class="btn btn-sm btn-g" id="dt-aiload">Show them</button><button class="btn btn-sm" onclick="this.parentNode.remove()">Not now</button>';
       document.getElementById('dt-aiload').onclick=function(){ dtState.boxes=JSON.parse(JSON.stringify(d.boxes||[])); dtState.selId=null; bar.remove(); dtRenderBoxes(); dtRenderConfig(); dtRenderPalette();
-        if(typeof showToast==='function') showToast('Boxes the AI changed say \u201cAI \u00b7 check\u201d. Click one to change it, then Save.'); };
+        if(typeof showToast==='function') showToast('Boxes your AI set up glow purple. Click one to look at it (that clears its glow), or tap Clear AI highlights. Then Save.'); dtAiCount(); };
     } catch(e){}
   };
   window.addEventListener('focus', check);
@@ -9211,7 +9224,7 @@ var HELP_DEFAULTS = {
   smartplans:  { title:'How to use Smart Plans', body:'<strong>To use it:</strong> pick a contact or segment and apply a plan — NestTrack then fires the scheduled follow-ups (texts, emails, tasks) for you. <strong>Where it connects:</strong> it runs off your Clients and their status, so as people move through your pipeline the right touches keep going out in the background. Set it once; leads and past clients stop going cold.' },
   email:       { title:'How to use the Email Builder', body:'<strong>To use it:</strong> pick your contacts, choose or build a branded template, and send. <strong>Where it connects:</strong> emails go out from your own address (once your sending domain is set), and milestone emails auto-pull the real dates from the deal — you just review and approve. Everything stays on your brand.' },
   docs:        { title:'How to use Doc Generation', body:'<strong>To use it:</strong> pick a template, and NestTrack auto-fills it from the deal and client info you already have. You can also give clients a plain-English explainer of what each document means. <strong>Where it connects:</strong> filled docs feed the client timeline, so everyone can see what’s signed and what’s coming next.' },
-  doctemplates:{ title:'How to set up Doc Templates', body:'<strong>To use it (team leader):</strong> upload a blank PDF form once and place the fields it needs. Pick who it\u2019s for (Me, or Buyer 1, Seller 2\u2026 each in its own color), pick a tool (Checkbox, Date, Text, Signature, Initials, Date signed, or a deal fact like the address or closing date), then click each spot. The tool stays on until you click it again or press Esc. Boxes snap to the blank line and get a suggested label from the words around it; click the label and type to replace it. Quick fill shows only the label, so write it to make sense without the form (\u201cEarnest money deposit ($)\u201d, \u201cAppraisal contingency: IS contingent\u201d); boxes without one are marked \u201cneeds a label\u201d. To have it done for you (great for a property disclosure), tap <em>\u2728 Set up with AI</em> at the top: NestTrack finds every checkbox and blank line on every page, and your connected AI keeps the real fields, says what each one is and who fills it, and labels them. It shows you the count and labels in its chat before saving. Back in NestTrack, a purple bar loads them; review the boxes marked AI \u00b7 check, then Save. Pick the person (e.g. Seller 1) first if one person fills the whole form. Save sets as Packages (e.g. an Offer Package). <strong>Where it connects:</strong> once a template is mapped, every agent can generate filled docs from their deals in one tap — you map it once, the whole team benefits.' },
+  doctemplates:{ title:'How to set up Doc Templates', body:'<strong>To use it (team leader):</strong> upload a blank PDF form once and place the fields it needs. Pick who it\u2019s for (Me, or Buyer 1, Seller 2\u2026 each in its own color), pick a tool (Checkbox, Date, Text, Signature, Initials, Date signed, or a deal fact like the address or closing date), then click each spot. The tool stays on until you click it again or press Esc. Boxes snap to the blank line and get a suggested label from the words around it; click the label and type to replace it. Quick fill shows only the label, so write it to make sense without the form (\u201cEarnest money deposit ($)\u201d, \u201cAppraisal contingency: IS contingent\u201d); boxes without one are marked \u201cneeds a label\u201d. To have it done for you (great for a property disclosure), tap <em>\u2728 Set up with AI</em> at the top: NestTrack finds every checkbox and blank line on every page, and your connected AI keeps the real fields, says what each one is and who fills it, and labels them. It shows you the count and labels in its chat before saving. Back in NestTrack, a purple bar loads them; the boxes it set up glow purple until you click them (or tap Clear AI highlights); look them over, then Save. Pick the person (e.g. Seller 1) first if one person fills the whole form. Save sets as Packages (e.g. an Offer Package). <strong>Where it connects:</strong> once a template is mapped, every agent can generate filled docs from their deals in one tap — you map it once, the whole team benefits.' },
   netsheet:    { title:'How to use the Net Sheet', body:'<strong>To use it:</strong> enter the sale price and the seller’s costs, and it calculates their estimated take-home. <strong>Where it connects:</strong> use it live on listing appointments or when comparing offers — it’s a fast trust-builder when a seller asks “what do I actually walk away with?”' },
   marketing:   { title:'How to use Marketing', body:'<strong>To use it:</strong> this is your hub for staying in front of people — send branded emails, run Smart Plans, and generate marketing pieces. <strong>Where it connects:</strong> it pulls from your Clients list and their segments, so you can target the right group (past clients, sphere, leads) without building lists by hand.' },
   onboarding:  { title:'How to use Onboarding', body:'<strong>To use it:</strong> work through the checklist to set up your account — profile, integrations, branding. Team leaders can hit <em>Edit</em> to customize the steps and categories for their agents. <strong>Where it connects:</strong> your progress shows on the team’s accountability dashboard, so leaders can see who’s set up and who needs a nudge.' },
