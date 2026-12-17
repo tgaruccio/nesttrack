@@ -6670,6 +6670,7 @@ async function dtLoadLibrary(){
 // shared copies themselves (folder + folderName). Sharing to other teams goes through the worker.
 var DT_FOLDERS_START=[{id:'f_listing',name:'Listing & Seller'},{id:'f_buyer',name:'Buyer'},{id:'f_investor',name:'Investor'},{id:'f_lease',name:'Lease & Commercial'}];
 var _dtOpenFolder='';
+var _dtSel={};   // templates picked with the checkboxes
 function _dtCss(){
   if (document.getElementById('dt-css')) return;
   var st=document.createElement('style'); st.id='dt-css';
@@ -6685,7 +6686,8 @@ function _dtCss(){
     + '.dt-fd-m{position:absolute;top:2px;right:2px;width:22px;height:22px;border-radius:6px;border:none;background:transparent;color:var(--text3);cursor:pointer;font-size:13px;line-height:1;opacity:0}.dt-fd:hover .dt-fd-m,.dt-fd.on .dt-fd-m{opacity:1}'
     + '@media (hover:none){.dt-fd-m{opacity:1}}'
     + '.dt-badge{display:inline-flex;align-items:center;gap:3px;font-size:11px;font-weight:600;border-radius:999px;padding:1px 8px}'
-    + '.dt-tc{background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:12px 12px 10px;display:flex;flex-direction:column;gap:6px;min-width:0}'
+    + '.dt-tc{background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:12px 12px 10px;display:flex;flex-direction:column;gap:6px;min-width:0}.dt-tc.sel{border-color:var(--green-dk,#166534);box-shadow:0 0 0 1px var(--green-dk,#166534) inset}'
+    + '.dt-selbar{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:6px;flex-wrap:wrap;background:#0F3D3E;color:#fff;border-radius:10px;padding:8px 10px;margin:0 0 10px}.dt-selbar button{border:none;border-radius:7px;padding:6px 10px;font:600 12.5px -apple-system,sans-serif;cursor:pointer;background:rgba(255,255,255,.14);color:#fff}.dt-selbar button:hover{background:rgba(255,255,255,.24)}'
     + '.dt-tc-n{font-size:14px;font-weight:700;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.dt-tc-m{font-size:11.5px;color:var(--text3);display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center}';
   document.head.appendChild(st);
 }
@@ -6739,37 +6741,54 @@ function dtRenderLibrary(){
     }).join('') || '<div style="font-size:12px;color:var(--text3);padding:6px 0;">No folders. Tap + New Folder.</div>';
   }
   var nfd=document.getElementById('dts-n-fd'); if (nfd) nfd.textContent=folders.length?'('+folders.length+')':'';
-  // Templates (in the open folder, or all of them)
+  var of=folders.find(function(f){ return f.id===_dtOpenFolder; });
+  var fname={}; folders.forEach(function(f){ fname[f.id]=f.name; });
+  // An open folder opens right under the folders, showing what's in it.
+  var fo=document.getElementById('dt-fopen');
+  if (!fo && fdBox) { fo=document.createElement('div'); fo.id='dt-fopen'; fdBox.parentNode.insertBefore(fo, fdBox.nextSibling); }
+  if (fo) {
+    var inF = of ? all.filter(function(x){ return x.folder===of.id; }) : [];
+    fo.innerHTML = !of ? '' : '<div style="margin-top:10px;border:1px solid #FDE68A;background:#FFFBEB;border-radius:10px;padding:10px 12px 12px;">'
+      + '<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;"><span style="font-size:13px;font-weight:700;color:#92400E;">\ud83d\udcc2 '+escapeHtml(of.name)+'</span><span style="font-size:12px;color:#B45309;">'+inF.length+' template'+(inF.length===1?'':'s')+(of.shared?' \u00b7 shared by '+escapeHtml(of.shared):'')+'</span><span style="flex:1;"></span>'
+      + '<button onclick="dtOpenFolder(\''+of.id+'\')" style="background:none;border:none;color:#92400E;font-size:18px;cursor:pointer;line-height:1;padding:0 2px;" title="Close folder">\u00d7</button></div>'
+      + (inF.length ? '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px;">'+inF.map(_dtCard).join('')+'</div>'
+        : '<div style="font-size:12.5px;color:#92400E;padding:6px 0;">Nothing in here yet. On any template, tap \u22ef \u203a Move to folder.</div>')
+      + '</div>';
+  }
+  // Templates: always all of them.
   var grid=document.getElementById('dt-library'); if(!grid) return;
   var ntp=document.getElementById('dts-n-tp'); if (ntp) ntp.textContent=all.length?'('+all.length+')':'';
-  var filt=document.getElementById('dt-filter'), of=folders.find(function(f){ return f.id===_dtOpenFolder; });
-  if (filt) filt.innerHTML = of ? '<div style="display:flex;align-items:center;gap:8px;margin:0 0 10px;font-size:13px;"><span class="dt-badge" style="background:#FEF3C7;color:#92400E;font-size:12px;padding:3px 10px;">\ud83d\udcc1 '+escapeHtml(of.name)+'</span><button onclick="dtOpenFolder(\'\')" style="background:none;border:none;color:var(--text3);font-size:12px;cursor:pointer;text-decoration:underline;padding:0;">Show all templates</button></div>' : '';
-  var t=of ? all.filter(function(x){ return x.folder===of.id; }) : all;
+  Object.keys(_dtSel).forEach(function(k){ if (!all.some(function(t){ return t.id===k && !t.shared; })) delete _dtSel[k]; });
+  dtSelBar();
   if(!all.length){
     grid.innerHTML='<div style="grid-column:1/-1;color:var(--text3);font-size:13px;padding:30px;text-align:center;border:1px dashed var(--border);border-radius:10px;">No templates yet. Tap <b>+ New Template</b> to map your first form — start with a short one like an ROC or addendum.</div>';
     return;
   }
-  if(!t.length){ grid.innerHTML='<div style="grid-column:1/-1;color:var(--text3);font-size:13px;padding:18px;text-align:center;border:1px dashed var(--border);border-radius:10px;">Nothing in this folder yet. Use \u22ef \u203a Move to folder on a template.</div>'; return; }
-  var fname={}; folders.forEach(function(f){ fname[f.id]=f.name; });
-  grid.innerHTML=t.map(function(tp){
+  grid.innerHTML=all.map(_dtCard).join('');
+}
+function _dtCard(tp){
+  var fname={}; _dtFolders().forEach(function(f){ fname[f.id]=f.name; });
+  var of=null;
+  return (function(tp){
     var nf=(tp.boxes||[]).length, np=(tp.numPages||1);
     var who=(tp.sharedWith||[]).filter(function(e){ return (e.via||[]).length; }).length;
     var meta='<span>'+nf+' field'+(nf===1?'':'s')+' \u00b7 '+np+' page'+(np===1?'':'s')+'</span>'
       + (tp.folder && fname[tp.folder] && !of ? '<span>\ud83d\udcc1 '+escapeHtml(fname[tp.folder])+'</span>' : '')
       + (tp.shared ? '<span class="dt-badge" style="background:#DBEAFE;color:#1E40AF;">Shared by '+escapeHtml(tp.shared.fromName||'another agent')+' \u00b7 updates automatically</span>' : '')
       + (who ? '<span class="dt-badge" style="background:#EEF2FF;color:#3730A3;cursor:pointer;" onclick="dtShareModal(\'tpl\',\''+tp.id+'\')">\u2197 Shared with '+who+'</span>' : '');
-    return '<div class="dt-tc"><div class="dt-tc-n" title="'+escapeHtml(tp.name||'Untitled')+'">'+escapeHtml(tp.name||'Untitled')+'</div><div class="dt-tc-m">'+meta+'</div>'
+    var ck = tp.shared ? '' : '<input type="checkbox" class="dt-ck" data-id="'+tp.id+'"'+(_dtSel[tp.id]?' checked':'')+' onchange="dtSelToggle(\''+tp.id+'\',this.checked)" title="Select" style="width:16px;height:16px;margin:0;flex-shrink:0;cursor:pointer;accent-color:var(--green-dk,#166534);"/>';
+    return '<div class="dt-tc'+(_dtSel[tp.id]?' sel':'')+'"><div style="display:flex;align-items:center;gap:8px;min-width:0;">'+ck+'<div class="dt-tc-n" style="flex:1;min-width:0;" title="'+escapeHtml(tp.name||'Untitled')+'">'+escapeHtml(tp.name||'Untitled')+'</div></div><div class="dt-tc-m">'+meta+'</div>'
       + '<div style="display:flex;gap:6px;margin-top:2px;">'
       + (tp.shared ? '' : '<button class="btn btn-sm btn-g" onclick="dtEditTemplate(\''+tp.id+'\')">Edit</button>')
       + '<button class="btn btn-sm" style="background:var(--surface2);color:var(--text2);" onclick="dtTestFill(\''+tp.id+'\')">Test fill</button>'
       + '<span style="flex:1;"></span><button class="btn btn-sm" style="background:var(--surface2);color:var(--text2);padding:4px 10px;" onclick="dtTplMenu(\''+tp.id+'\',this)" title="More">\u22ef</button>'
       + '</div></div>';
-  }).join('');
+  })(tp);
 }
+// Tap a folder: it opens right under the folders. Tap it again (or ×) to close it.
 function dtOpenFolder(fid){
   _dtOpenFolder = (_dtOpenFolder===fid) ? '' : fid;
   dtRenderLibrary();
-  if (_dtOpenFolder) { dtSec('tp', true); var s=document.querySelector('.dts[data-sec="tp"]'); if (s) s.scrollIntoView({ behavior:'smooth', block:'start' }); }
 }
 // A small menu next to a button (reuses the signing menu's look).
 function _dtMenu(btn, items){
@@ -6793,13 +6812,18 @@ function dtTplMenu(id, btn){
     ['\u2197 Share', 'dtShareModal(\'tpl\',\''+id+'\')'], '-', ['\ud83d\uddd1 Delete', 'dtDeleteTemplate(\''+id+'\')', '#DC2626']]);
 }
 function dtFolderMenu(fid, btn){
-  _dtMenu(btn, [['\u270f\ufe0f Rename', 'dtFolderRename(\''+fid+'\')'], ['\u2197 Share', 'dtShareModal(\'folder\',\''+fid+'\')'], '-', ['\ud83d\uddd1 Delete folder', 'dtFolderDelete(\''+fid+'\')', '#DC2626']]);
+  _dtMenu(btn, [['\u2611\ufe0f Add or remove templates', 'dtFolderPick(\''+fid+'\')'], ['\u270f\ufe0f Rename', 'dtFolderRename(\''+fid+'\')'], ['\u2197 Share', 'dtShareModal(\'folder\',\''+fid+'\')'], '-', ['\ud83d\uddd1 Delete folder', 'dtFolderDelete(\''+fid+'\')', '#DC2626']]);
 }
 async function dtFolderNew(){
   var name=(prompt('Folder name')||'').trim(); if (!name) return;
   var list=_dtFolders().filter(function(f){ return f.mine; });
-  list.push({ id:'f_'+Date.now().toString(36), name:name.slice(0,60) });
-  try { await _dtSaveFolders(list); dtSec('fd', true); dtRenderLibrary(); } catch(e){ alert('Could not save the folder: '+e.message); }
+  var nf={ id:'f_'+Date.now().toString(36), name:name.slice(0,60) }; list.push(nf);
+  try { await _dtSaveFolders(list); dtSec('fd', true); dtRenderLibrary();
+    // Right away: pick what goes in it (the ones ticked below go straight in).
+    var picked=Object.keys(_dtSel);
+    if (picked.length) { await _dtSetFolder((window._dtTemplates||[]).filter(function(t){ return _dtSel[t.id]; }), nf.id); _dtSel={}; _dtOpenFolder=nf.id; dtRenderLibrary(); }
+    else if ((window._dtTemplates||[]).some(function(t){ return !t.shared; })) dtFolderPick(nf.id);
+  } catch(e){ alert('Could not save the folder: '+e.message); }
 }
 async function dtFolderRename(fid){
   var list=_dtFolders().filter(function(f){ return f.mine; }), f=list.find(function(x){ return x.id===fid; }); if (!f) return;
@@ -6820,45 +6844,124 @@ async function dtFolderDelete(fid){
     dtLoadLibrary();
   } catch(e){ alert('Could not delete it: '+e.message); }
 }
+// Move one template or several (from the checkboxes) into a folder.
 function dtMoveFolderModal(id){
-  var tp=(window._dtTemplates||[]).find(function(x){ return x.id===id; }); if (!tp) return;
+  var ids=Array.isArray(id) ? id : [id];
+  var list=(window._dtTemplates||[]).filter(function(x){ return ids.indexOf(x.id)!==-1 && !x.shared; }); if (!list.length) return;
+  var tp=list[0], same=list.every(function(x){ return (x.folder||'')===(tp.folder||''); });
   var mine=_dtFolders().filter(function(f){ return f.mine; });
-  var row=function(fid, label){ var on=(tp.folder||'')===fid; return '<button class="dtm-f" data-f="'+fid+'" style="display:flex;align-items:center;gap:8px;width:100%;text-align:left;background:'+(on?'#ECFDF5':'var(--surface)')+';border:1px solid '+(on?'#A7F3D0':'var(--border)')+';border-radius:8px;padding:8px 10px;margin-bottom:6px;cursor:pointer;font:600 13px -apple-system,sans-serif;color:var(--text);">'+label+(on?' <span style="margin-left:auto;color:var(--green-dk);">\u2713</span>':'')+'</button>'; };
-  var m=_sgModal('dt-movef', '\ud83d\udcc1 Move "'+escapeHtml(tp.name||'Untitled')+'"',
+  var row=function(fid, label){ var on=same && (tp.folder||'')===fid; return '<button class="dtm-f" data-f="'+fid+'" style="display:flex;align-items:center;gap:8px;width:100%;text-align:left;background:'+(on?'#ECFDF5':'var(--surface)')+';border:1px solid '+(on?'#A7F3D0':'var(--border)')+';border-radius:8px;padding:8px 10px;margin-bottom:6px;cursor:pointer;font:600 13px -apple-system,sans-serif;color:var(--text);">'+label+(on?' <span style="margin-left:auto;color:var(--green-dk);">\u2713</span>':'')+'</button>'; };
+  var m=_sgModal('dt-movef', '\ud83d\udcc1 Move '+(list.length===1 ? '"'+escapeHtml(tp.name||'Untitled')+'"' : list.length+' templates'),
     mine.map(function(f){ return row(f.id, '\ud83d\udcc1 '+escapeHtml(f.name)); }).join('') + row('', '<span style="color:var(--text3);">Not in a folder</span>')
+    + '<button class="btn btn-sm" id="dtm-new" style="background:var(--surface2);color:var(--text2);margin:2px 0 6px;">+ New folder</button>'
     + '<div id="dtm-err" style="color:#DC2626;font-size:12px;"></div>');
+  document.getElementById('dtm-new').onclick=async function(){
+    var name=(prompt('Folder name')||'').trim(); if (!name) return;
+    var fl=_dtFolders().filter(function(f){ return f.mine; }), nf={ id:'f_'+Date.now().toString(36), name:name.slice(0,60) };
+    try { await _dtSaveFolders(fl.concat([nf])); m.remove(); if (ids.length>1) _dtSel={}; await _dtSetFolder(list, nf.id); } catch(e){ document.getElementById('dtm-err').textContent=e.message; }
+  };
   m.querySelectorAll('.dtm-f').forEach(function(b){ b.onclick=async function(){
-    var to=b.dataset.f, from=tp.folder||''; if (to===from) { m.remove(); return; }
-    try {
-      await fb.updateDoc(dtDoc(id), { folder: to }); tp.folder=to; m.remove(); dtRenderLibrary();
-      // Folders shared with someone keep their copies in step.
-      var fl=_dtFolders();
-      [from, to].forEach(function(f){ if (f && _dtFolderWho(f).length) { var ff=fl.find(function(x){ return x.id===f; }); dtShareOp({ op:'sync', kind:'folder', id:f, name:ff?ff.name:'' }, true).then(function(){ dtLoadLibrary(); }); } });
-    } catch(e){ document.getElementById('dtm-err').textContent=e.message; }
+    try { if (ids.length>1) _dtSel={}; await _dtSetFolder(list, b.dataset.f); m.remove(); } catch(e){ document.getElementById('dtm-err').textContent=e.message; }
   }; });
 }
+// Put templates in a folder (or none). Folders shared with someone keep their copies in step.
+async function _dtSetFolder(list, to){
+  var touched={};
+  for (var i=0;i<list.length;i++){
+    var t=list[i], from=t.folder||''; if (from===to) continue;
+    await fb.updateDoc(dtDoc(t.id), { folder: to }); t.folder=to;
+    if (from) touched[from]=1; if (to) touched[to]=1;
+  }
+  dtRenderLibrary();
+  var fl=_dtFolders(), sync=Object.keys(touched).filter(function(f){ return _dtFolderWho(f).length; });
+  for (var k=0;k<sync.length;k++){ var ff=fl.find(function(x){ return x.id===sync[k]; }); await dtShareOp({ op:'sync', kind:'folder', id:sync[k], name:ff?ff.name:'' }, true); }
+  if (sync.length) dtLoadLibrary();
+}
+// A folder's templates, picked with checkboxes (for a new folder, or ⋯ › Add or remove templates).
+function dtFolderPick(fid){
+  var f=_dtFolders().find(function(x){ return x.id===fid; }); if (!f) return;
+  var own=(window._dtTemplates||[]).filter(function(t){ return !t.shared; });
+  if (!own.length) { alert('No templates yet. Make one first.'); return; }
+  var fname={}; _dtFolders().forEach(function(x){ fname[x.id]=x.name; });
+  var m=_sgModal('dt-fpick', '\ud83d\udcc1 What goes in "'+escapeHtml(f.name)+'"',
+    '<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;"><input id="dtfp-q" placeholder="Search" style="flex:1;padding:7px 9px;border:1px solid var(--border);border-radius:8px;font-size:13px;"/><button class="btn btn-sm" id="dtfp-all" style="background:var(--surface2);color:var(--text2);">Select all</button></div>'
+    + '<div style="max-height:52vh;overflow:auto;">'+own.map(function(t){ var on=t.folder===fid, other=t.folder && t.folder!==fid && fname[t.folder];
+      return '<label class="dtfp-r" data-q="'+escapeHtml((t.name||'').toLowerCase())+'" style="display:flex;align-items:center;gap:9px;padding:8px 10px;margin-bottom:6px;border:1px solid var(--border);border-radius:8px;cursor:pointer;font-size:13px;"><input type="checkbox" class="dtfp-ck" value="'+t.id+'"'+(on?' checked':'')+' style="width:16px;height:16px;"/><span style="flex:1;min-width:0;">\ud83d\udcc4 '+escapeHtml(t.name||'Untitled')+'</span>'+(other?'<span style="font-size:11px;color:var(--text3);">now in '+escapeHtml(fname[t.folder])+'</span>':'')+'</label>'; }).join('')+'</div>'
+    + '<div id="dtfp-err" style="color:#DC2626;font-size:12px;margin-top:4px;"></div><button class="btn btn-g" id="dtfp-go" style="width:100%;margin-top:8px;">Save</button>');
+  var q=document.getElementById('dtfp-q');
+  q.oninput=function(){ var v=q.value.trim().toLowerCase(); m.querySelectorAll('.dtfp-r').forEach(function(r){ r.style.display=!v||r.dataset.q.indexOf(v)!==-1?'':'none'; }); };
+  document.getElementById('dtfp-all').onclick=function(){ var vis=Array.prototype.filter.call(m.querySelectorAll('.dtfp-r'), function(r){ return r.style.display!=='none'; }), on=vis.some(function(r){ return !r.querySelector('input').checked; }); vis.forEach(function(r){ r.querySelector('input').checked=on; }); this.textContent=on?'Clear':'Select all'; };
+  document.getElementById('dtfp-go').onclick=async function(){
+    var b=this; b.disabled=true; b.textContent='Saving\u2026';
+    try {
+      var add=[], out=[];
+      m.querySelectorAll('.dtfp-ck').forEach(function(c){ var t=own.find(function(x){ return x.id===c.value; }); if (c.checked && t.folder!==fid) add.push(t); else if (!c.checked && t.folder===fid) out.push(t); });
+      if (add.length) await _dtSetFolder(add, fid);
+      if (out.length) await _dtSetFolder(out, '');
+      m.remove(); _dtOpenFolder=fid; dtRenderLibrary();
+    } catch(e){ document.getElementById('dtfp-err').textContent=e.message; b.disabled=false; b.textContent='Save'; }
+  };
+}
+// The checkboxes on the templates, and the bar that acts on the ones picked.
+function dtSelToggle(id, on){ if (on) _dtSel[id]=1; else delete _dtSel[id]; var c=document.querySelectorAll('.dt-ck[data-id="'+id+'"]'); c.forEach(function(x){ x.checked=on; var card=x.closest('.dt-tc'); if (card) card.classList.toggle('sel', on); }); dtSelBar(); }
+function dtSelAll(on){ (window._dtTemplates||[]).forEach(function(t){ if (t.shared) return; if (on) _dtSel[t.id]=1; else delete _dtSel[t.id]; }); dtRenderLibrary(); }
+function dtSelBar(){
+  var el=document.getElementById('dt-filter'); if (!el) return;
+  var ids=Object.keys(_dtSel), n=ids.length, own=(window._dtTemplates||[]).filter(function(t){ return !t.shared; }).length;
+  if (!n) { el.innerHTML = own>1 ? '<div style="font-size:12px;color:var(--text3);margin:-2px 0 8px;">Tick the boxes to move, package or share several at once. <button onclick="dtSelAll(true)" style="background:none;border:none;color:var(--green-dk,#166534);font-weight:600;cursor:pointer;padding:0;font-size:12px;">Select all</button></div>' : ''; return; }
+  el.innerHTML='<div class="dt-selbar"><b style="font-size:13px;margin-right:4px;">'+n+' selected</b>'
+    + '<button onclick="dtMoveFolderModal(Object.keys(_dtSel))">\ud83d\udcc1 Move to folder</button>'
+    + '<button onclick="dtAddToPkgModal(Object.keys(_dtSel))">\ud83d\udce6 Add to package</button>'
+    + '<button onclick="dtShareMany(Object.keys(_dtSel))">\u2197 Share</button>'
+    + '<span style="flex:1;"></span>'+(n<own?'<button onclick="dtSelAll(true)">Select all</button>':'')+'<button onclick="dtSelAll(false)">Clear</button></div>';
+}
+// Share several templates with one person at once.
+function dtShareMany(ids){
+  var list=(window._dtTemplates||[]).filter(function(t){ return ids.indexOf(t.id)!==-1 && !t.shared; }); if (!list.length) return;
+  if (list.length===1) return dtShareModal('tpl', list[0].id);
+  var m=_sgModal('dt-sharemany', '\u2197 Share '+list.length+' templates',
+    '<div style="font-size:12px;color:var(--text3);margin-bottom:8px;">'+list.map(function(t){ return escapeHtml(t.name||'Untitled'); }).join(', ')+'</div>'
+    + '<div style="font-size:12px;color:var(--text3);margin-bottom:10px;">For an agent on another team. Each one goes into their library and updates automatically when you save a change. To see or remove who has one, use Share on that template.</div>'
+    + '<div style="display:flex;gap:6px;"><input id="dtsm-email" type="email" placeholder="Their NestTrack email" style="flex:1;min-width:0;padding:8px 10px;border:1px solid var(--border);border-radius:8px;font-size:14px;"/><button class="btn btn-g" id="dtsm-go">Share</button></div>'
+    + '<div id="dtsm-err" style="color:#DC2626;font-size:12px;margin-top:6px;"></div>');
+  document.getElementById('dtsm-go').onclick=async function(){
+    var em=document.getElementById('dtsm-email').value.trim(), b=this, err=document.getElementById('dtsm-err');
+    if (!em) { err.textContent='Type their email.'; return; }
+    b.disabled=true; var name='';
+    try {
+      for (var i=0;i<list.length;i++){ b.textContent=(i+1)+' of '+list.length+'\u2026'; var j=await dtShareOp({ op:'share', kind:'tpl', id:list[i].id, email:em }); if (j&&j.to) name=j.to.name; }
+      m.remove(); _dtSel={}; if (typeof showToast==='function') showToast(list.length+' templates shared with '+(name||em)); dtLoadLibrary();
+    } catch(e){ err.textContent=e.message; b.disabled=false; b.textContent='Share'; }
+  };
+  document.getElementById('dtsm-email').onkeydown=function(e){ if (e.key==='Enter') document.getElementById('dtsm-go').click(); };
+}
+window.dtFolderPick=dtFolderPick; window.dtSelToggle=dtSelToggle; window.dtSelAll=dtSelAll; window.dtShareMany=dtShareMany;
 async function dtAddToPkgModal(id){
-  var tp=(window._dtTemplates||[]).find(function(x){ return x.id===id; }); if (!tp) return;
+  var sel=(Array.isArray(id) ? id : [id]).filter(function(x){ return (window._dtTemplates||[]).some(function(t){ return t.id===x; }); });
+  if (!sel.length) return;
+  var tp=(window._dtTemplates||[]).find(function(x){ return x.id===sel[0]; });
   var pk=(window._dtPackages||[]).filter(function(p){ return !p.shared; });
-  var m=_sgModal('dt-addpk', '\ud83d\udce6 Add "'+escapeHtml(tp.name||'Untitled')+'" to a package',
-    (pk.length ? pk.map(function(p){ var on=(p.templateIds||[]).indexOf(id)!==-1;
+  // A package is ticked when every picked form is already in it.
+  var inAll=function(p){ return sel.every(function(x){ return (p.templateIds||[]).indexOf(x)!==-1; }); };
+  var m=_sgModal('dt-addpk', '\ud83d\udce6 Add '+(sel.length===1 ? '"'+escapeHtml(tp.name||'Untitled')+'"' : sel.length+' templates')+' to a package',
+    (pk.length ? pk.map(function(p){ var on=inAll(p);
       return '<label style="display:flex;align-items:center;gap:9px;padding:8px 10px;margin-bottom:6px;border:1px solid var(--border);border-radius:8px;cursor:pointer;font-size:13px;"><input type="checkbox" class="dta-ck" value="'+p.id+'"'+(on?' checked':'')+' style="width:16px;height:16px;"/> \ud83d\udce6 '+escapeHtml(p.name||'Untitled')+'</label>'; }).join('')
       : '<div style="font-size:13px;color:var(--text3);margin-bottom:8px;">No packages yet.</div>')
-    + '<button class="btn btn-sm" id="dta-new" style="background:var(--surface2);color:var(--text2);margin:2px 0 10px;">+ New package with this form</button>'
+    + '<button class="btn btn-sm" id="dta-new" style="background:var(--surface2);color:var(--text2);margin:2px 0 10px;">+ New package with '+(sel.length===1?'this form':'these '+sel.length)+'</button>'
     + '<div id="dta-err" style="color:#DC2626;font-size:12px;"></div><button class="btn btn-g" id="dta-go" style="width:100%;">Save</button>');
-  document.getElementById('dta-new').onclick=function(){ m.remove(); dpNew(); window._dpDraft=[id]; dpRenderPicker(); };
+  document.getElementById('dta-new').onclick=function(){ m.remove(); dpNew(); window._dpDraft=sel.slice(); dpRenderPicker(); _dtSel={}; };
   document.getElementById('dta-go').onclick=async function(){
     var b=this; b.disabled=true; b.textContent='Saving\u2026';
     try {
       var cks=m.querySelectorAll('.dta-ck');
       for (var i=0;i<cks.length;i++){
-        var p=pk.find(function(x){ return x.id===cks[i].value; }), ids=(p.templateIds||[]).slice(), has=ids.indexOf(id)!==-1;
+        var p=pk.find(function(x){ return x.id===cks[i].value; }), ids=(p.templateIds||[]).slice(), has=inAll(p);
         if (cks[i].checked===has) continue;
-        ids = cks[i].checked ? ids.concat([id]) : ids.filter(function(x){ return x!==id; });
+        ids = cks[i].checked ? ids.concat(sel.filter(function(x){ return ids.indexOf(x)===-1; })) : ids.filter(function(x){ return sel.indexOf(x)===-1; });
         await fb.updateDoc(dpDoc(p.id), { templateIds: ids, updatedAt: fb.serverTimestamp() }); p.templateIds=ids;
         if ((p.sharedWith||[]).length) await dtShareOp({ op:'sync', kind:'pkg', id:p.id }, true);
       }
-      m.remove(); dtLoadLibrary();
+      m.remove(); if (sel.length>1) _dtSel={}; dtLoadLibrary();
     } catch(e){ document.getElementById('dta-err').textContent=e.message; b.disabled=false; b.textContent='Save'; }
   };
 }
