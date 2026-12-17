@@ -37802,24 +37802,38 @@ async function sgSendModal(id, dealId, doc, inPerson){
   var deal=(_deals||[]).find(function(d){ return d.id===dealId; })||{};
   var roster=_ptRoster(deal), roles=[];
   (doc.items||[]).forEach(function(i){ if (_sgIsSigner(i) && roles.indexOf(i.role)===-1) roles.push(i.role); });
+  // An order set when it was sent before comes back the same way.
+  var prev=(doc.signers||[]).map(function(s){ return s.role; });
+  roles.sort(function(a,b){ var ia=prev.indexOf(a), ib=prev.indexOf(b); return (ia===-1?99:ia)-(ib===-1?99:ib); });
   if (!roles.length) { alert('Add at least one box for someone to sign or fill in first. Open the document, pick who it\u2019s for, then a tool.'); return; }
   var rows=roles.map(function(role, k){
     var s=(doc.signers||[]).find(function(x){ return x.role===role; }), r=roster.find(function(x){ return x.role===role; })||{};
     var name=(s&&s.name)||r.name||'', email=(s&&s.email)||r.email||'', col=_sgColor(role);
     var locked=s && s.status==='signed';
     return '<div class="sgs-row" data-role="'+partnerEsc(role)+'" data-had="'+(r.email?'1':'')+'" style="border:1px solid var(--border);border-left:4px solid '+col+';border-radius:8px;padding:8px 10px;margin-bottom:8px;">'
-      + '<div style="font-size:11px;font-weight:700;color:'+col+';margin-bottom:5px;">'+(k+1)+'. '+partnerEsc(role)+(locked?' <span style="color:#16A34A;">\u00b7 signed \u2713</span>':'')+(s&&s.status==='needs'?' <span style="color:#DC2626;">\u00b7 needs to initial a change</span>':'')+'</div>'
+      + '<div style="display:flex;align-items:center;gap:4px;margin-bottom:5px;"><span class="sgs-mv" style="display:'+(doc.ordered?'inline-flex':'none')+';gap:3px;"><button type="button" class="btn btn-sm sgs-up" title="Move up" style="font-size:11px;padding:1px 7px;">\u2191</button><button type="button" class="btn btn-sm sgs-dn" title="Move down" style="font-size:11px;padding:1px 7px;">\u2193</button></span>'
+      + '<div style="font-size:11px;font-weight:700;color:'+col+';"><span class="sgs-n">'+(k+1)+'</span>. '+partnerEsc(role)+(locked?' <span style="color:#16A34A;">\u00b7 signed \u2713</span>':'')+(s&&s.status==='needs'?' <span style="color:#DC2626;">\u00b7 needs to initial a change</span>':'')+'</div></div>'
       + '<div style="display:flex;gap:6px;flex-wrap:wrap;"><input class="sgs-name" placeholder="Name" value="'+partnerEsc(name)+'"'+(locked?' disabled':'')+' style="flex:1;min-width:120px;font-size:13px;padding:6px 8px;"/>'
       + '<input class="sgs-email" type="email" placeholder="Email" value="'+partnerEsc(email)+'"'+(locked?' disabled':'')+' style="flex:1.4;min-width:160px;font-size:13px;padding:6px 8px;"/></div></div>';
   }).join('');
   var addr=deal.address||'the property';
   var body='<div style="font-size:12px;color:var(--text3);margin-bottom:10px;">Each person gets their own private link by email. People missing from Parties are saved there.</div>'+rows
-    + '<label style="display:flex;align-items:center;gap:8px;font-size:13px;margin:10px 0;cursor:pointer;"><input type="checkbox" id="sgs-order"'+(doc.ordered?' checked':'')+' style="width:16px;height:16px;"/> Signing order (top to bottom). Off: anyone signs in any order.</label>'
+    + '<label style="display:flex;align-items:center;gap:8px;font-size:13px;margin:10px 0 2px;cursor:pointer;"><input type="checkbox" id="sgs-order"'+(doc.ordered?' checked':'')+' style="width:16px;height:16px;"/> Sign in order</label>'
+    + '<div id="sgs-ordnote" style="font-size:11.5px;color:var(--text3);margin:0 0 10px 24px;display:'+(doc.ordered?'':'none')+';">Each person gets their email after the one above them signs. Use \u2191 \u2193 to change the order.</div>'
     + '<label style="display:flex;align-items:center;gap:8px;font-size:13px;margin:0 0 10px;cursor:pointer;background:#F0FDF4;border:1px solid #BBF7D0;border-radius:8px;padding:8px;"><input type="checkbox" id="sgs-ip"'+(inPerson?' checked':'')+' style="width:16px;height:16px;"/> <span><b>Sign in person</b> on this device (a tablet at the appointment). No emails now; you hand it to each person. Everyone still gets the finished copy by email.</span></label>'
     + '<label class="flabel">Message</label><textarea id="sgs-msg" style="height:70px;width:100%;">'+partnerEsc(doc.message || ('Here is '+doc.name+' for '+addr+'. Tap the button to review and sign.'))+'</textarea>'
     + '<div id="sgs-err" style="color:#DC2626;font-size:12px;margin-top:8px;"></div>'
     + '<div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px;"><button class="btn" onclick="document.getElementById(\'sg-send\').remove()">Cancel</button><button class="btn btn-g" id="sgs-go">Send</button></div>';
   var m=_sgModal('sg-send', '\u270d\ufe0f Send '+partnerEsc(doc.name), body);
+  // Sign in order: the arrows show only when it's on, and move a person up or down the list.
+  var renum=function(){ m.querySelectorAll('.sgs-row').forEach(function(r, k){ var n=r.querySelector('.sgs-n'); if (n) n.textContent=k+1; }); };
+  m.querySelectorAll('.sgs-row').forEach(function(r){
+    r.querySelector('.sgs-up').onclick=function(){ var p=r.previousElementSibling; if (p && p.classList.contains('sgs-row')) { r.parentNode.insertBefore(r, p); renum(); } };
+    r.querySelector('.sgs-dn').onclick=function(){ var nx=r.nextElementSibling; if (nx && nx.classList.contains('sgs-row')) { r.parentNode.insertBefore(nx, r); renum(); } };
+  });
+  document.getElementById('sgs-order').onchange=function(){ var on=this.checked;
+    m.querySelectorAll('.sgs-mv').forEach(function(x){ x.style.display=on?'inline-flex':'none'; });
+    document.getElementById('sgs-ordnote').style.display=on?'':'none'; };
   document.getElementById('sgs-go').onclick=async function(){
     var btn=this, err=document.getElementById('sgs-err'); err.textContent='';
     var signers=[], fresh=[];
