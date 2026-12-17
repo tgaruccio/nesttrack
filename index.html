@@ -6789,7 +6789,7 @@ function dtReplacePdf(){
     var rd=new FileReader();
     rd.onload=async function(){
       dtState.pdfBytes=new Uint8Array(rd.result);
-      dtState.dirtyPdf=true;
+      dtState.dirtyPdf=true; dtState.scan={};
       try{
         var task=pdfjsLib.getDocument({data:dtState.pdfBytes.slice()});
         dtState.pdf=await task.promise;
@@ -6862,24 +6862,32 @@ function dtPage(d){ var n=dtState.curPage+d; if(n>=1&&n<=dtState.numPages){ dtSt
 
 function dtRenderPalette(){
   var p=document.getElementById('dt-palette'); if(!p) return;
-  var html='<div style="font-size:12px;font-weight:700;color:var(--text2);margin-bottom:6px;">Drag onto the form</div>';
+  var who=dtState.who||'me', tool=dtState.tool||'';
+  var sec=function(t){ return '<div style="font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--text3);margin:12px 0 6px;">'+t+'</div>'; };
+  // Who fills it: Me (Quick fill) or a person (they fill or sign it when it goes out for signing).
+  var html='<div style="font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--text3);margin:0 0 6px;">Who it\u2019s for</div><div style="display:flex;flex-wrap:wrap;gap:5px;">';
+  var chip=function(v, lbl){ var c=v==='me'?'#374151':dtRoleColor(v), on=v===who;
+    return '<button type="button" onclick="dtSetWho(\''+v.replace(/'/g,"\\'")+'\')" style="display:inline-flex;align-items:center;gap:5px;border:1.5px solid '+(on?c:'var(--border)')+';background:'+(on?c+'22':'var(--surface,#fff)')+';border-radius:999px;padding:4px 9px;font:600 11.5px -apple-system,sans-serif;cursor:pointer;color:var(--text);"><i style="width:9px;height:9px;border-radius:50%;background:'+c+';display:inline-block;"></i>'+escapeHtml(lbl)+'</button>'; };
+  html+=chip('me','Me');
+  ['Buyer 1','Buyer 2','Seller 1','Seller 2','Buyer\'s Agent','Seller\'s Agent'].forEach(function(r){ html+=chip(r, r); });
+  var more=DT_SIGN_ROLES.filter(function(r){ return ['Buyer 1','Buyer 2','Seller 1','Seller 2','Buyer\'s Agent','Seller\'s Agent'].indexOf(r)===-1; });
+  if (more.indexOf(who)!==-1) html+=chip(who, who);
+  html+='<select onchange="if(this.value)dtSetWho(this.value)" style="font-size:11px;padding:3px;border-radius:999px;border:1px solid var(--border);"><option value="">More\u2026</option>'+more.map(function(r){ return '<option>'+escapeHtml(r)+'</option>'; }).join('')+'</select></div>';
+  html+='<div style="font-size:10.5px;color:var(--text3);margin-top:5px;line-height:1.4;">'+(who==='me'?'<b>Me:</b> you fill these in Quick fill, before sending.':'<b>'+escapeHtml(who)+'</b> fills or signs these while signing.')+'</div>';
+  // Tools stay on: pick one, then click the form, click, click. Click the tool again (or Esc) to stop.
+  var tb=function(t, lbl){ var on=tool===t; return '<button class="btn btn-sm" onclick="dtSetTool(\''+t+'\')" style="flex:1 1 46%;font-size:12px;'+(on?'background:var(--text,#111);color:#fff;':'')+'">'+lbl+'</button>'; };
+  html+=sec('Place on the form')+'<div style="display:flex;flex-wrap:wrap;gap:5px;">'+tb('check','\u2611 Checkbox')+tb('date','\ud83d\udcc6 Date')+tb('custom','T Text')+'</div>';
+  html+='<div style="display:flex;flex-wrap:wrap;gap:5px;margin-top:5px;">'+tb('sig','\u270d\ufe0f Signature')+tb('init','Initials')+tb('datesigned','Date signed')+'</div>';
+  html+='<div id="dt-hint" style="font-size:10.5px;color:var(--text3);margin-top:6px;line-height:1.45;">'+dtHintText()+'</div>';
+  if(dtState.id) html+='<div style="font-size:10.5px;color:#5B21B6;background:#F5F3FF;border:1px solid #DDD6FE;border-radius:7px;padding:7px 8px;margin-top:8px;line-height:1.45;"><b>\ud83e\udd16 Let your AI label it:</b> save, then tell your connected AI <i>\u201cLabel the blanks on my '+escapeHtml(dtState.name||'')+' template.\u201d</i> Boxes it changes show <b>AI \u00b7 check</b>.</div>';
+  html+=sec('Deal facts (fill in by themselves)')+'<input id="dt-fq" placeholder="Search: price, closing, agent\u2026" oninput="dtFilterFacts(this.value)" style="width:100%;box-sizing:border-box;padding:6px 8px;border:1px solid var(--border);border-radius:6px;font-size:12px;margin-bottom:4px;"/>';
   DT_PREFILLS.forEach(function(grp){
-    html+='<div style="font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--text3);margin:10px 0 4px;">'+grp.g+'</div>';
-    grp.items.forEach(function(it){
-      html+='<div class="dt-chip" draggable="true" data-bind="'+it.k+'" style="border:1px solid #2563EB;background:#2563EB14;color:#1e40af;border-radius:6px;padding:6px 8px;font-size:12px;font-weight:600;margin-bottom:5px;cursor:grab;">'+escapeHtml(it.label)+'</div>';
+    html+='<div class="dt-fg"><div style="font-size:10.5px;color:var(--text3);margin:8px 0 4px;font-weight:600;">'+grp.g+'</div>';
+    grp.items.forEach(function(it){ var on=tool==='prefill' && dtState.toolBind===it.k;
+      html+='<div class="dt-chip" draggable="true" data-bind="'+it.k+'" onclick="dtSetTool(\'prefill\',\''+it.k+'\')" style="border:1px solid #0F766E;background:'+(on?'#0F766E':'#0F766E14')+';color:'+(on?'#fff':'#115E59')+';border-radius:6px;padding:6px 8px;font-size:12px;font-weight:600;margin-bottom:5px;cursor:pointer;">'+escapeHtml(it.label)+'</div>';
     });
+    html+='</div>';
   });
-  html+='<div style="border-top:1px solid var(--border);margin:12px 0 8px;"></div>';
-  html+='<button class="btn btn-sm" style="width:100%;margin-bottom:6px;background:#7C3AED;color:#fff;" onclick="dtAddBox(\'check\')">+ Checkbox</button>';
-  html+='<button class="btn btn-sm" style="width:100%;margin-bottom:6px;background:#0891B2;color:#fff;" onclick="dtAddBox(\'date\')">+ Date field</button>';
-  html+='<button class="btn btn-sm" style="width:100%;background:#D97706;color:#fff;" onclick="dtAddBox(\'custom\')">+ Custom field</button>';
-  html+='<div style="font-size:11px;color:var(--text3);margin-top:10px;line-height:1.45;"><b style="color:#1e40af;">Prefill</b> auto-fills from the deal. <b style="color:#7C3AED;">Checkbox</b> you toggle at draft. <b style="color:#D97706;">Custom</b> you type at draft.</div>';
-  html+='<div style="border-top:1px solid var(--border);margin:12px 0 8px;"></div>';
-  html+='<div style="font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--text3);margin:0 0 6px;">For signing</div>';
-  html+='<button class="btn btn-sm" style="width:100%;margin-bottom:6px;background:#059669;color:#fff;" onclick="dtAddBox(\'sig\')">+ Signature</button>';
-  html+='<button class="btn btn-sm" style="width:100%;margin-bottom:6px;background:#DB2777;color:#fff;" onclick="dtAddBox(\'init\')">+ Initials</button>';
-  html+='<button class="btn btn-sm" style="width:100%;background:#4F46E5;color:#fff;" onclick="dtAddBox(\'datesigned\')">+ Date signed</button>';
-  html+='<div style="font-size:11px;color:var(--text3);margin-top:8px;line-height:1.45;">Pick who signs each one. They fill these in when you send the form for signatures from the deal\u2019s Documents tab.</div>';
   html+='<div style="border-top:1px solid var(--border);margin:14px 0 10px;"></div>';
   html+='<div style="font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--text3);margin:0 0 8px;">Show this doc on\u2026</div>';
   function _dtTagGroup(title, help, count, items){
@@ -6921,10 +6929,168 @@ function dtRenderPalette(){
     e.preventDefault();
     var bind=e.dataTransfer.getData('text/dtbind'); if(!bind) return;
     var r=wrap.getBoundingClientRect();
-    dtAddBox('prefill', bind, (e.clientX-r.left)/r.width, (e.clientY-r.top)/r.height);
+    dtPlace('prefill', bind, (e.clientX-r.left)/r.width, (e.clientY-r.top)/r.height);
   };
 }
 
+// ── Template builder helpers: who, sticky tools, colors, snapping to blanks, suggested labels ──
+function dtRoleColor(r){ return window.NTSign && typeof SG_ROLES_STD!=='undefined' ? NTSign.roleColor(r, SG_ROLES_STD) : '#2563EB'; }
+function dtColorOf(b){
+  if (dtIsSignBox(b)) return dtRoleColor(b.role||'Buyer 1');
+  if (dtIsOwned(b)) return dtRoleColor(b.owner);
+  return b.type==='prefill' ? '#0F766E' : '#374151';
+}
+function dtHintText(){
+  var t=dtState.tool, who=dtState.who||'me';
+  if (!t) return 'Pick a tool, then click the form. It snaps to the blank line and suggests a label. Click a box to change it.';
+  var nm={ check:'checkbox', date:'date', custom:'text box', sig:'signature', init:'initials', datesigned:'date signed', prefill:dtPrefillLabel(dtState.toolBind) }[t];
+  return '<b>On: '+escapeHtml(nm)+'.</b> Click each spot on the form. Click the tool again or press Esc to stop.'+(t==='prefill'||t==='sig'||t==='init'||t==='datesigned'?'':(who==='me'?' You fill it in Quick fill.':' '+escapeHtml(who)+' fills it in while signing.'));
+}
+function dtSetWho(v){ dtState.who=v; if (v!=='me') window._dtLastRole=v; dtRenderPalette(); }
+function dtSetTool(t, bind){
+  if (dtState.tool===t && (t!=='prefill' || dtState.toolBind===bind)) { dtState.tool=null; dtState.toolBind=null; }
+  else { dtState.tool=t; dtState.toolBind=bind||null;
+    // Signatures always belong to a person.
+    if ((t==='sig'||t==='init'||t==='datesigned') && (dtState.who||'me')==='me') dtState.who=window._dtLastRole||'Buyer 1'; }
+  var sc=document.getElementById('dt-palette'), st=sc?sc.scrollTop:0;
+  dtRenderPalette(); if (sc) sc.scrollTop=st;
+  var w=document.getElementById('dt-canvas-wrap'); if (w) w.style.cursor=dtState.tool?'crosshair':'';
+}
+function dtFilterFacts(q){ q=String(q||'').toLowerCase(); document.querySelectorAll('#dt-palette .dt-fg').forEach(function(g){ var any=false; g.querySelectorAll('.dt-chip').forEach(function(c){ var on=!q||c.textContent.toLowerCase().indexOf(q)!==-1; c.style.display=on?'':'none'; if(on) any=true; }); g.style.display=any?'':'none'; }); }
+window.dtSetWho=dtSetWho; window.dtSetTool=dtSetTool; window.dtFilterFacts=dtFilterFacts;
+// A box whose label would mean nothing in Quick fill (where only the label shows, not the form).
+function dtNeedsLabel(b){
+  if (dtIsSignBox(b) || b.type==='prefill') return false;
+  var l=String(b.label||'').replace(/_+/g,' ').replace(/[\s.:$(),]+/g,' ').trim();
+  return !l || /^(field|checkbox|date|custom|custom field|text)$/i.test(l) || l.length<3;
+}
+// Reads a page once: its lines of words, the blank lines (____ or drawn lines) and the checkbox squares.
+async function dtScanPage(n){
+  dtState.scan=dtState.scan||{};
+  if (dtState.scan[n]) return dtState.scan[n];
+  var res={ lines:[], cands:[] };
+  try {
+    var page=await dtState.pdf.getPage(n), vp=page.getViewport({ scale:1 }), W=vp.width, H=vp.height, U=pdfjsLib.Util, OPS=pdfjsLib.OPS;
+    var tc=await page.getTextContent(), items=[];
+    tc.items.forEach(function(it){ if (!it.str || !it.str.trim()) return; var tx=U.transform(vp.transform, it.transform); items.push({ s:it.str, x:tx[4], y:tx[5], w:it.width, fs:Math.hypot(tx[2],tx[3])||10, font:it.fontName }); });
+    items.sort(function(a,b){ return a.y-b.y || a.x-b.x; });
+    // Where a character sits inside a run of text: measured in a font like the PDF's, scaled to the run's real width.
+    var mc=document.createElement('canvas').getContext('2d');
+    var at=function(it, idx){ if (!it._fam) { var st=tc.styles[it.font]||{}; it._fam=st.fontFamily||'serif'; mc.font='100px '+it._fam; it._full=mc.measureText(it.s).width||1; }
+      mc.font='100px '+it._fam; return it.x + it.w*(mc.measureText(it.s.slice(0, idx)).width/it._full); };
+    var lines=[];
+    items.forEach(function(it){ var L=null; for (var i=0;i<lines.length;i++){ if (Math.abs(lines[i].y-it.y)<Math.max(2.5,it.fs*0.35)) { L=lines[i]; break; } } if (!L) { L={ y:it.y, items:[] }; lines.push(L); } L.items.push(it); });
+    lines.forEach(function(l){ l.items.sort(function(a,b){ return a.x-b.x; }); l.words=[];
+      l.items.forEach(function(it){ var re=/\S+/g, m; while ((m=re.exec(it.s))) l.words.push({ t:m[0], x:at(it, m.index), x2:at(it, m.index+m[0].length) }); });
+      // A line number at the left edge of the form is not part of the label.
+      if (l.words.length && /^\d{1,3}$/.test(l.words[0].t) && l.words[0].x<W*0.12) l.words.shift(); });
+    var cands=[];
+    lines.forEach(function(l){ l.items.forEach(function(it){ var re=/_{3,}/g, m;
+      while ((m=re.exec(it.s))) cands.push({ kind:'blank', px:at(it, m.index), px2:at(it, m.index+m[0].length), top:it.y-it.fs, bot:it.y+1, line:l });
+      for (var i=0;i<it.s.length;i++){ if ('\u2610\u2611\u2612\u25A1\u25A2\u274F\u2750\u2751\u2752\u25FB\u25FD'.indexOf(it.s[i])!==-1) cands.push({ kind:'box', px:at(it, i), px2:at(it, i+1), top:it.y-it.fs*0.85, bot:it.y, line:l }); } }); });
+    var ops=await page.getOperatorList(), ctm=[1,0,0,1,0,0], stack=[];
+    var map=function(p){ return U.applyTransform(U.applyTransform(p, ctm), vp.transform); };
+    for (var i=0;i<ops.fnArray.length;i++){
+      var fn=ops.fnArray[i], a=ops.argsArray[i];
+      if (fn===OPS.save) stack.push(ctm.slice()); else if (fn===OPS.restore) ctm=stack.pop()||ctm; else if (fn===OPS.transform) ctm=U.transform(ctm, a);
+      else if (fn===OPS.constructPath) { var sub=a[0], co=a[1], k=0, last=null, pts=[];
+        // A small square drawn as four lines is a checkbox too.
+        var sq=function(){ if (pts.length<4) { pts=[]; return; } var xs=pts.map(function(p){ return p[0]; }), ys=pts.map(function(p){ return p[1]; });
+          var x0=Math.min.apply(null,xs), x1=Math.max.apply(null,xs), y0=Math.min.apply(null,ys), y1=Math.max.apply(null,ys), bw=x1-x0, bh=y1-y0;
+          if (bw>4 && bw<18 && Math.abs(bw-bh)<2.5 && pts.every(function(p){ return (Math.abs(p[0]-x0)<1||Math.abs(p[0]-x1)<1) && (Math.abs(p[1]-y0)<1||Math.abs(p[1]-y1)<1); })) cands.push({ kind:'box', px:x0, px2:x1, top:y0, bot:y1 });
+          pts=[]; };
+        for (var s=0;s<sub.length;s++){ var op=sub[s];
+          if (op===OPS.moveTo) { sq(); pts.push(map([co[k],co[k+1]])); } else if (op===OPS.lineTo) pts.push(map([co[k],co[k+1]]));
+          if (op===OPS.rectangle) { var q1=map([co[k],co[k+1]]), q2=map([co[k]+co[k+2], co[k+1]+co[k+3]]); k+=4;
+            var bw=Math.abs(q2[0]-q1[0]), bh=Math.abs(q2[1]-q1[1]), X=Math.min(q1[0],q2[0]), Y=Math.min(q1[1],q2[1]);
+            if (bw>4 && bw<18 && Math.abs(bw-bh)<2.5) cands.push({ kind:'box', px:X, px2:X+bw, top:Y, bot:Y+bh });
+            else if (bh<2 && bw>22 && bw<W*0.9) cands.push({ kind:'blank', px:X, px2:X+bw, top:Y-11, bot:Y+1 }); }
+          else if (op===OPS.moveTo) { last=[co[k],co[k+1]]; k+=2; }
+          else if (op===OPS.lineTo) { var pt=[co[k],co[k+1]]; k+=2; if (last) { var r1=map(last), r2=map(pt), len=Math.abs(r2[0]-r1[0]);
+              if (Math.abs(r2[1]-r1[1])<0.8 && len>22 && len<W*0.9) { var X2=Math.min(r1[0],r2[0]); cands.push({ kind:'blank', px:X2, px2:X2+len, top:r1[1]-11, bot:r1[1]+1 }); } } last=pt; }
+          else if (op===OPS.curveTo) k+=6; else if (op===OPS.curveTo2 || op===OPS.curveTo3) k+=4; }
+        sq(); }
+    }
+    // Lines found twice (filled and stroked) count once; each gets the line of words it sits on.
+    var out=[];
+    cands.forEach(function(c){ if (out.some(function(d){ return d.kind===c.kind && Math.abs(d.px-c.px)<2 && Math.abs(d.top-c.top)<2; })) return;
+      if (!c.line) { var cy=c.bot-3, best=null, bd=9; lines.forEach(function(l){ var d=Math.abs(l.y-cy); if (d<bd) { bd=d; best=l; } }); c.line=best; }
+      out.push(c); });
+    var clean=function(s){ return String(s||'').replace(/_{3,}/g,'___').replace(/\s+/g,' ').replace(/\s+([.,;:)])/g,'$1').trim(); };
+    out.forEach(function(c){
+      c.x=c.px/W; c.y=c.top/H; c.w=(c.px2-c.px)/W; c.h=(c.bot-c.top)/H;
+      var l=c.line; c.label=''; c.before='';
+      if (!l) return;
+      var marks=out.filter(function(d){ return d.line===l; }).sort(function(a,b){ return a.px-b.px; }), mi=marks.indexOf(c);
+      var lo=mi>0 ? marks[mi-1].px2-1 : -1e9, hi=mi<marks.length-1 ? marks[mi+1].px+1 : 1e9;
+      var bef=l.words.filter(function(w){ return w.x2<=c.px+1 && w.x>=lo && !/^_+$/.test(w.t); }).map(function(w){ return w.t; });
+      var aft=l.words.filter(function(w){ return w.x>=c.px2-1 && w.x2<=hi && !/^_+$/.test(w.t); }).map(function(w){ return w.t; });
+      c.before=clean(bef.join(' ')).toLowerCase();
+      // As a checkbox it reads as what follows it; with two on a line ("is / is not"), the start and end of the line are added.
+      var tail=mi<marks.length-1 ? l.words.filter(function(w){ return w.x>=marks[marks.length-1].px2-1; }).map(function(w){ return w.t; }).join(' ') : '';
+      var head=mi>0 ? l.words.filter(function(w){ return w.x2<=marks[0].px+1; }).map(function(w){ return w.t; }).join(' ') : '';
+      c.boxLabel=clean([head, aft.join(' '), tail].filter(Boolean).join(' '));
+      // Several boxes on one line ("is / is not"): the whole line, with this one marked ☑ and the others ☐.
+      if (marks.length>1) {
+        var seq=[]; l.words.forEach(function(w){ if (!/^_+$/.test(w.t)) seq.push({ x:w.x, t:w.t }); });
+        marks.forEach(function(d){ seq.push({ x:d.px, t:d===c ? '\u2611' : '\u2610' }); });
+        seq.sort(function(a,b){ return a.x-b.x; });
+        c.boxLabel=clean(seq.map(function(s){ return s.t; }).join(' '));
+      }
+      c.label=c.kind==='box' ? c.boxLabel : clean(bef.slice(-7).join(' ')+' ___ '+aft.slice(0,5).join(' '));
+      if (!c.label.replace(/_+/g,'').trim()) c.label='';
+      if (!c.boxLabel.replace(/_+/g,'').trim()) c.boxLabel='';
+      c.ctx=clean(l.words.map(function(w){ return w.t; }).join(' ')).slice(0,220);
+    });
+    res={ lines:lines, cands:out, W:W, H:H };
+  } catch(e){ console.log('dtScanPage:', e.message); }
+  dtState.scan[n]=res;
+  return res;
+}
+// Words right before a blank that clearly name a deal fact.
+function dtBindGuess(before){
+  var b=String(before||'').split(' ').slice(-8).join(' ');
+  var R=[[/purchase price|price of/,'purchasePrice'],[/located at|property address|real property|premises known as/,'address'],[/contract dated|agreement dated|contract date/,'contractDate'],[/on or before|closing date|close of escrow/,'closingDate'],
+    [/mls\s*#?/,'mlsNumber'],[/(selling|cooperating|buyer'?s?) (agent|licensee)/,'buyerAgent'],[/listing (agent|licensee)/,'sellerAgent'],[/(selling|cooperating|buyer'?s?) (broker|brokerage)/,'buyerAgentBrokerage'],
+    [/listing (broker|brokerage)/,'sellerAgentBrokerage'],[/lender|mortgage company/,'lender'],[/title company|escrow agent/,'titleCo'],[/year built/,'yearBuilt'],[/list price/,'listPrice']];
+  for (var i=0;i<R.length;i++) if (R[i][0].test(b)) return R[i][1];
+  return '';
+}
+// The blank (or checkbox square) under a click, if there is one close by.
+function dtFindCand(scan, fx, fy, wantBox){
+  var best=null, bd=1;
+  (scan.cands||[]).forEach(function(c){
+    if (wantBox && c.kind!=='box' && c.w>0.07) return;
+    if (!wantBox && c.kind==='box') return;
+    var inX=fx>=c.x-0.015 && fx<=c.x+c.w+0.015, dy=fy<c.y ? c.y-fy : (fy>c.y+c.h ? fy-(c.y+c.h) : 0);
+    if (!inX || dy>0.014) return;
+    var d=dy+(fx<c.x?c.x-fx:(fx>c.x+c.w?fx-c.x-c.w:0)); if (d<bd) { bd=d; best=c; } });
+  return best;
+}
+async function dtPlace(type, bind, fx, fy){
+  var b=dtAddBox(type, bind, fx, fy, true); if (!b) return;
+  var scan=await dtScanPage(b.page);
+  var c=dtFindCand(scan, fx, fy, type==='check');
+  if (c) {
+    if (type==='check') { var s=Math.max(b.w, 0.016), sh=s*(scan.W/scan.H); b.w=s; b.h=sh; b.x=Math.max(0, c.x+c.w/2-s/2); b.y=Math.max(0, c.y+c.h/2-sh/2); }
+    else { b.x=c.x; b.w=Math.max(0.03, Math.min(c.w, 1-c.x)); b.y=Math.max(0, Math.min(1-b.h, c.y+c.h-b.h)); }
+    var sl=type==='check' ? (c.boxLabel||c.label) : c.label;
+    if (type!=='prefill' && !dtIsSignBox(b) && sl) { b.label=sl.slice(0,90); b.sugLabel=true; }
+    if ((type==='custom' || type==='date') && !dtIsOwned(b)) { var g=dtBindGuess(c.before); if (g) b.sugBind=g; }
+    b.ctx=c.ctx||'';
+  }
+  dtRenderBoxes(); dtRenderConfig();
+  if (type!=='prefill' && !dtIsSignBox(b)) setTimeout(function(){ var i=document.getElementById('dt-lbl'); if (i) i.focus(); }, 30);
+}
+// Before saving: the words around every box, so the agent's AI can label them without the form.
+async function dtCaptureCtx(){
+  for (var k=0;k<(dtState.boxes||[]).length;k++){
+    var b=dtState.boxes[k]; if (dtIsSignBox(b) || b.ctx) continue;
+    var scan=await dtScanPage(b.page||1), cy=b.y+b.h, best=null, bd=0.02;
+    (scan.lines||[]).forEach(function(l){ var d=Math.abs(l.y/scan.H-cy); if (d<bd) { bd=d; best=l; } });
+    if (best) b.ctx=best.words.map(function(w){ return w.t; }).join(' ').replace(/_{3,}/g,'___').replace(/\s+/g,' ').trim().slice(0,220);
+  }
+}
 // Signature, Initials and Date signed boxes belong to a person (Buyer 1, Seller 2…); they are not
 // filled at draft. When the form goes out for signing, those people fill them in.
 var DT_SIGN_TYPES = { sig:'Signature', init:'Initials', datesigned:'Date signed' };
@@ -6965,8 +7131,10 @@ function dtTagGroupToggle(h){
 }
 window.dtTagGroupToggle = dtTagGroupToggle;
 
-function dtAddBox(type, bind, fx, fy){
-  if(!dtState.pdf) return;
+function dtAddBox(type, bind, fx, fy, quiet){
+  if(!dtState.pdf) return null;
+  var who=dtState.who||'me';
+  if(who!=='me' && (type==='sig'||type==='init'||type==='datesigned')) window._dtLastRole=who;
   var b={ id:'b'+Date.now()+Math.floor(Math.random()*999), page:dtState.curPage, type:type };
   if(type==='prefill'){ b.bind=bind; b.label=dtPrefillLabel(bind); b.fontSize=10; b.w=0.20; b.h=0.022; }
   else if(type==='check'){ b.label='Checkbox'; b.w=0.018; b.h=0.016; }
@@ -6977,10 +7145,11 @@ function dtAddBox(type, bind, fx, fy){
   else { b.label='Field'; b.fontSize=10; b.w=0.20; b.h=0.022; }
   if(typeof fx==='number'){ b.x=Math.max(0,Math.min(1-b.w, fx-b.w/2)); b.y=Math.max(0,Math.min(1-b.h, fy-b.h/2)); }
   else { b.x=0.4; b.y=0.45; }
+  if(who!=='me' && (type==='check'||type==='date'||type==='custom')){ b.owner=who; b.required=type!=='check'; }
   dtState.boxes.push(b);
   dtState.selId=b.id;
-  dtRenderBoxes();
-  dtRenderConfig();
+  if(!quiet){ dtRenderBoxes(); dtRenderConfig(); }
+  return b;
 }
 
 function dtRenderBoxes(){
@@ -6988,15 +7157,18 @@ function dtRenderBoxes(){
   layer.innerHTML='';
   (dtState.boxes||[]).forEach(function(b){
     if(b.page!==dtState.curPage) return;
-    var col=dtBoxColor(b.type);
+    var col=dtColorOf(b), need=dtNeedsLabel(b);
     var d=document.createElement('div');
     d.dataset.id=b.id;
     d.style.cssText='position:absolute;left:'+(b.x*100)+'%;top:'+(b.y*100)+'%;width:'+(b.w*100)+'%;height:'+(b.h*100)+'%;'
-      +'border:2px solid '+col+';background:'+col+'1f;border-radius:3px;cursor:move;box-sizing:border-box;'
-      +(dtState.selId===b.id?'outline:2px solid #1D9E75;outline-offset:1px;z-index:5;':'');
-    d.innerHTML='<span style="position:absolute;top:-15px;left:0;white-space:nowrap;font-size:9px;font-weight:700;color:'+col+';background:#fff;padding:0 3px;border-radius:3px;pointer-events:none;">'+escapeHtml(dtBoxLabel(b))+'</span>'
+      +'border:2px solid '+col+';background:'+col+'1f;border-radius:'+(b.type==='check'?'2px':'3px')+';cursor:move;box-sizing:border-box;'
+      +(dtState.selId===b.id?'outline:2px solid #1D9E75;outline-offset:1px;z-index:5;':(b.aiSet?'outline:2px dashed #7C3AED;outline-offset:2px;':''));
+    d.title=(b.ctx?'On the form: '+b.ctx:'');
+    d.innerHTML='<span style="position:absolute;top:-15px;left:0;white-space:nowrap;font-size:9px;font-weight:700;color:'+col+';background:#fff;padding:0 3px;border-radius:3px;pointer-events:none;max-width:320px;overflow:hidden;text-overflow:ellipsis;">'+escapeHtml(dtBoxLabel(b))+'</span>'
+      +(need?'<span style="position:absolute;bottom:-14px;left:0;white-space:nowrap;font-size:8.5px;font-weight:700;color:#92400E;background:#FDE68A;padding:0 4px;border-radius:3px;pointer-events:none;">needs a label</span>':'')
+      +(b.aiSet&&dtState.selId!==b.id?'<span style="position:absolute;bottom:-14px;right:0;white-space:nowrap;font-size:8.5px;font-weight:700;color:#fff;background:#7C3AED;padding:0 4px;border-radius:3px;pointer-events:none;">AI \u00b7 check</span>':'')
       +(b.type==='check'?'<span style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-weight:700;color:'+col+';font-size:11px;pointer-events:none;">✓</span>':'')
-      +'<span class="dt-rz" style="position:absolute;right:-6px;bottom:-6px;width:13px;height:13px;background:'+col+';border:2px solid #fff;border-radius:50%;cursor:nwse-resize;"></span>';
+      +(b.type==='check' && dtState.selId!==b.id ? '' : '<span class="dt-rz" style="position:absolute;right:-'+(b.type==='check'?4:6)+'px;bottom:-'+(b.type==='check'?4:6)+'px;width:'+(b.type==='check'?8:13)+'px;height:'+(b.type==='check'?8:13)+'px;background:'+col+';border:2px solid #fff;border-radius:50%;cursor:nwse-resize;"></span>');
     layer.appendChild(d);
   });
 }
@@ -7007,7 +7179,13 @@ function dtWireDragOnce(){
   layer.addEventListener('pointerdown', function(e){
     var wrap=document.getElementById('dt-canvas-wrap');
     var rect=wrap.getBoundingClientRect();
-    var boxEl=e.target.closest('[data-id]'); if(!boxEl) return;
+    var boxEl=e.target.closest('[data-id]');
+    if(!boxEl){
+      // A tool is on: the click places a box there (on release, so a scroll on a phone doesn't).
+      if(dtState.tool){ dtState.pend={ fx:(e.clientX-rect.left)/rect.width, fy:(e.clientY-rect.top)/rect.height, x:e.clientX, y:e.clientY }; }
+      else if(dtState.selId){ dtState.selId=null; dtRenderBoxes(); dtRenderConfig(); }
+      return;
+    }
     var b=dtFindBox(boxEl.dataset.id); if(!b) return;
     dtState.selId=b.id;
     if(e.target.classList.contains('dt-rz')){
@@ -7018,9 +7196,11 @@ function dtWireDragOnce(){
     dtRenderBoxes(); dtRenderConfig(); e.preventDefault();
   });
   document.addEventListener('pointermove', function(e){
+    if(dtState && dtState.pend && (Math.abs(e.clientX-dtState.pend.x)>8 || Math.abs(e.clientY-dtState.pend.y)>8)) dtState.pend=null;
     var dg=dtState&&dtState.drag; if(!dg) return;
     var b=dtFindBox(dg.id); if(!b) return;
     if(dg.mode==='move'){
+      delete b.ctx;   // it moved: the words around it are read again on save
       b.x=Math.max(0,Math.min(1-b.w, dg.ox+(e.clientX-dg.sx)/dg.rw));
       b.y=Math.max(0,Math.min(1-b.h, dg.oy+(e.clientY-dg.sy)/dg.rh));
     } else {
@@ -7029,7 +7209,19 @@ function dtWireDragOnce(){
     }
     dtRenderBoxes();
   });
-  document.addEventListener('pointerup', function(){ if(dtState&&dtState.drag) dtState.drag=null; });
+  document.addEventListener('pointerup', function(){
+    if(!dtState) return;
+    if(dtState.drag) dtState.drag=null;
+    var p=dtState.pend; dtState.pend=null;
+    if(p && dtState.tool) dtPlace(dtState.tool, dtState.toolBind, p.fx, p.fy);
+  });
+  document.addEventListener('keydown', function(e){
+    var bd=document.getElementById('dt-builder'); if(!dtState || !bd || bd.style.display==='none') return;
+    var typing=document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
+    if(e.key==='Escape'){ if(typing) document.activeElement.blur(); if(dtState.tool) dtSetTool(dtState.tool, dtState.toolBind); e.preventDefault(); return; }
+    if(typing) return;
+    if((e.key==='Delete'||e.key==='Backspace') && dtState.selId){ dtDeleteBox(); e.preventDefault(); }
+  });
 }
 
 function dtRenderConfig(){
@@ -7037,7 +7229,7 @@ function dtRenderConfig(){
   var b=dtFindBox(dtState.selId);
   if(!b){ c.style.display='none'; return; }
   c.style.display='block';
-  var html='<div style="font-size:12px;font-weight:700;margin-bottom:10px;color:'+dtBoxColor(b.type)+';">'
+  var html='<div style="font-size:12px;font-weight:700;margin-bottom:10px;color:'+dtColorOf(b)+';">'
     +(dtIsSignBox(b)?DT_SIGN_TYPES[b.type]+' box':(b.type==='prefill'?'Prefill field':(b.type==='check'?'Checkbox':(b.type==='date'?'Date field':'Custom field'))))+'</div>';
   if(dtIsSignBox(b)){
     html+='<label style="font-size:11px;color:var(--text3);">Who signs here</label>';
@@ -7057,8 +7249,11 @@ function dtRenderConfig(){
     DT_PREFILLS.forEach(function(g){ html+='<optgroup label="'+g.g+'">'; g.items.forEach(function(it){ html+='<option value="'+it.k+'"'+(it.k===b.bind?' selected':'')+'>'+escapeHtml(it.label)+'</option>'; }); html+='</optgroup>'; });
     html+='</select>';
   } else {
-    html+='<label style="font-size:11px;color:var(--text3);">Label '+(b.type==='check'?'(what this checkbox means)':'(prompt shown at draft)')+'</label>';
-    html+='<input value="'+escapeHtml(b.label||'')+'" oninput="dtUpdateBox(\'label\',this.value)" placeholder="'+(b.type==='check'?'e.g. General Home Inspection — removed':'e.g. Conditions')+'" style="width:100%;padding:6px;border:1px solid var(--border);border-radius:6px;font-size:13px;margin:4px 0 12px;"/>';
+    if(b.sugBind) html+='<button class="btn btn-sm" onclick="dtUseBind()" style="width:100%;margin:0 0 10px;background:#0F766E14;border:1px solid #0F766E;color:#115E59;font-size:12px;text-align:left;">\u26a1 Fill with <b>'+escapeHtml(dtPrefillLabel(b.sugBind))+'</b> from the deal?</button>';
+    html+='<label style="font-size:11px;color:var(--text3);">Label</label>';
+    html+='<input id="dt-lbl" value="'+escapeHtml(b.label||'')+'" oninput="dtUpdateBox(\'label\',this.value)" onfocus="var s=this;setTimeout(function(){s.select();},0)" onkeydown="if(event.key===\'Enter\'){this.blur();}" placeholder="'+(b.type==='check'?'e.g. Appraisal contingency: IS contingent':'e.g. Earnest money deposit ($)')+'" style="width:100%;padding:6px;border:1px solid '+(dtNeedsLabel(b)?'#F59E0B':'var(--border)')+';border-radius:6px;font-size:13px;margin:4px 0 4px;box-sizing:border-box;"/>';
+    html+='<div style="font-size:10.5px;color:var(--text3);line-height:1.45;margin-bottom:10px;">Quick fill shows only this label, not the form, often on a phone. Say what it is and the unit'+(b.type==='check'?', and what checking it means: <i>\u201cAppraisal contingency: IS contingent\u201d</i>, <i>\u201c\u2026IS NOT contingent\u201d</i>.':': <i>\u201cEarnest money deposit ($)\u201d</i>, <i>\u201cDays to complete inspection\u201d</i>.')+'</div>';
+    if(b.ctx) html+='<div style="font-size:10.5px;color:var(--text3);background:var(--surface2,#f3f4f6);border-radius:6px;padding:6px 8px;margin:-4px 0 10px;line-height:1.4;"><b>On the form:</b> '+escapeHtml(b.ctx)+'</div>';
   }
   if(b.type!=='prefill'){
     html+='<label style="font-size:11px;color:var(--text3);">Who fills it out</label>';
@@ -7076,7 +7271,11 @@ function dtRenderConfig(){
   html+='<button class="btn btn-sm" style="width:100%;background:#E24B4A;color:#fff;" onclick="dtDeleteBox()">Delete field</button>';
   c.innerHTML=html;
 }
+function dtUseBind(){ var b=dtFindBox(dtState.selId); if(!b||!b.sugBind) return; b.type='prefill'; b.bind=b.sugBind; b.label=dtPrefillLabel(b.bind); delete b.sugBind; delete b.owner; delete b.required; dtRenderBoxes(); dtRenderConfig(); }
+window.dtUseBind=dtUseBind;
 function dtUpdateBox(field,val){ var b=dtFindBox(dtState.selId); if(!b) return; b[field]=val; if(field==='bind') b.label=dtPrefillLabel(val); if(field==='role') window._dtLastRole=val;
+  if(field==='label'){ delete b.aiSet; }
+  if(field==='owner' && val!=='me') delete b.sugBind;
   if(field==='owner'){ if(val==='me'){ delete b.owner; delete b.required; } else if(b.required===undefined && b.type!=='check') b.required=true; dtRenderConfig(); }
   dtRenderBoxes(); }
 function dtDeleteBox(){ dtState.boxes=(dtState.boxes||[]).filter(function(x){return x.id!==dtState.selId;}); dtState.selId=null; document.getElementById('dt-config').style.display='none'; dtRenderBoxes(); }
@@ -7085,8 +7284,18 @@ async function dtSaveTemplate(){
   var name=document.getElementById('dt-name').value.trim();
   if(!name){ alert('Give the template a name first.'); return; }
   if(!(dtState.boxes||[]).length){ if(!confirm('No fields placed yet — save anyway?')) return; }
+  // Quick fill shows only the label. Catch the ones that would mean nothing there.
+  var need=(dtState.boxes||[]).filter(dtNeedsLabel);
+  if(need.length && !confirm(need.length+' box'+(need.length===1?' has':'es have')+' no real label (marked \u201cneeds a label\u201d). Quick fill shows only the label, so nobody will know what goes there.\n\nOK = save anyway.  Cancel = show me the first one.')){
+    var f=need.slice().sort(function(a,b){ return (a.page-b.page)||(a.y-b.y); })[0];
+    dtState.selId=f.id; if(f.page!==dtState.curPage) await dtRenderPage(f.page); else { dtRenderBoxes(); }
+    dtRenderConfig(); setTimeout(function(){ var i=document.getElementById('dt-lbl'); if(i) i.focus(); }, 50);
+    return;
+  }
   var btn=document.getElementById('dt-save-btn'); var old=btn.textContent; btn.disabled=true; btn.textContent='Saving…';
   try{
+    try { await dtCaptureCtx(); } catch(_){}
+    (dtState.boxes||[]).forEach(function(b){ delete b.sugLabel; delete b.sugBind; });
     var id=dtState.id || ('tpl_'+Date.now());
     var pdfPath=dtState.pdfPath || dtStoragePath(id);
     var pdfUrl=dtState.pdfUrl;
@@ -7339,20 +7548,23 @@ function dtFillRenderFields(){
     return '<div style="margin-bottom:9px;border-left:3px solid #2563EB;padding-left:9px;">'+lbl
       +'<input class="dt-fill-pf" data-bind="'+b.bind+'"'+pfAc+' value="'+escapeHtml(raw)+'" style="width:100%;padding:7px;border:1px solid var(--border);border-radius:7px;font-size:13px;box-sizing:border-box;"/></div>';
   }
+  // A vague label gets the words printed around it on the form, so it still makes sense here.
+  function qfHint(b){ return (dtNeedsLabel(b) && b.ctx) ? '<div style="font-size:10.5px;color:var(--text3);margin:1px 0 3px;">Page '+(b.page||1)+' of the form: \u201c'+escapeHtml(b.ctx)+'\u201d</div>' : ''; }
   function ckField(b,tplId){
-    return '<label style="display:flex;align-items:center;gap:8px;margin-bottom:6px;font-size:13px;cursor:pointer;border-left:3px solid #7C3AED;padding:3px 0 3px 9px;"><input type="checkbox" class="dt-fill-ck" data-tpl="'+tplId+'" data-id="'+b.id+'" style="width:16px;height:16px;flex-shrink:0;"/> '+escapeHtml(b.label||'Checkbox')+'</label>';
+    return '<label style="display:flex;align-items:center;gap:8px;margin-bottom:'+(qfHint(b)?'0':'6px')+';font-size:13px;cursor:pointer;border-left:3px solid #7C3AED;padding:3px 0 3px 9px;"><input type="checkbox" class="dt-fill-ck" data-tpl="'+tplId+'" data-id="'+b.id+'" style="width:16px;height:16px;flex-shrink:0;"/> '+escapeHtml(b.label||'Checkbox')+'</label>'
+      +(qfHint(b)?'<div style="padding-left:36px;margin-bottom:6px;">'+qfHint(b)+'</div>':'');
   }
   function csField(b,tplId){
     var tall=(b.h>0.04);
     var csAc=(!tall && /address/i.test(b.label||'')) ? ' autocomplete="street-address"' : '';
     return '<div style="margin-bottom:9px;border-left:3px solid #D97706;padding-left:9px;">'
-      +'<label style="font-size:11px;font-weight:600;color:#b45309;display:block;margin-bottom:2px;">'+escapeHtml(b.label||'Field')+'</label>'
+      +'<label style="font-size:11px;font-weight:600;color:#b45309;display:block;margin-bottom:2px;">'+escapeHtml(b.label||'Field')+'</label>'+qfHint(b)
       +(tall?'<textarea class="dt-fill-cs" data-tpl="'+tplId+'" data-id="'+b.id+'" style="width:100%;padding:7px;border:1px solid var(--border);border-radius:7px;font-size:13px;height:70px;resize:vertical;box-sizing:border-box;"></textarea>'
             :'<input class="dt-fill-cs" data-tpl="'+tplId+'" data-id="'+b.id+'"'+csAc+' style="width:100%;padding:7px;border:1px solid var(--border);border-radius:7px;font-size:13px;box-sizing:border-box;"/>')+'</div>';
   }
   function dateField(b,tplId){
     return '<div style="margin-bottom:9px;border-left:3px solid #0891B2;padding-left:9px;">'
-      +'<label style="font-size:11px;font-weight:600;color:#0e7490;display:block;margin-bottom:2px;">'+escapeHtml(b.label||'Date')+'</label>'
+      +'<label style="font-size:11px;font-weight:600;color:#0e7490;display:block;margin-bottom:2px;">'+escapeHtml(b.label||'Date')+'</label>'+qfHint(b)
       +'<input type="date" class="dt-fill-cs" data-date="1" data-tpl="'+tplId+'" data-id="'+b.id+'" style="width:100%;padding:7px;border:1px solid var(--border);border-radius:7px;font-size:13px;box-sizing:border-box;"/></div>';
   }
   function fieldHtml(b,tplId){
@@ -8763,7 +8975,7 @@ var HELP_DEFAULTS = {
   smartplans:  { title:'How to use Smart Plans', body:'<strong>To use it:</strong> pick a contact or segment and apply a plan — NestTrack then fires the scheduled follow-ups (texts, emails, tasks) for you. <strong>Where it connects:</strong> it runs off your Clients and their status, so as people move through your pipeline the right touches keep going out in the background. Set it once; leads and past clients stop going cold.' },
   email:       { title:'How to use the Email Builder', body:'<strong>To use it:</strong> pick your contacts, choose or build a branded template, and send. <strong>Where it connects:</strong> emails go out from your own address (once your sending domain is set), and milestone emails auto-pull the real dates from the deal — you just review and approve. Everything stays on your brand.' },
   docs:        { title:'How to use Doc Generation', body:'<strong>To use it:</strong> pick a template, and NestTrack auto-fills it from the deal and client info you already have. You can also give clients a plain-English explainer of what each document means. <strong>Where it connects:</strong> filled docs feed the client timeline, so everyone can see what’s signed and what’s coming next.' },
-  doctemplates:{ title:'How to set up Doc Templates', body:'<strong>To use it (team leader):</strong> upload a blank PDF form once and drop in the fields it needs (name, address, price, dates). Save sets as Packages (e.g. an Offer Package). <strong>Where it connects:</strong> once a template is mapped, every agent can generate filled docs from their deals in one tap — you map it once, the whole team benefits.' },
+  doctemplates:{ title:'How to set up Doc Templates', body:'<strong>To use it (team leader):</strong> upload a blank PDF form once and place the fields it needs. Pick who it\u2019s for (Me, or Buyer 1, Seller 2\u2026 each in its own color), pick a tool (Checkbox, Date, Text, Signature, Initials, Date signed, or a deal fact like the address or closing date), then click each spot. The tool stays on until you click it again or press Esc. Boxes snap to the blank line and get a suggested label from the words around it; click the label and type to replace it. Quick fill shows only the label, so write it to make sense without the form (\u201cEarnest money deposit ($)\u201d, \u201cAppraisal contingency: IS contingent\u201d); boxes without one are marked \u201cneeds a label\u201d. Your connected AI can also label them: tell it \u201cLabel the blanks on my [form] template.\u201d Save sets as Packages (e.g. an Offer Package). <strong>Where it connects:</strong> once a template is mapped, every agent can generate filled docs from their deals in one tap — you map it once, the whole team benefits.' },
   netsheet:    { title:'How to use the Net Sheet', body:'<strong>To use it:</strong> enter the sale price and the seller’s costs, and it calculates their estimated take-home. <strong>Where it connects:</strong> use it live on listing appointments or when comparing offers — it’s a fast trust-builder when a seller asks “what do I actually walk away with?”' },
   marketing:   { title:'How to use Marketing', body:'<strong>To use it:</strong> this is your hub for staying in front of people — send branded emails, run Smart Plans, and generate marketing pieces. <strong>Where it connects:</strong> it pulls from your Clients list and their segments, so you can target the right group (past clients, sphere, leads) without building lists by hand.' },
   onboarding:  { title:'How to use Onboarding', body:'<strong>To use it:</strong> work through the checklist to set up your account — profile, integrations, branding. Team leaders can hit <em>Edit</em> to customize the steps and categories for their agents. <strong>Where it connects:</strong> your progress shows on the team’s accountability dashboard, so leaders can see who’s set up and who needs a nudge.' },

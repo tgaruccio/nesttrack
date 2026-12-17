@@ -4,7 +4,8 @@
    Fields are fractions of the page as it is displayed (top-left origin); pdf-lib draws in
    points from the bottom-left, so every position is mapped, including rotated pages. */
 (function () {
-  var COLORS = ['#2563EB', '#7C3AED', '#D97706', '#0891B2', '#DB2777', '#059669', '#DC2626', '#4F46E5'];
+  // One color per role in the standard list, so Buyer 1, Buyer 2, Seller 1, the agents… never share one.
+  var COLORS = ['#2563EB', '#7C3AED', '#D97706', '#0891B2', '#DB2777', '#059669', '#DC2626', '#4F46E5', '#65A30D', '#C2410C', '#9333EA', '#0369A1', '#A16207', '#BE185D', '#475569'];
   function roleColor(role, roles) {
     var i = (roles || []).indexOf(role);
     if (i < 0) { var h = 0; String(role || '').split('').forEach(function (c) { h = (h * 31 + c.charCodeAt(0)) | 0; }); i = Math.abs(h); }
