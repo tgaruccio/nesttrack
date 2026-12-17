@@ -2225,7 +2225,7 @@ setTimeout(function(){
     <div class="dts" data-sec="tp">
       <div class="dts-h"><button class="dts-t" onclick="dtSec('tp')"><span class="dts-c">▾</span> 📄 Templates <span class="dts-n" id="dts-n-tp"></span></button><span style="flex:1;"></span>
         <button class="btn btn-sm btn-g" onclick="dtNewTemplate()">+ New Template</button></div>
-      <div class="dts-b"><div id="dt-filter"></div>
+      <div class="dts-b"><input id="dt-q" type="search" placeholder="Search templates" autocomplete="off" oninput="window._dtQ=this.value;dtRenderLibrary()" style="width:100%;max-width:340px;box-sizing:border-box;margin:0 0 10px;padding:7px 10px;border:1px solid var(--border);border-radius:8px;font-size:13px;"/><div id="dt-filter"></div>
         <div id="dt-library" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px;"></div></div>
     </div>
   </div>
@@ -6546,10 +6546,10 @@ async function loadAssignedAgentProfile() {
 // Prefill chips — keys MUST match what the fill engine reads from a deal (Part B/fill).
 const DT_PREFILLS = [
   { g:'Buyers & sellers', items:[
-    {k:'buyerName',label:'Buyer Name'}, {k:'buyer2',label:'Buyer 2'}, {k:'buyer3',label:'Buyer 3'}, {k:'buyer4',label:'Buyer 4'},
-    {k:'allBuyers',label:'All Buyers (Jordan and Casey Rivera)'}, {k:'buyerEmail',label:'Buyer Email'}, {k:'buyerPhone',label:'Buyer Phone'},
-    {k:'sellerName',label:'Seller Name'}, {k:'seller2',label:'Seller 2'}, {k:'seller3',label:'Seller 3'}, {k:'seller4',label:'Seller 4'},
-    {k:'allSellers',label:'All Sellers'}, {k:'sellerEmail',label:'Seller Email'}, {k:'sellerPhone',label:'Seller Phone'}
+    {k:'buyerName',label:'Buyer 1'}, {k:'buyer2',label:'Buyer 2'}, {k:'buyer3',label:'Buyer 3'}, {k:'buyer4',label:'Buyer 4'},
+    {k:'allBuyers',label:'All buyers'}, {k:'buyerEmail',label:'Buyer 1 email'}, {k:'buyerPhone',label:'Buyer 1 phone'},
+    {k:'sellerName',label:'Seller 1'}, {k:'seller2',label:'Seller 2'}, {k:'seller3',label:'Seller 3'}, {k:'seller4',label:'Seller 4'},
+    {k:'allSellers',label:'All sellers'}, {k:'sellerEmail',label:'Seller 1 email'}, {k:'sellerPhone',label:'Seller 1 phone'}
   ]},
   { g:'Agents', items:[
     {k:'buyerAgent',label:'Buyer Agent'}, {k:'buyerAgentBrokerage',label:'Buyer Agent Brokerage'}, {k:'buyerAgentEmail',label:'Buyer Agent Email'}, {k:'buyerAgentPhone',label:'Buyer Agent Phone'}, {k:'buyerAgentLicense',label:'Buyer Agent License #'},
@@ -6789,6 +6789,14 @@ function dtRenderLibrary(){
     grid.innerHTML='<div style="grid-column:1/-1;color:var(--text3);font-size:13px;padding:30px;text-align:center;border:1px dashed var(--border);border-radius:10px;">No templates yet. Tap <b>+ New Template</b> to map your first form — start with a short one like an ROC or addendum.</div>';
     return;
   }
+  // Search: by name or folder name.
+  var q=String(window._dtQ||'').trim().toLowerCase();
+  if (q) {
+    var hits=all.filter(function(t){ return ((t.name||'')+' '+_dtFoldersOf(t).map(function(f){ return fname[f]||''; }).join(' ')).toLowerCase().indexOf(q)!==-1; });
+    if (ntp) ntp.textContent='('+hits.length+' of '+all.length+')';
+    grid.innerHTML = hits.length ? hits.map(_dtCard).join('') : '<div style="grid-column:1/-1;color:var(--text3);font-size:13px;padding:14px 2px;">No templates match \u201c'+escapeHtml(window._dtQ)+'\u201d.</div>';
+    return;
+  }
   grid.innerHTML=all.map(_dtCard).join('');
 }
 function _dtCard(tp){
@@ -6949,7 +6957,13 @@ function dtFolderPick(fid){
 }
 // The checkboxes on the templates, and the bar that acts on the ones picked.
 function dtSelToggle(id, on){ if (on) _dtSel[id]=1; else delete _dtSel[id]; var c=document.querySelectorAll('.dt-ck[data-id="'+id+'"]'); c.forEach(function(x){ x.checked=on; var card=x.closest('.dt-tc'); if (card) card.classList.toggle('sel', on); }); dtSelBar(); }
-function dtSelAll(on){ (window._dtTemplates||[]).forEach(function(t){ if (t.shared) return; if (on) _dtSel[t.id]=1; else delete _dtSel[t.id]; }); dtRenderLibrary(); }
+// While searching, Select all picks just the ones that match.
+function dtSelAll(on){
+  var q=String(window._dtQ||'').trim().toLowerCase(), fname={}; _dtFolders().forEach(function(f){ fname[f.id]=f.name; });
+  var match=function(t){ return !q || ((t.name||'')+' '+_dtFoldersOf(t).map(function(f){ return fname[f]||''; }).join(' ')).toLowerCase().indexOf(q)!==-1; };
+  (window._dtTemplates||[]).forEach(function(t){ if (t.shared) return; if (on) { if (match(t)) _dtSel[t.id]=1; } else delete _dtSel[t.id]; });
+  dtRenderLibrary();
+}
 function dtSelBar(){
   var el=document.getElementById('dt-filter'); if (!el) return;
   var ids=Object.keys(_dtSel), n=ids.length, own=(window._dtTemplates||[]).filter(function(t){ return !t.shared; }).length;
@@ -7312,9 +7326,12 @@ function dtRenderPalette(){
   html+='<select onchange="if(this.value)dtSetWho(this.value)" style="font-size:11px;padding:3px;border-radius:999px;border:1px solid var(--border);"><option value="">More\u2026</option>'+more.map(function(r){ return '<option>'+escapeHtml(r)+'</option>'; }).join('')+'</select></div>';
   html+='<div style="font-size:10.5px;color:var(--text3);margin-top:5px;line-height:1.4;">'+(who==='me'?'<b>Me:</b> you fill these in Quick fill, before sending.':'<b>'+escapeHtml(who)+'</b> fills or signs these while signing.')+'</div>';
   // Tools stay on: pick one, then click the form, click, click. Click the tool again (or Esc) to stop.
-  var tb=function(t, lbl){ var on=tool===t; return '<button class="btn btn-sm" onclick="dtSetTool(\''+t+'\')" style="flex:1 1 46%;font-size:12px;'+(on?'background:var(--text,#111);color:#fff;':'')+'">'+lbl+'</button>'; };
-  html+=sec('Place on the form')+'<div style="display:flex;flex-wrap:wrap;gap:5px;">'+tb('check','\u2611 Checkbox')+tb('date','\ud83d\udcc6 Date')+tb('custom','T Text')+'</div>';
-  html+='<div style="display:flex;flex-wrap:wrap;gap:5px;margin-top:5px;">'+tb('sig','\u270d\ufe0f Signature')+tb('init','Initials')+tb('datesigned','Date signed')+'</div>';
+  // Same look as the app's other buttons; the one you're placing with is solid green.
+  var tb=function(t, ic, lbl){ var on=tool===t;
+    return '<button type="button" class="btn btn-sm'+(on?' btn-g':'')+'" onclick="dtSetTool(\''+t+'\')" aria-pressed="'+(on?'true':'false')+'" style="display:flex;align-items:center;gap:6px;justify-content:flex-start;width:100%;min-width:0;padding:7px 9px;font-size:12.5px;font-weight:600;'+(on?'':'background:var(--surface2);color:var(--text);border:1px solid var(--border);')+'"><span style="width:16px;text-align:center;flex-shrink:0;">'+ic+'</span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">'+lbl+'</span></button>'; };
+  html+=sec('Place on the form')+'<div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">'
+    + tb('check','\u2611','Checkbox')+tb('date','\ud83d\udcc6','Date')+tb('custom','<b style="font-family:Georgia,serif;">T</b>','Text')
+    + tb('sig','\u270d\ufe0f','Signature')+tb('init','<b style="font-size:10px;">AB</b>','Initials')+tb('datesigned','\ud83d\udcc5','Date signed')+'</div>';
   html+='<div id="dt-hint" style="font-size:10.5px;color:var(--text3);margin-top:6px;line-height:1.45;">'+dtHintText()+'</div>';
   html+=sec('Deal facts (fill in by themselves)')+'<input id="dt-fq" placeholder="Search: price, closing, agent\u2026" oninput="dtFilterFacts(this.value)" style="width:100%;box-sizing:border-box;padding:6px 8px;border:1px solid var(--border);border-radius:6px;font-size:12px;margin-bottom:4px;"/>';
   DT_PREFILLS.forEach(function(grp){
@@ -38253,20 +38270,29 @@ async function sgPickTemplates(dealId, intoFolder){
       + pkgs.map(function(pk){ return '<button class="btn btn-sm" style="margin:0 6px 6px 0;background:#EEF2FF;color:#3730A3;" onclick="sgPickPackage(\''+dealId+'\',\''+pk.id+'\')">\ud83d\udce6 '+partnerEsc(pk.name||'Untitled')+'</button>'; }).join('')
       : '')
     + '<div style="font-size:11px;font-weight:700;text-transform:uppercase;color:var(--text3);margin:'+(pkgs.length?'10px':'0')+' 0 6px;">Forms</div>'
+    + (tpls.length>5 ? '<input id="sgp-q" type="search" placeholder="Search forms" autocomplete="off" style="width:100%;box-sizing:border-box;margin-bottom:8px;padding:8px 10px;border:1px solid var(--border);border-radius:8px;font-size:14px;"/>' : '')
     // Folders just narrow the list down; you still tick the ones you want.
     + (fds.length ? '<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px;"><button class="btn btn-sm sgp-fd" data-f="" style="background:var(--green-dk,#166534);color:#fff;">All</button>'
       + fds.map(function(f){ return '<button class="btn btn-sm sgp-fd" data-f="'+f.id+'" style="background:#FEF3C7;color:#92400E;">\ud83d\udcc1 '+partnerEsc(f.name)+' <span style="opacity:.7;">('+f.n+')</span></button>'; }).join('')+'</div>' : '')
     + tpls.map(function(t){ var fl=fOf(t).filter(function(f){ return fname[f]; });
-      return '<label class="sgp-row" data-f=" '+partnerEsc(fOf(t).join(' '))+' " style="display:flex;align-items:center;gap:9px;padding:8px 10px;margin-bottom:6px;border:1px solid var(--border);border-radius:8px;cursor:pointer;font-size:13px;"><input type="checkbox" class="sgp-ck" value="'+t.id+'" style="width:16px;height:16px;"/> \ud83d\udcc4 '+partnerEsc(t.name||'Untitled')+(fl.length?' <span style="margin-left:auto;font-size:11px;color:var(--text3);">\ud83d\udcc1 '+partnerEsc(fl.map(function(f){ return fname[f]; }).join(', '))+'</span>':'')+'</label>'; }).join('')
+      return '<label class="sgp-row" data-f=" '+partnerEsc(fOf(t).join(' '))+' " data-q="'+partnerEsc(((t.name||'')+' '+fl.map(function(f){ return fname[f]; }).join(' ')).toLowerCase())+'" style="display:flex;align-items:center;gap:9px;padding:8px 10px;margin-bottom:6px;border:1px solid var(--border);border-radius:8px;cursor:pointer;font-size:13px;"><input type="checkbox" class="sgp-ck" value="'+t.id+'" style="width:16px;height:16px;"/> \ud83d\udcc4 '+partnerEsc(t.name||'Untitled')+(fl.length?' <span style="margin-left:auto;font-size:11px;color:var(--text3);">\ud83d\udcc1 '+partnerEsc(fl.map(function(f){ return fname[f]; }).join(', '))+'</span>':'')+'</label>'; }).join('')
     + '<div id="sgp-err" style="color:#DC2626;font-size:12px;margin-top:6px;"></div>'
     + '<div style="display:flex;gap:8px;margin-top:8px;"><button class="btn btn-g" id="sgp-go" style="flex:1;">\u270d\ufe0f Open</button>'
     + '<button class="btn" id="sgp-add" style="flex:1;background:var(--surface2);color:var(--text);border:1px solid var(--border);">'+(dealId?'\u2795 Add to deal':'\u2795 Save for later')+'</button></div>';
   var m=_sgModal('sg-pick', '\ud83d\udcc4 Create new document', body);
+  // The folder chip and the search box narrow the list together. Ticked forms stay ticked when hidden.
+  var curF='', show=function(){
+    var q=String((document.getElementById('sgp-q')||{}).value||'').trim().toLowerCase(), n=0;
+    m.querySelectorAll('.sgp-row').forEach(function(r){ var on=(!curF || r.dataset.f.indexOf(' '+curF+' ')!==-1) && (!q || r.dataset.q.indexOf(q)!==-1); r.style.display=on?'flex':'none'; if (on) n++; });
+    var no=document.getElementById('sgp-none'); if (!no) { no=document.createElement('div'); no.id='sgp-none'; no.style.cssText='font-size:12.5px;color:var(--text3);padding:6px 2px;'; document.getElementById('sgp-err').parentNode.insertBefore(no, document.getElementById('sgp-err')); }
+    no.textContent = n ? '' : 'No forms match.';
+  };
   m.querySelectorAll('.sgp-fd').forEach(function(b){ b.onclick=function(){
-    var f=b.dataset.f;
+    curF=b.dataset.f;
     m.querySelectorAll('.sgp-fd').forEach(function(x){ var on=x===b; x.style.background=on?'var(--green-dk,#166534)':(x.dataset.f?'#FEF3C7':'var(--surface2)'); x.style.color=on?'#fff':(x.dataset.f?'#92400E':'var(--text2)'); });
-    m.querySelectorAll('.sgp-row').forEach(function(r){ r.style.display=(!f || r.dataset.f.indexOf(' '+f+' ')!==-1)?'flex':'none'; });
+    show();
   }; });
+  var sq=document.getElementById('sgp-q'); if (sq) { sq.oninput=show; if (window.matchMedia && matchMedia('(pointer:fine)').matches) sq.focus(); }
   var pick=function(){ var ids=Array.prototype.map.call(m.querySelectorAll('.sgp-ck:checked'), function(c){ return c.value; });
     if (!ids.length) document.getElementById('sgp-err').textContent='Pick at least one form.'; return ids; };
   document.getElementById('sgp-go').onclick=function(){ var ids=pick(); if (ids.length) _sgOpenTemplates(dealId, ids, this); };
