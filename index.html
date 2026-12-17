@@ -4641,13 +4641,16 @@ textarea.pln-in.short{min-height:140px;}
       <!-- BATCH STATUS + SEGMENT (appears after upload) -->
       <div id="import-batch-opts" style="display:none;flex-direction:column;gap:10px;">
         <div>
-          <label class="flabel">Add all as Status</label>
-          <select id="import-status-sel" style="width:100%;box-sizing:border-box;font-size:13px;">
+          <label class="flabel">Status for anyone without one</label>
+          <select id="import-status-sel" onchange="if(window._importRows&&_importRows.length)_impDrawStatusMap()" style="width:100%;box-sizing:border-box;font-size:13px;">
             <option value="pipeline">Pipeline (lead)</option>
             <option value="active">Active client</option>
-            <option value="past">Past client</option>
             <option value="nurture">Nurture / long-term</option>
+            <option value="cold">Cold</option>
+            <option value="past">Past client</option>
+            <option value="contact">Contact only</option>
           </select>
+          <div style="font-size:11px;color:var(--text3);margin-top:3px;">Used when your file has no status column, or a row’s status is blank.</div>
         </div>
         <div>
           <label class="flabel">Add all to Segment</label>
@@ -53728,6 +53731,9 @@ var IMPORT_FIELDS = [
   { key:'zip',       label:'Zip / Postal', hints:['zip','zipcode','postal','postalcode','postcode','mailingzip'], subs:['zip','postal','postcode'], avoid:_IMP_NOTHOME },
   { key:'notes',     label:'Notes',      hints:['notes','note','comment','comments','remarks'], subs:['note','comment','remark'], avoid:['agent'] },
   { key:'journey',   label:'Buyer or seller', hints:['type','leadtype','clienttype','contacttype','buyerseller','journeytype','role'], subs:['leadtype','clienttype','contacttype','buyerorseller'], avoid:['property','phone','email'] },
+  // Their status in the old CRM (Lofty calls it "Pipeline": New Leads, Hot, Showing, Nurturing/Cold…).
+  // Each value is matched to a NestTrack status in "Match statuses" below the columns.
+  { key:'status',    label:'Status', hints:['pipeline','stage','status','leadstatus','crmstatus','pipelinestage','leadstage','contactstatus'], subs:['pipeline','leadstatus','stage'], avoid:['agent','state','date'] },
   { key:'segment',   label:'Segment / group', hints:['segment','segments','group','list','category'], subs:['segment'], avoid:['agent'] },
   // Lofty (and others) keep "tags" apart from segments; here they become segments too.
   { key:'tag',       label:'Tags (become segments)', hints:['tag','tags','label','labels'], subs:['tag'], avoid:['agent'] },
@@ -53776,6 +53782,7 @@ function previewCSV(event) {
     _csvDataRows = [];
     for (var i=1;i<lines.length;i++){ _csvDataRows.push(_parseCsvLine(lines[i])); }
     _importMapping = _importGuess(_csvHeaders);
+    _impStatusMap = {};
     renderImportMapping();
     populateImportSegmentDropdown();
     document.getElementById('import-mapping').style.display='flex';
@@ -53805,8 +53812,30 @@ function renderImportMapping(){
 
 function onImportMapChange(sel){
   _importMapping[sel.getAttribute('data-field')] = parseInt(sel.value,10);
+  if (sel.getAttribute('data-field')==='status') _impStatusMap = {};
   rebuildImportRowsFromMapping();
 }
+// ── Statuses from the old CRM ──
+var IMP_STATUSES = [['pipeline','Pipeline (lead)'],['active','Active client'],['nurture','Nurture / long-term'],['cold','Cold'],['past','Past client'],['contact','Contact only']];
+var _impStatusMap = {};   // the column's value (lowercase) -> NestTrack status the agent picked
+function _impStatusGuess(v){
+  var s=String(v||'').toLowerCase();
+  if (/past|closed|sold|former client/.test(s)) return 'past';
+  if (/cold|dead|lost|inactive|archiv|junk|do not/.test(s)) return 'cold';
+  if (/nurtur|long.?term|drip|future/.test(s)) return 'nurture';
+  if (/appoint|showing|pending|contract|active|offer|escrow|listing|client/.test(s)) return 'active';
+  if (/contact only|sphere|vendor|agent|referral partner/.test(s)) return 'contact';
+  return 'pipeline';   // New Leads, Attempting Contact, Hot, Warm…
+}
+// A segment or tag that really is a status (Past Clients, Nurture Leads). Past wins over nurture.
+function _impStatusFromGroups(list){
+  var low=list.map(function(x){ return String(x).toLowerCase().replace(/[^a-z]/g,''); });
+  if (low.some(function(x){ return /^pastclients?$|^pastclient/.test(x); })) return 'past';
+  if (low.some(function(x){ return /^nurture/.test(x); })) return 'nurture';
+  return '';
+}
+function onImpStatusPick(sel){ _impStatusMap[sel.getAttribute('data-v')] = sel.value; rebuildImportRowsFromMapping(); }
+window.onImpStatusPick = onImpStatusPick;
 window.onImportMapChange = onImportMapChange;
 
 function rebuildImportRowsFromMapping(){
@@ -53848,7 +53877,12 @@ function rebuildImportRowsFromMapping(){
     // neither (renter, investor, other) or isn't mapped. Drives the Buyers/Sellers filters.
     var leadType = '';
     if (/sell|list/.test(jt) && /buy/.test(jt)) leadType = 'both'; else if (/sell|list/.test(jt)) leadType = 'seller'; else if (/buy/.test(jt)) leadType = 'buyer';
+    // Status: a segment/tag like Past Clients decides it; otherwise the status column, as matched.
+    var rawSt = val(row,'status'), stKey = rawSt.toLowerCase();
+    if (stKey && !_impStatusMap[stKey]) _impStatusMap[stKey] = _impStatusGuess(rawSt);
+    var rowSt = _impStatusFromGroups(list(val(row,'segment')).concat(list(val(row,'tag')))) || (stKey ? _impStatusMap[stKey] : '');
     _importRows.push({
+      crmStatusFromFile: rowSt,
       firstName: fn, lastName: val(row,'lastName'),
       email: em, email2: val(row,'p2email') || val(row,'email2'),
       phone: ph, phone2: val(row,'p2phone') || val(row,'phone2'),
@@ -53874,6 +53908,7 @@ function rebuildImportRowsFromMapping(){
   var confirmBtn = document.getElementById('import-confirm-btn');
 
   infoEl.textContent = _importRows.length + ' contact'+ (_importRows.length!==1?'s':'') +' ready to import.';
+  _impDrawStatusMap();
 
   if (_importConflicts.length) {
     conflictsWrap.style.display = 'block';
@@ -53883,6 +53918,7 @@ function rebuildImportRowsFromMapping(){
         +'<div><strong>'+_importConflicts.length+'</strong> of these are already in NestTrack (same email). For them:</div>'
         +'<select id="import-dup-mode" style="font-size:12.5px;padding:6px;">'
         +'<option value="update" selected>Update them \u2014 fill in anything blank (segment, birthday, address\u2026). Never overwrites.</option>'
+        +(_importMapping.status>=0 || _importRows.some(function(r){ return r.crmStatusFromFile; }) ? '<option value="status">Update them and set their status from this file (fixes contacts that came in as all Pipeline)</option>' : '')
         +'<option value="skip">Skip them \u2014 leave them exactly as they are</option>'
         +'<option value="copy">Add them again as new contacts (creates duplicates)</option>'
         +'</select>'
@@ -53908,6 +53944,30 @@ function rebuildImportRowsFromMapping(){
   if (confirmBtn) confirmBtn.style.display = _importRows.length ? 'inline-flex' : 'none';
 }
 window.rebuildImportRowsFromMapping = rebuildImportRowsFromMapping;
+// "Match statuses": each value in their status column, with the NestTrack status it becomes, and
+// how the whole file splits. Sits right under the column matching.
+function _impDrawStatusMap(){
+  var host=document.getElementById('import-status-map');
+  if (!host) { var mp=document.getElementById('import-mapping'); if (!mp) return; host=document.createElement('div'); host.id='import-status-map'; host.style.cssText='display:flex;flex-direction:column;gap:6px;'; mp.appendChild(host); }
+  var idx=_importMapping.status, counts={}, byVal={};
+  var fallback=((document.getElementById('import-status-sel')||{}).value)||'pipeline';
+  _importRows.forEach(function(r){ var s=r.crmStatusFromFile||fallback; counts[s]=(counts[s]||0)+1; });
+  if (idx>=0) _csvDataRows.forEach(function(row){ var v=String(row[idx]||'').trim(); if (v) byVal[v]=(byVal[v]||0)+1; });
+  var vals=Object.keys(byVal).sort(function(a,b){ return byVal[b]-byVal[a]; }).slice(0,40);
+  var label={}; IMP_STATUSES.forEach(function(s){ label[s[0]]=s[1]; });
+  var opt=function(cur){ return IMP_STATUSES.map(function(s){ return '<option value="'+s[0]+'"'+(s[0]===cur?' selected':'')+'>'+s[1]+'</option>'; }).join(''); };
+  var groupsPast=_importRows.filter(function(r){ return r.crmStatusFromFile==='past' && _impStatusFromGroups(r.tags||[])==='past'; }).length;
+  host.innerHTML = (vals.length ? '<div style="font-size:13px;font-weight:600;margin-top:6px;">Match statuses</div>'
+      + '<div style="font-size:11px;color:var(--text3);margin-top:-4px;">Each status in your file, and what it becomes in NestTrack.</div>'
+      + vals.map(function(v){ var k=v.toLowerCase();
+        return '<div style="display:flex;align-items:center;gap:8px;"><div style="flex:0 0 140px;font-size:12.5px;color:var(--text2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="'+escapeHtml(v)+'">'+escapeHtml(v)+' <span style="color:var(--text3);">('+byVal[v]+')</span></div>'
+          + '<select data-v="'+escapeHtml(k)+'" onchange="onImpStatusPick(this)" style="flex:1;font-size:12.5px;">'+opt(_impStatusMap[k]||_impStatusGuess(v))+'</select></div>'; }).join('')
+      + '<div style="font-size:11px;color:var(--text3);">Anyone in a <b>Past Clients</b> segment or tag comes in as Past client, and <b>Nurture</b> segments as Nurture, whatever the column says.</div>'
+    : '')
+    + (_importRows.length ? '<div style="font-size:12px;background:var(--surface2);border-radius:8px;padding:7px 10px;margin-top:4px;"><b>This file comes in as:</b> '
+      + IMP_STATUSES.filter(function(s){ return counts[s[0]]; }).map(function(s){ return s[1].replace(/ \(lead\)| \/ long-term/,'')+' '+counts[s[0]].toLocaleString(); }).join(' \u00b7 ')+'</div>' : '');
+}
+window._impDrawStatusMap = _impDrawStatusMap;
 
 function populateImportSegmentDropdown(){
   var sel = document.getElementById('import-segment-sel'); if(!sel) return;
@@ -53945,7 +54005,7 @@ async function confirmImport() {
   var toImport = _importRows.filter(function(r){
     var k = String(r.email||'').trim().toLowerCase();
     if (!k || !_byEmail[k] || dupMode === 'copy') return true;
-    if (dupMode === 'update') dupRows.push(r); else skipEmails.push(k);
+    if (dupMode === 'update' || dupMode === 'status') dupRows.push(r); else skipEmails.push(k);
     return false;
   });
   var agentId = userProfile.agentId || '';
@@ -54013,7 +54073,7 @@ async function confirmImport() {
       agentId: agentId, lenderId: 'none', role: 'buyer',
       journeyType: r.journeyType || 'buyer',
       leadType: r.leadType || '',
-      crmStatus: batchStatus || 'pipeline',
+      crmStatus: r.crmStatusFromFile || batchStatus || 'pipeline',
       segment: batchSegment || (r.segment||''),
       currentStep: 0, currentSellerStep: 0,
       portalAccess: false, isContact: true,
@@ -54054,12 +54114,15 @@ async function confirmImport() {
     fill('leadType', r2.leadType);
     fill('agentNotes', r2.notes);
     fill('segment', batchSegment || r2.segment);
+    // Asked for: their status from this file replaces the old one (only when the file has one).
+    if (dupMode === 'status' && r2.crmStatusFromFile && r2.crmStatusFromFile !== b.crmStatus) patch.crmStatus = r2.crmStatusFromFile;
     var filledFields = Object.assign({}, patch);
     var tagsNow = Array.isArray(b.tags) ? b.tags.slice() : [];
     var tagsAdd = (r2.tags||[]).filter(function(t){ return tagsNow.indexOf(t) === -1; });
     if (tagsAdd.length) patch.tags = tagsNow.concat(tagsAdd).slice(0, 40);
     if (!Object.keys(patch).length) { unchanged++; doneWork++; continue; }
     patch.importFilled = { id: importId, fields: filledFields };
+    if (patch.crmStatus) patch.importFilled.prev = { crmStatus: b.crmStatus || 'pipeline' };   // so Undo puts the old status back
     updOps.push({ kind:'update', ref: fb.doc(fb.db, 'users', b.uid), data: patch, b: b });
   }
   var ur = await _runBatches(updOps);
@@ -54143,7 +54206,8 @@ async function importUndo(id, btn){
   del.forEach(function(b){ ops.push({ del:true, ref: fb.doc(fb.db, 'users', b.uid) }); });
   filled.forEach(function(b){
     var f = (b.importFilled && b.importFilled.fields) || {}, patch = { importFilled: null };
-    Object.keys(f).forEach(function(k){ if (String(b[k] == null ? '' : b[k]) === String(f[k])) patch[k] = ''; });
+    var pv = (b.importFilled && b.importFilled.prev) || {};
+    Object.keys(f).forEach(function(k){ if (String(b[k] == null ? '' : b[k]) === String(f[k])) patch[k] = Object.prototype.hasOwnProperty.call(pv, k) ? pv[k] : ''; });
     ops.push({ del:false, ref: fb.doc(fb.db, 'users', b.uid), data: patch });
   });
   var ok = 0, bad = 0;
