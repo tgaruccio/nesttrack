@@ -2219,6 +2219,7 @@ setTimeout(function(){
 <div id="dt-builder" style="display:none;position:fixed;inset:0;z-index:9999;background:var(--bg,#fff);flex-direction:column;">
   <div style="display:flex;align-items:center;gap:10px;padding:calc(10px + env(safe-area-inset-top,0px)) 16px 10px;border-bottom:1px solid var(--border);background:var(--card,#fff);flex-wrap:wrap;">
     <input id="dt-name" placeholder="Template name (e.g. Inspection Contingency Amendment)" style="flex:1;min-width:200px;max-width:420px;padding:8px 10px;border:1px solid var(--border);border-radius:8px;font-size:14px;"/>
+    <button class="btn btn-sm" onclick="dtFindAll()" title="Put a box on every checkbox and blank line, for the person you pick" style="background:#059669;color:#fff;border-color:#059669;">⚡ Find the boxes</button>
     <button class="btn btn-sm" onclick="dtAskAi()" title="Your connected AI writes clear labels for every box (and who fills what). It saves first." style="background:#7C3AED;color:#fff;border-color:#7C3AED;"><span data-ai="✨ Label with {AI}" data-ai-key="doclabels">✨ Label with AI</span></button>
     <span id="dt-pagenav" style="display:flex;align-items:center;gap:8px;font-size:13px;color:var(--text3);"></span>
     <div style="flex:1;"></div>
@@ -6983,7 +6984,9 @@ async function dtScanPage(n){
     lines.forEach(function(l){ l.items.sort(function(a,b){ return a.x-b.x; }); l.words=[];
       l.items.forEach(function(it){ var re=/\S+/g, m; while ((m=re.exec(it.s))) l.words.push({ t:m[0], x:at(it, m.index), x2:at(it, m.index+m[0].length) }); });
       // A line number at the left edge of the form is not part of the label.
-      if (l.words.length && /^\d{1,3}$/.test(l.words[0].t) && l.words[0].x<W*0.12) l.words.shift(); });
+      if (l.words.length && /^\d{1,3}$/.test(l.words[0].t) && l.words[0].x<W*0.12) l.words.shift();
+      // The form's own checkbox symbols are boxes, not words.
+      l.words=l.words.filter(function(w){ return !/^[\u2610-\u2612\u25A1\u25A2\u274F-\u2752\u25FB\u25FD]+$/.test(w.t); }); });
     var cands=[];
     lines.forEach(function(l){ l.items.forEach(function(it){ var re=/_{3,}/g, m;
       while ((m=re.exec(it.s))) cands.push({ kind:'blank', px:at(it, m.index), px2:at(it, m.index+m[0].length), top:it.y-it.fs, bot:it.y+1, line:l });
@@ -7014,13 +7017,17 @@ async function dtScanPage(n){
     // Lines found twice (filled and stroked) count once; each gets the line of words it sits on.
     var out=[];
     cands.forEach(function(c){ if (out.some(function(d){ return d.kind===c.kind && Math.abs(d.px-c.px)<2 && Math.abs(d.top-c.top)<2; })) return;
+      // A checkbox drawn as a symbol and as a square is one checkbox.
+      if (c.kind==='box' && out.some(function(d){ return d.kind==='box' && Math.min(d.px2,c.px2)-Math.max(d.px,c.px)>-1 && Math.abs((d.top+d.bot)/2-(c.top+c.bot)/2)<7; })) return;
       if (!c.line) { var cy=c.bot-3, best=null, bd=9; lines.forEach(function(l){ var d=Math.abs(l.y-cy); if (d<bd) { bd=d; best=l; } }); c.line=best; }
       out.push(c); });
     var clean=function(s){ return String(s||'').replace(/_{3,}/g,'___').replace(/\s+/g,' ').replace(/\s+([.,;:)])/g,'$1').trim(); };
     out.forEach(function(c){
       c.x=c.px/W; c.y=c.top/H; c.w=(c.px2-c.px)/W; c.h=(c.bot-c.top)/H;
       var l=c.line; c.label=''; c.before='';
-      if (!l) return;
+      // A blank line with no words on it (an explanation line): what's written above it says what it's for.
+      if (!l) { var ab=null; lines.forEach(function(o){ if (o.y<c.bot-2 && c.bot-o.y<48 && o.words.length && (!ab || o.y>ab.y)) ab=o; });
+        c.ctx=ab ? clean(ab.words.map(function(w){ return w.t; }).join(' ')).slice(0,220) : ''; return; }
       var marks=out.filter(function(d){ return d.line===l; }).sort(function(a,b){ return a.px-b.px; }), mi=marks.indexOf(c);
       var lo=mi>0 ? marks[mi-1].px2-1 : -1e9, hi=mi<marks.length-1 ? marks[mi+1].px+1 : 1e9;
       var bef=l.words.filter(function(w){ return w.x2<=c.px+1 && w.x>=lo && !/^_+$/.test(w.t); }).map(function(w){ return w.t; });
@@ -7041,6 +7048,14 @@ async function dtScanPage(n){
       if (!c.label.replace(/_+/g,'').trim()) c.label='';
       if (!c.boxLabel.replace(/_+/g,'').trim()) c.boxLabel='';
       c.ctx=clean(l.words.map(function(w){ return w.t; }).join(' ')).slice(0,220);
+      // The line above too: on many forms the question sits above its Yes / No boxes or its blank line.
+      var up=null; lines.forEach(function(o){ if (o.y<l.y-2 && l.y-o.y<26 && o.words.length && (!up || o.y>up.y)) up=o; });
+      if (up) {
+        var upT=clean(up.words.map(function(w){ return w.t; }).join(' '));
+        c.ctx=(upT.slice(0,160)+' \u2192 '+c.ctx).slice(0,300);
+        // Just "☑ Yes ☐ No" on its own line: put the question from the line above in front.
+        if (c.boxLabel && c.boxLabel.replace(/[\u2610\u2611]/g,'').trim().split(/\s+/).length<3) c.boxLabel=(c.boxLabel+' \u2014 '+upT).slice(0,120).trim();
+      }
     });
     res={ lines:lines, cands:out, W:W, H:H };
   } catch(e){ console.log('dtScanPage:', e.message); }
@@ -7081,6 +7096,94 @@ async function dtPlace(type, bind, fx, fy){
   }
   dtRenderBoxes(); dtRenderConfig();
   if (type!=='prefill' && !dtIsSignBox(b)) setTimeout(function(){ var i=document.getElementById('dt-lbl'); if (i) i.focus(); }, 30);
+}
+// ── Find the boxes: place a box on every checkbox and blank line on the chosen pages, for one person ──
+function dtFindAll(){
+  if (!dtState || !dtState.pdf) return;
+  var n=dtState.numPages||1, who=dtState.who||'me';
+  var roleOpts='<option value="me"'+(who==='me'?' selected':'')+'>Me (I fill them in Quick fill)</option>'+DT_SIGN_ROLES.map(function(r){ return '<option'+(r===who?' selected':'')+'>'+escapeHtml(r)+'</option>'; }).join('');
+  var old=document.getElementById('dt-find'); if (old) old.remove();
+  var m=document.createElement('div'); m.id='dt-find';
+  m.style.cssText='position:fixed;inset:0;z-index:10050;background:rgba(0,0,0,.45);display:flex;align-items:flex-start;justify-content:center;padding:60px 12px;';
+  m.innerHTML='<div style="background:var(--surface,#fff);border-radius:14px;max-width:440px;width:100%;padding:18px;box-shadow:0 20px 60px rgba(0,0,0,.25);">'
+    + '<div style="font-size:16px;font-weight:700;margin-bottom:6px;">\u26a1 Find the boxes</div>'
+    + '<div style="font-size:12.5px;color:var(--text3);margin-bottom:12px;line-height:1.5;">Puts a checkbox on every checkbox square and a text box on every blank line on these pages. Signature lines (Owner / Seller / Buyer + Date) get Signature and Date signed boxes. Spots that already have a box are skipped. Then tap <b>\u2728 Label with AI</b> to label them.</div>'
+    + '<label style="font-size:12px;color:var(--text3);">Who fills them in</label><select id="dtf-who" style="width:100%;padding:7px;margin:4px 0 10px;border:1px solid var(--border);border-radius:8px;font-size:13px;">'+roleOpts+'</select>'
+    + '<div style="display:flex;gap:8px;align-items:center;font-size:13px;margin-bottom:14px;">Pages <input id="dtf-a" type="number" min="1" max="'+n+'" value="1" style="width:64px;padding:6px;border:1px solid var(--border);border-radius:8px;"/> to <input id="dtf-b" type="number" min="1" max="'+n+'" value="'+n+'" style="width:64px;padding:6px;border:1px solid var(--border);border-radius:8px;"/> of '+n+'</div>'
+    + '<div style="display:flex;justify-content:flex-end;gap:8px;"><button class="btn btn-sm" onclick="document.getElementById(\'dt-find\').remove()">Cancel</button><button class="btn btn-sm btn-g" id="dtf-go">Find them</button></div></div>';
+  document.body.appendChild(m);
+  document.getElementById('dtf-go').onclick=async function(){
+    var a=Math.max(1, Math.min(n, parseInt(document.getElementById('dtf-a').value,10)||1)), z=Math.max(a, Math.min(n, parseInt(document.getElementById('dtf-b').value,10)||n));
+    var w=document.getElementById('dtf-who').value||'me', btn=this; btn.disabled=true; btn.textContent='Finding\u2026';
+    try { var r=await dtFindRun(a, z, w); m.remove(); dtFoundBar(r); } catch(e){ alert('That didn\u2019t work: '+e.message); btn.disabled=false; btn.textContent='Find them'; }
+  };
+}
+window.dtFindAll=dtFindAll;
+async function dtFindRun(a, z, who){
+  var before=JSON.parse(JSON.stringify(dtState.boxes||[])), added=[], signer=who==='me' ? (window._dtLastRole||'Seller 1') : who;
+  var taken=function(page, x, y, w, h){ var cx=x+w/2, cy=y+h/2;
+    return (dtState.boxes||[]).concat(added).some(function(b){ return (b.page||1)===page && cx>=b.x-0.006 && cx<=b.x+b.w+0.006 && cy>=b.y-0.008 && cy<=b.y+b.h+0.008; }); };
+  var id=function(){ return 'b'+Date.now().toString(36)+Math.floor(Math.random()*1e6); };
+  for (var p=a; p<=z; p++){
+    var s=await dtScanPage(p), texts=[];
+    (s.cands||[]).forEach(function(c){
+      if (c.kind==='box') {
+        var sz=Math.max(c.w, 0.014), sh=sz*(s.W/s.H), bx=Math.max(0, c.x+c.w/2-sz/2), by=Math.max(0, c.y+c.h/2-sh/2);
+        if (taken(p, bx, by, sz, sh)) return;
+        var b={ id:id(), page:p, type:'check', label:(c.boxLabel||c.label||'Checkbox').slice(0,120), x:bx, y:by, w:sz, h:sh, ctx:c.ctx||'', found:true };
+        if (who!=='me') { b.owner=who; b.required=false; }
+        added.push(b); return;
+      }
+      if (c.w<0.025 || c.w>0.95) return;
+      var bh=Math.min(0.022, Math.max(0.014, c.h*1.0)), y=Math.max(0, c.y+c.h-bh);
+      if (taken(p, c.x, y, c.w, bh)) return;
+      var bef=c.before||'', ctxL=String(c.ctx||'').toLowerCase();
+      // Signature lines become signatures; the date next to one becomes Date signed; initials lines become initials.
+      var kind = /initials?\s*:?$/.test(bef) ? 'init' : (/(owner|seller|buyer|purchaser|signature|signed)\s*(\(s\))?\s*:?$/.test(bef) && /date/.test(ctxL) ? 'sig' : (/^date\s*:?$|\bdate\s*:?$/.test(bef) && /(owner|seller|buyer|purchaser|signature)/.test(ctxL) ? 'datesigned' : 'custom'));
+      if (kind!=='custom') {
+        var side=(/buyer|purchaser/.test(bef+' '+ctxL) && !/owner|seller/.test(bef)) ? 'Buyer' : 'Seller';
+        var base=(who!=='me' && who.indexOf(side)===0) ? who : (who==='me' && signer.indexOf(side)===0 ? signer : side+' 1');
+        var role=base;
+        if (kind==='datesigned') {
+          // The date beside a signature belongs to whoever signs on that line.
+          var mate=added.filter(function(x){ return x.page===p && x.type==='sig' && Math.abs((x.y+x.h)-(c.y+c.h))<0.012; }).pop();
+          if (mate) role=mate.role;
+        } else {
+          // A second, third… signature line for the same side is Seller 2, Seller 3…
+          var nOn=added.filter(function(x){ return x.page===p && x.type===kind && String(x.role).indexOf(side)===0; }).length;
+          var start=parseInt(String(base).replace(/\D+/g,''),10)||1;
+          role=side+' '+Math.min(4, start+nOn);
+        }
+        var hh=kind==='sig'?0.032:(kind==='init'?0.026:0.02);
+        added.push({ id:id(), page:p, type:kind, role:role, x:c.x, y:Math.max(0, c.y+c.h-hh), w:Math.min(c.w, kind==='init'?0.09:c.w), h:hh, fontSize:10, found:true });
+        return;
+      }
+      texts.push({ id:id(), page:p, type:'custom', label:(c.label||'').slice(0,90), fontSize:10, x:c.x, y:y, w:c.w, h:bh, ctx:c.ctx||'', found:true });
+    });
+    // Explanation lines stacked under each other with nothing printed on them become one tall box.
+    texts.sort(function(m,n){ return m.y-n.y; });
+    var merged=[];
+    texts.forEach(function(t){
+      var last=merged[merged.length-1];
+      if (last && !t.label && Math.abs(last.x-t.x)<0.02 && Math.abs((last.x+last.w)-(t.x+t.w))<0.03 && t.y-(last.y+last.h)<0.03 && t.y>last.y) { last.h=(t.y+t.h)-last.y; last.lines=(last.lines||1)+1; return; }
+      merged.push(t);
+    });
+    merged.forEach(function(t){ if (!t.label) t.label=''; if (who!=='me') { t.owner=who; t.required=false; } delete t.lines; added.push(t); });
+  }
+  dtState.boxes=(dtState.boxes||[]).concat(added);
+  dtState._findUndo=before;
+  dtState.selId=null; dtRenderBoxes(); dtRenderConfig(); dtRenderPalette();
+  var c={ check:0, custom:0, sign:0 }; added.forEach(function(b){ if (b.type==='check') c.check++; else if (b.type==='custom') c.custom++; else c.sign++; });
+  return { total:added.length, counts:c, pages:[a,z] };
+}
+function dtFoundBar(r){
+  var bd=document.getElementById('dt-builder'); if (!bd) return;
+  var bar=document.getElementById('dt-aibar');
+  if (!bar) { bar=document.createElement('div'); bar.id='dt-aibar'; bd.insertBefore(bar, bd.children[1]); }
+  bar.style.cssText='padding:9px 14px;background:#ECFDF5;border-bottom:1px solid #A7F3D0;color:#065F46;font-size:13px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;';
+  bar.innerHTML='<b>\u26a1 Placed '+r.total+' box'+(r.total===1?'':'es')+'</b><span>'+r.counts.check+' checkboxes \u00b7 '+r.counts.custom+' text \u00b7 '+r.counts.sign+' signature / initials / date on pages '+r.pages[0]+'\u2013'+r.pages[1]+'. Delete any junk ones (click, then Delete), then tap \u2728 Label with AI.</span><span style="flex:1;"></span>'
+    + '<button class="btn btn-sm" id="dtf-undo">Undo</button><button class="btn btn-sm" onclick="this.parentNode.remove()">OK</button>';
+  document.getElementById('dtf-undo').onclick=function(){ if (dtState._findUndo) { dtState.boxes=dtState._findUndo; dtState._findUndo=null; dtState.selId=null; dtRenderBoxes(); dtRenderConfig(); } bar.remove(); };
 }
 // Before saving: the words around every box, so the agent's AI can label them without the form.
 async function dtCaptureCtx(){
@@ -7164,7 +7267,9 @@ function dtRenderBoxes(){
       +'border:2px solid '+col+';background:'+col+'1f;border-radius:'+(b.type==='check'?'2px':'3px')+';cursor:move;box-sizing:border-box;'
       +(dtState.selId===b.id?'outline:2px solid #1D9E75;outline-offset:1px;z-index:5;':(b.aiSet?'outline:2px dashed #7C3AED;outline-offset:2px;':''));
     d.title=(b.ctx?'On the form: '+b.ctx:'');
-    d.innerHTML='<span style="position:absolute;top:-15px;left:0;white-space:nowrap;font-size:9px;font-weight:700;color:'+col+';background:#fff;padding:0 3px;border-radius:3px;pointer-events:none;max-width:320px;overflow:hidden;text-overflow:ellipsis;">'+escapeHtml(dtBoxLabel(b))+'</span>'
+    if(b.type==='check') d.title=dtBoxLabel(b)+(b.ctx?'\nOn the form: '+b.ctx:'');
+    // Checkboxes sit close together, so their label shows only when selected (hover shows it too).
+    d.innerHTML=(b.type==='check' && dtState.selId!==b.id ? '' : '<span style="position:absolute;top:-15px;left:0;white-space:nowrap;font-size:9px;font-weight:700;color:'+col+';background:#fff;padding:0 3px;border-radius:3px;pointer-events:none;max-width:320px;overflow:hidden;text-overflow:ellipsis;">'+escapeHtml(dtBoxLabel(b))+'</span>')
       +(need?'<span style="position:absolute;bottom:-14px;left:0;white-space:nowrap;font-size:8.5px;font-weight:700;color:#92400E;background:#FDE68A;padding:0 4px;border-radius:3px;pointer-events:none;">needs a label</span>':'')
       +(b.aiSet&&dtState.selId!==b.id?'<span style="position:absolute;bottom:-14px;right:0;white-space:nowrap;font-size:8.5px;font-weight:700;color:#fff;background:#7C3AED;padding:0 4px;border-radius:3px;pointer-events:none;">AI \u00b7 check</span>':'')
       +(b.type==='check'?'<span style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-weight:700;color:'+col+';font-size:11px;pointer-events:none;">✓</span>':'')
@@ -9028,7 +9133,7 @@ var HELP_DEFAULTS = {
   smartplans:  { title:'How to use Smart Plans', body:'<strong>To use it:</strong> pick a contact or segment and apply a plan — NestTrack then fires the scheduled follow-ups (texts, emails, tasks) for you. <strong>Where it connects:</strong> it runs off your Clients and their status, so as people move through your pipeline the right touches keep going out in the background. Set it once; leads and past clients stop going cold.' },
   email:       { title:'How to use the Email Builder', body:'<strong>To use it:</strong> pick your contacts, choose or build a branded template, and send. <strong>Where it connects:</strong> emails go out from your own address (once your sending domain is set), and milestone emails auto-pull the real dates from the deal — you just review and approve. Everything stays on your brand.' },
   docs:        { title:'How to use Doc Generation', body:'<strong>To use it:</strong> pick a template, and NestTrack auto-fills it from the deal and client info you already have. You can also give clients a plain-English explainer of what each document means. <strong>Where it connects:</strong> filled docs feed the client timeline, so everyone can see what’s signed and what’s coming next.' },
-  doctemplates:{ title:'How to set up Doc Templates', body:'<strong>To use it (team leader):</strong> upload a blank PDF form once and place the fields it needs. Pick who it\u2019s for (Me, or Buyer 1, Seller 2\u2026 each in its own color), pick a tool (Checkbox, Date, Text, Signature, Initials, Date signed, or a deal fact like the address or closing date), then click each spot. The tool stays on until you click it again or press Esc. Boxes snap to the blank line and get a suggested label from the words around it; click the label and type to replace it. Quick fill shows only the label, so write it to make sense without the form (\u201cEarnest money deposit ($)\u201d, \u201cAppraisal contingency: IS contingent\u201d); boxes without one are marked \u201cneeds a label\u201d. Your connected AI can also label them: tell it \u201cLabel the blanks on my [form] template.\u201d Save sets as Packages (e.g. an Offer Package). <strong>Where it connects:</strong> once a template is mapped, every agent can generate filled docs from their deals in one tap — you map it once, the whole team benefits.' },
+  doctemplates:{ title:'How to set up Doc Templates', body:'<strong>To use it (team leader):</strong> upload a blank PDF form once and place the fields it needs. Pick who it\u2019s for (Me, or Buyer 1, Seller 2\u2026 each in its own color), pick a tool (Checkbox, Date, Text, Signature, Initials, Date signed, or a deal fact like the address or closing date), then click each spot. The tool stays on until you click it again or press Esc. Boxes snap to the blank line and get a suggested label from the words around it; click the label and type to replace it. Quick fill shows only the label, so write it to make sense without the form (\u201cEarnest money deposit ($)\u201d, \u201cAppraisal contingency: IS contingent\u201d); boxes without one are marked \u201cneeds a label\u201d. For a form full of boxes (like a property disclosure), tap <em>\u26a1 Find the boxes</em> at the top: pick who fills them and which pages, and it puts a box on every checkbox and blank line (signature lines become Signature and Date signed) \u2014 Undo takes them back. Then tap <em>\u2728 Label with AI</em>: your connected AI writes every label and shows you before saving; boxes it changed say AI \u00b7 check. Save sets as Packages (e.g. an Offer Package). <strong>Where it connects:</strong> once a template is mapped, every agent can generate filled docs from their deals in one tap — you map it once, the whole team benefits.' },
   netsheet:    { title:'How to use the Net Sheet', body:'<strong>To use it:</strong> enter the sale price and the seller’s costs, and it calculates their estimated take-home. <strong>Where it connects:</strong> use it live on listing appointments or when comparing offers — it’s a fast trust-builder when a seller asks “what do I actually walk away with?”' },
   marketing:   { title:'How to use Marketing', body:'<strong>To use it:</strong> this is your hub for staying in front of people — send branded emails, run Smart Plans, and generate marketing pieces. <strong>Where it connects:</strong> it pulls from your Clients list and their segments, so you can target the right group (past clients, sphere, leads) without building lists by hand.' },
   onboarding:  { title:'How to use Onboarding', body:'<strong>To use it:</strong> work through the checklist to set up your account — profile, integrations, branding. Team leaders can hit <em>Edit</em> to customize the steps and categories for their agents. <strong>Where it connects:</strong> your progress shows on the team’s accountability dashboard, so leaders can see who’s set up and who needs a nudge.' },
