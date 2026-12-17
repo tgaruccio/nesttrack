@@ -39320,7 +39320,11 @@ async function sgSendModal(id, dealId, doc, inPerson){
       + '<div style="display:flex;align-items:center;gap:4px;margin-bottom:5px;"><span class="sgs-mv" style="display:'+(doc.ordered?'inline-flex':'none')+';gap:3px;"><button type="button" class="btn btn-sm sgs-up" title="Move up" style="font-size:11px;padding:1px 7px;">\u2191</button><button type="button" class="btn btn-sm sgs-dn" title="Move down" style="font-size:11px;padding:1px 7px;">\u2193</button></span>'
       + '<div style="font-size:11px;font-weight:700;color:'+col+';"><span class="sgs-n">'+(k+1)+'</span>. '+partnerEsc(role)+(locked?' <span style="color:#16A34A;">\u00b7 signed \u2713</span>':'')+(s&&s.status==='needs'?' <span style="color:#DC2626;">\u00b7 needs to initial a change</span>':'')+'</div></div>'
       + '<div style="display:flex;gap:6px;flex-wrap:wrap;"><input class="sgs-name" placeholder="Name" value="'+partnerEsc(name)+'"'+(locked?' disabled':'')+' style="flex:1;min-width:120px;font-size:13px;padding:6px 8px;"/>'
-      + '<input class="sgs-email" type="email" placeholder="Email" value="'+partnerEsc(email)+'"'+(locked?' disabled':'')+' style="flex:1.4;min-width:160px;font-size:13px;padding:6px 8px;"/></div></div>';
+      + '<input class="sgs-email" type="email" placeholder="Email" value="'+partnerEsc(email)+'"'+(locked?' disabled':'')+' style="flex:1.4;min-width:160px;font-size:13px;padding:6px 8px;"/></div>'
+      // With Quo connected, the link can go by text too (from the agent's business number).
+      + (_sgQuoOn() && !locked ? (function(){ var ph=_sgPhoneFor(dealId, role, email);
+          return ph ? '<label style="display:flex;align-items:center;gap:6px;font-size:12px;margin-top:6px;cursor:pointer;"><input type="checkbox" class="sgs-txt" data-p="'+partnerEsc(ph)+'" checked style="width:15px;height:15px;"/> Also text them the link ('+partnerEsc(ph)+')</label>' : ''; })() : '')
+      + '</div>';
   }).join('');
   var addr=deal.address||'the property';
   var body='<div style="font-size:12px;color:var(--text3);margin-bottom:10px;">Each person gets their own private link by email.'+(dealId?' People missing from Parties are saved there.':'')+'</div>'+rows
@@ -39352,9 +39356,23 @@ async function sgSendModal(id, dealId, doc, inPerson){
     if (bad) { err.textContent='Add a name and email for '+bad.role+'.'; return; }
     btn.disabled=true; btn.textContent='Sending\u2026';
     try {
-      var ip=document.getElementById('sgs-ip').checked;
-      var j=await _sgApi('send', { id:id, by:_sgMe(), signers:signers, ordered:document.getElementById('sgs-order').checked, message:document.getElementById('sgs-msg').value, inPerson:ip });
+      var ip=document.getElementById('sgs-ip').checked, ord=document.getElementById('sgs-order').checked;
+      // Who to text: ticked rows (only the first one when signing in order; the rest get theirs later by email).
+      var rowsT=Array.prototype.slice.call(m.querySelectorAll('.sgs-row')), toText=[];
+      if (!ip) (ord ? rowsT.slice(0,1) : rowsT).forEach(function(r){ var c=r.querySelector('.sgs-txt'); if (c && c.checked) toText.push({ role:r.dataset.role, phone:c.dataset.p }); });
+      var j=await _sgApi('send', { id:id, by:_sgMe(), signers:signers, ordered:ord, message:document.getElementById('sgs-msg').value, inPerson:ip });
       await _sgSaveParties(dealId, fresh);
+      if (toText.length) {
+        var texted=0, tfail='';
+        try {
+          var fresh2=(await _sgApi('get?id='+id)).doc, a2=dealId ? (_sgAddr(dealId)||'') : '';
+          for (var q=0;q<toText.length;q++){ var sg=(fresh2.signers||[]).find(function(x){ return x.role===toText[q].role; }); if (!sg) continue;
+            try { var lk=await _sgApi('save', { id:id, linkFor:sg.id, by:_sgMe() }); await _sgQuoText(toText[q].phone, _sgTextBody((lk.name||sg.name||'').split(' ')[0], doc.name, a2, lk.link)); texted++; }
+            catch(te){ tfail=te.message; } }
+        } catch(te2){ tfail=te2.message; }
+        if (texted) { try { logDealComm(dealId, 'text', 'Texted the '+doc.name+' signing link to '+texted+' '+(texted===1?'person':'people')); } catch(_){} }
+        if (tfail && typeof showToast==='function') setTimeout(function(){ showToast('Emails went out, but a text didn\u2019t: '+tfail+'. Use \u22ef \u203a Text a signing link.'); }, 1500);
+      }
       m.remove();
       if (SGE && SGE.id===id) sgClose(true);
       sgLoadList(dealId, true);
@@ -39416,13 +39434,31 @@ async function _sgSaveParties(dealId, list){
 }
 // Text someone their signing link (the same private link the email has). Copy it, or open Messages
 // with it typed in when we have their number.
+// ── Texting signing links. With Quo connected they go straight from the agent's business number. ──
+function _sgQuoOn(){ return !!(userProfile && userProfile.quoApiKey && userProfile.quoFrom); }
+// A signer's phone: from Parties (by role or email), or the client card.
+function _sgPhoneFor(dealId, role, email){
+  if (!dealId) return '';
+  var deal=(_deals||[]).find(function(x){ return x.id===dealId; })||{}, em=String(email||'').toLowerCase();
+  var p=(deal.parties||[]).find(function(x){ return (em && String(x.email||'').toLowerCase()===em) || _ptLabel(deal, x.role)===role || x.role===role; });
+  var ph=(p&&p.phone)||'';
+  if (!ph) { var cl=(typeof allBuyers!=='undefined' && allBuyers) ? allBuyers.find(function(b){ return b.uid===deal.clientUid; }) : null;
+    if (cl && ((em && String(cl.email||'').toLowerCase()===em) || role===_ptClientSide(deal)+' 1')) ph=cl.phone||''; }
+  return String(ph||'').replace(/[^0-9+]/g,'');
+}
+async function _sgQuoText(phone, text){
+  var key=(typeof _ensureLeadToken==='function') ? await _ensureLeadToken() : (userProfile && userProfile.leadToken);
+  var r=await fetch(PROXY_URL+'/api/v1/quo-send?api_key='+encodeURIComponent(key||''), { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ to:[phone], body:String(text) }) });
+  var j={}; try { j=await r.json(); } catch(_){}
+  if (!r.ok || j.error) throw new Error(j.error || 'The text didn\u2019t go through.');
+  return true;
+}
+function _sgTextBody(first, docName, addr, link){ return 'Hi '+(first||'there')+', here\u2019s the '+docName+(addr?' for '+addr:'')+' to review and sign: '+link; }
 function sgTextLinks(id, dealId){
   _sgCloseMenu();
   var d=_sgFind(id, dealId); if (!d) return;
-  var deal=(_deals||[]).find(function(x){ return x.id===dealId; })||{}, roster=dealId ? _ptRoster(deal) : [];
-  var cl=(dealId && typeof allBuyers!=='undefined' && allBuyers) ? allBuyers.find(function(b){ return b.uid===deal.clientUid; }) : null;
-  var phoneOf=function(s){ var r=roster.find(function(x){ return x.role===s.role || (x.email && s.email && x.email.toLowerCase()===s.email.toLowerCase()); }); var p=(r&&r.phone)||'';
-    if (!p && cl && s.email && String(cl.email||'').toLowerCase()===String(s.email).toLowerCase()) p=cl.phone||''; return String(p||'').replace(/[^0-9+]/g,''); };
+  var phoneOf=function(s){ return _sgPhoneFor(dealId, s.role, s.email); };
+  var quo=_sgQuoOn(), addr=dealId ? (_sgAddr(dealId)||'') : '';
   var left=(d.signers||[]).filter(function(s){ return s.status!=='signed' && s.status!=='declined'; });
   if (!left.length) { alert('Everyone has signed.'); return; }
   var m=_sgModal('sg-text', '\ud83d\udcf1 Text a signing link',
@@ -39431,20 +39467,27 @@ function sgTextLinks(id, dealId){
       return '<div style="border:1px solid var(--border);border-left:4px solid '+_sgColor(s.role)+';border-radius:8px;padding:8px 10px;margin-bottom:8px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">'
         + '<div style="flex:1;min-width:140px;font-size:13px;"><b>'+partnerEsc(s.name||s.role)+'</b> <span style="font-size:11px;color:var(--text3);">\u00b7 '+partnerEsc(s.role)+(ph?' \u00b7 '+partnerEsc(ph):'')+'</span></div>'
         + '<button class="btn btn-sm sgt-copy" data-s="'+partnerEsc(s.id)+'">\ud83d\udccb Copy link</button>'
-        + (ph ? '<button class="btn btn-sm btn-g sgt-sms" data-s="'+partnerEsc(s.id)+'" data-p="'+partnerEsc(ph)+'">\ud83d\udcac Text</button>' : '')
+        + (ph ? '<button class="btn btn-sm btn-g sgt-sms" data-s="'+partnerEsc(s.id)+'" data-p="'+partnerEsc(ph)+'">'+(quo?'\ud83d\udce8 Send text':'\ud83d\udcac Text')+'</button>' : '')
         + '</div>'; }).join('')
     + '<div id="sgt-msg" style="font-size:12px;color:var(--text3);margin-top:4px;"></div>');
   var get=async function(sid){ var j=await _sgApi('save', { id:id, linkFor:sid, by:_sgMe() }); return j; };
   var note=document.getElementById('sgt-msg');
+  if (quo) note.textContent='Send text goes from your Quo number ('+userProfile.quoFrom+').';
   m.querySelectorAll('.sgt-copy').forEach(function(b){ b.onclick=async function(){
-    try { var j=await get(b.dataset.s); var txt='Hi '+(j.name||'').split(' ')[0]+', here\u2019s '+d.name+' to review and sign: '+j.link;
+    try { var j=await get(b.dataset.s); var txt=_sgTextBody((j.name||'').split(' ')[0], d.name, addr, j.link);
       try { await navigator.clipboard.writeText(txt); note.textContent='Copied. Paste it into a text to them.'; }
       catch(_){ note.innerHTML='Copy this:<br><textarea style="width:100%;height:70px;margin-top:4px;">'+partnerEsc(txt)+'</textarea>'; }
     } catch(e){ note.textContent=e.message; } }; });
   m.querySelectorAll('.sgt-sms').forEach(function(b){ b.onclick=async function(){
-    try { var j=await get(b.dataset.s); var txt='Hi '+(j.name||'').split(' ')[0]+', here\u2019s '+d.name+' to review and sign: '+j.link;
+    var old=b.innerHTML;
+    try { var j=await get(b.dataset.s); var txt=_sgTextBody((j.name||'').split(' ')[0], d.name, addr, j.link);
+      if (quo) {
+        b.disabled=true; b.textContent='Sending\u2026';
+        try { await _sgQuoText(b.dataset.p, txt); b.textContent='\u2713 Sent'; note.textContent='Sent from your Quo number.'; try { logDealComm(dealId, 'text', 'Texted the '+d.name+' signing link to '+(j.name||'a signer')); } catch(_){} return; }
+        catch(qe){ b.disabled=false; b.innerHTML=old; note.textContent='Quo didn\u2019t send it ('+qe.message+'). Opening Messages instead\u2026'; }
+      }
       window.location.href='sms:'+b.dataset.p+'?&body='+encodeURIComponent(txt);
-      note.textContent='Opening Messages\u2026 If nothing opens, use Copy link.';
+      if (!quo) note.textContent='Opening Messages\u2026 If nothing opens, use Copy link.';
     } catch(e){ note.textContent=e.message; } }; });
 }
 window.sgTextLinks=sgTextLinks;
