@@ -2219,6 +2219,7 @@ setTimeout(function(){
 <div id="dt-builder" style="display:none;position:fixed;inset:0;z-index:9999;background:var(--bg,#fff);flex-direction:column;">
   <div style="display:flex;align-items:center;gap:10px;padding:calc(10px + env(safe-area-inset-top,0px)) 16px 10px;border-bottom:1px solid var(--border);background:var(--card,#fff);flex-wrap:wrap;">
     <input id="dt-name" placeholder="Template name (e.g. Inspection Contingency Amendment)" style="flex:1;min-width:200px;max-width:420px;padding:8px 10px;border:1px solid var(--border);border-radius:8px;font-size:14px;"/>
+    <button class="btn btn-sm" onclick="dtAskAi()" title="Your connected AI writes clear labels for every box (and who fills what). It saves first." style="background:#7C3AED;color:#fff;border-color:#7C3AED;"><span data-ai="✨ Label with {AI}" data-ai-key="doclabels">✨ Label with AI</span></button>
     <span id="dt-pagenav" style="display:flex;align-items:center;gap:8px;font-size:13px;color:var(--text3);"></span>
     <div style="flex:1;"></div>
     <button class="btn btn-sm" style="background:var(--card2,#f3f4f6);color:var(--text2);" onclick="dtReplacePdf()">Replace PDF</button>
@@ -6879,7 +6880,6 @@ function dtRenderPalette(){
   html+=sec('Place on the form')+'<div style="display:flex;flex-wrap:wrap;gap:5px;">'+tb('check','\u2611 Checkbox')+tb('date','\ud83d\udcc6 Date')+tb('custom','T Text')+'</div>';
   html+='<div style="display:flex;flex-wrap:wrap;gap:5px;margin-top:5px;">'+tb('sig','\u270d\ufe0f Signature')+tb('init','Initials')+tb('datesigned','Date signed')+'</div>';
   html+='<div id="dt-hint" style="font-size:10.5px;color:var(--text3);margin-top:6px;line-height:1.45;">'+dtHintText()+'</div>';
-  if(dtState.id) html+='<div style="font-size:10.5px;color:#5B21B6;background:#F5F3FF;border:1px solid #DDD6FE;border-radius:7px;padding:7px 8px;margin-top:8px;line-height:1.45;"><b>\ud83e\udd16 Let your AI label it:</b> save, then tell your connected AI <i>\u201cLabel the blanks on my '+escapeHtml(dtState.name||'')+' template.\u201d</i> Boxes it changes show <b>AI \u00b7 check</b>.</div>';
   html+=sec('Deal facts (fill in by themselves)')+'<input id="dt-fq" placeholder="Search: price, closing, agent\u2026" oninput="dtFilterFacts(this.value)" style="width:100%;box-sizing:border-box;padding:6px 8px;border:1px solid var(--border);border-radius:6px;font-size:12px;margin-bottom:4px;"/>';
   DT_PREFILLS.forEach(function(grp){
     html+='<div class="dt-fg"><div style="font-size:10.5px;color:var(--text3);margin:8px 0 4px;font-weight:600;">'+grp.g+'</div>';
@@ -7280,12 +7280,13 @@ function dtUpdateBox(field,val){ var b=dtFindBox(dtState.selId); if(!b) return; 
   dtRenderBoxes(); }
 function dtDeleteBox(){ dtState.boxes=(dtState.boxes||[]).filter(function(x){return x.id!==dtState.selId;}); dtState.selId=null; document.getElementById('dt-config').style.display='none'; dtRenderBoxes(); }
 
-async function dtSaveTemplate(){
+async function dtSaveTemplate(stay){
+  stay = stay===true;
   var name=document.getElementById('dt-name').value.trim();
-  if(!name){ alert('Give the template a name first.'); return; }
-  if(!(dtState.boxes||[]).length){ if(!confirm('No fields placed yet — save anyway?')) return; }
-  // Quick fill shows only the label. Catch the ones that would mean nothing there.
-  var need=(dtState.boxes||[]).filter(dtNeedsLabel);
+  if(!name){ alert('Give the template a name first.'); return false; }
+  if(!(dtState.boxes||[]).length){ if(!confirm('No fields placed yet — save anyway?')) return false; }
+  // Quick fill shows only the label. Catch the ones that would mean nothing there (not when the AI is about to label them).
+  var need=stay ? [] : (dtState.boxes||[]).filter(dtNeedsLabel);
   if(need.length && !confirm(need.length+' box'+(need.length===1?' has':'es have')+' no real label (marked \u201cneeds a label\u201d). Quick fill shows only the label, so nobody will know what goes there.\n\nOK = save anyway.  Cancel = show me the first one.')){
     var f=need.slice().sort(function(a,b){ return (a.page-b.page)||(a.y-b.y); })[0];
     dtState.selId=f.id; if(f.page!==dtState.curPage) await dtRenderPage(f.page); else { dtRenderBoxes(); }
@@ -7307,10 +7308,62 @@ async function dtSaveTemplate(){
     var docData={ name:name, pdfPath:pdfPath, pdfUrl:pdfUrl, numPages:dtState.numPages||1, boxes:dtState.boxes||[], stages:dtState.stages||[], trailStages:dtState.trailStages||[], sellerStages:dtState.sellerStages||[], updatedAt:fb.serverTimestamp() };
     if(!dtState.id) docData.createdAt=fb.serverTimestamp();
     await fb.setDoc(dtDoc(id), docData, {merge:true});
+    if(stay){
+      // Saved, builder stays open (for "Label with AI"). The new id and file are kept for later saves.
+      dtState.id=id; dtState.pdfPath=pdfPath; dtState.pdfUrl=pdfUrl; dtState.dirtyPdf=false; dtState.name=name;
+      try { var tl=(window._dtTemplates||[]).find(function(x){ return x.id===id; }); if(tl) tl.boxes=JSON.parse(JSON.stringify(dtState.boxes)); } catch(_){}
+      return true;
+    }
     dtCloseBuilder();
     dtLoadLibrary();
-  }catch(e){ alert('Save failed: '+e.message); }
+    return true;
+  }catch(e){ alert('Save failed: '+e.message); return false; }
   finally{ btn.disabled=false; btn.textContent=old; }
+}
+// ── Label with AI: the agent's own connected AI writes the labels (and who fills what) ──
+// It saves first (so the AI sees this version and the words around every box), opens their AI
+// with the request written, then watches for the AI's changes to come back.
+async function dtAskAi(){
+  if(!dtState || !dtState.pdf) return;
+  var name=document.getElementById('dt-name').value.trim();
+  if(!name){ alert('Give the template a name first.'); return; }
+  var w=null; try { w=window.open('about:blank','_blank'); } catch(e){}
+  var ok=await dtSaveTemplate(true);
+  if(!ok){ try { if(w) w.close(); } catch(e){} return; }
+  var owners={}; (dtState.boxes||[]).forEach(function(b){ if(dtIsOwned(b) && !dtIsSignBox(b)) owners[b.owner]=1; });
+  var ow=Object.keys(owners);
+  var text='Label the blanks on my NestTrack Doc Template "'+name+'" (template_id '+dtState.id+') with label_doc_template. '
+    + 'Agents see these labels in Quick fill on a phone with no form in front of them, so each one must say what it is and its unit, and every checkbox must say what checking it means (label each side of an is / is not pair). '
+    + 'Use a deal fact only when a blank clearly is one. '
+    + (ow.length ? 'These blanks are filled in by '+ow.join(', ')+' while signing; keep that. ' : 'Ask me if any blanks are filled in by someone else, like the seller on a property disclosure. ')
+    + 'Show me the new labels before you save them.';
+  dtState.aiAskedAt=Date.now();
+  var app=await aiOpenChat(text, { win:w });
+  if(app) dtAiWatch();
+}
+window.dtAskAi=dtAskAi;
+// When the agent comes back from their AI, offer the AI's labels.
+function dtAiWatch(){
+  if(window._dtAiWired) return; window._dtAiWired=true;
+  var check=async function(){
+    if(!dtState || !dtState.id || !dtState.aiAskedAt || document.visibilityState!=='visible') return;
+    var bd=document.getElementById('dt-builder'); if(!bd || bd.style.display==='none') return;
+    try {
+      var s=await fb.getDoc(dtDoc(dtState.id)); var d=s.exists() ? s.data() : null;
+      if(!d || !(Number(d.aiLabeledAt) > dtState.aiAskedAt)) return;
+      dtState.aiAskedAt=Number(d.aiLabeledAt);
+      var n=(d.boxes||[]).filter(function(b){ return b.aiSet; }).length;
+      var bar=document.getElementById('dt-aibar');
+      if(!bar){ bar=document.createElement('div'); bar.id='dt-aibar'; bd.insertBefore(bar, bd.children[1]); }
+      bar.style.cssText='padding:9px 14px;background:#F5F3FF;border-bottom:1px solid #DDD6FE;color:#5B21B6;font-size:13px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;';
+      bar.innerHTML='<b>\ud83e\udd16 Your AI labeled '+n+' box'+(n===1?'':'es')+'.</b><span style="flex:1;"></span><button class="btn btn-sm btn-g" id="dt-aiload">Show them</button><button class="btn btn-sm" onclick="this.parentNode.remove()">Not now</button>';
+      document.getElementById('dt-aiload').onclick=function(){ dtState.boxes=JSON.parse(JSON.stringify(d.boxes||[])); dtState.selId=null; bar.remove(); dtRenderBoxes(); dtRenderConfig(); dtRenderPalette();
+        if(typeof showToast==='function') showToast('Boxes the AI changed say \u201cAI \u00b7 check\u201d. Click one to change it, then Save.'); };
+    } catch(e){}
+  };
+  window.addEventListener('focus', check);
+  document.addEventListener('visibilitychange', check);
+  setInterval(check, 15000);
 }
 
 function dtCloseBuilder(){ var el=document.getElementById('dt-builder'); if(el) el.style.display='none'; dtState={}; }
