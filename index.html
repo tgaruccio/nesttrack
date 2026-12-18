@@ -28248,7 +28248,8 @@ function _offerCardHtml(l) {
     + '<div class="om-links">'
     + lnk('Open house QR', 'showOpenHouseQRFromListing(\''+l.id+'\',\''+partnerEsc(l.address||'').replace(/'/g,'\\\'')+'\')')
     + lnk('Seller reports', 'window._srFocus=\''+l.id+'\';window._srQ=\'\';go(\'agent\',document.querySelector(\'[data-pg=agent]\'));setTimeout(function(){switchAgentTab(\'reports\')},200)')
-    + lnk('Create deal', 'createDealFromListing(\''+l.id+'\')')
+    + (function(){ var _dl=(_deals||[]).find(function(d){ return d.offerListingId===l.id; });
+        return _dl ? lnk('Open deal', 'nsGoDeal(\''+_dl.id+'\')') : lnk('Create deal', 'createDealFromListing(\''+l.id+'\')'); })()
     + lnk('Archive', 'archiveListing(\''+l.id+'\')', '#B4553F')
     + '</div></div>'
     + '<div class="dt-cfoot" onclick="event.stopPropagation()"><button onclick="viewOffers(\''+l.id+'\')">View offers</button><button onclick="openEditListingModal(\''+l.id+'\')">Edit listing</button><button onclick="copyOfferLink(\''+encodeURIComponent(link)+'\')">MLS Link</button></div></div>';
@@ -28516,14 +28517,15 @@ async function createDealFromListing(listingId) {
   if (!l) return;
   // Check if deal already exists for this listing
   var existing = (_deals||[]).find(function(d){ return d.offerListingId===listingId; });
-  if (existing) { alert('A deal already exists for this listing.'); return; }
+  if (existing) { nsGoDeal(existing.id); return; }
   try {
     // The seller already has an open deal for this home (e.g. the listing was remade): link it, don't copy it.
     var _same = (typeof _findOpenDeal === 'function') ? _findOpenDeal(l.clientUid, 'seller', l.address) : null;
     if (_same) {
       await _linkListingToDeal(_same, listingId, l.address || '');
       if (typeof renderDealTracker === 'function') renderDealTracker();
-      showDealToast('Linked to ' + (l.clientName || 'the seller') + '’s existing deal', 'View Deal', function(){ switchAgentTab('deals'); });
+      try { renderOfferCards(); } catch(e){}
+      showDealToast('Linked to ' + (l.clientName || 'the seller') + '’s existing deal', 'View Deal', function(){ nsGoDeal(_same.id); });
       return;
     }
     var dealData = {
@@ -28539,10 +28541,11 @@ async function createDealFromListing(listingId) {
       offerListingId: listingId,
     };
     var agentId = userProfile.agentId || '';
-    await fb.addDoc(_dealCol(), Object.assign(_stampDealMembers(dealData, agentId),{createdAt:fb.serverTimestamp()}));
+    var _ref = await fb.addDoc(_dealCol(), Object.assign(_stampDealMembers(dealData, agentId),{createdAt:fb.serverTimestamp()}));
     await loadDeals();
     if (typeof renderDealTracker === 'function') renderDealTracker();
-    showDealToast('Deal added to Deal Tracker!', 'View Deal', function(){ switchAgentTab('deals'); });
+    try { renderOfferCards(); } catch(e){}
+    showDealToast('Deal added to Deal Tracker!', 'View Deal', function(){ nsGoDeal(_ref.id); });
   } catch(e) { alert('Failed to create deal: '+e.message); }
 }
 window.createDealFromListing = createDealFromListing;
@@ -41339,11 +41342,10 @@ function _dealTeamId() {
   // Deals are PERSONAL: each agent's deals live at their OWN path. A member never loads
   // their leader's deal pool. (A true co-agent still derives the owner's path below to see
   // a deal they're sharing — that's per-deal sharing, not team-wide visibility.)
-  // A true co-agent (non-leader) derives their team lead from a client they co-agent but don't own.
-  if (typeof allBuyers !== 'undefined' && allBuyers && allBuyers.length) {
-    var co = allBuyers.find(function(b){ return b && b.coAgentId === me && b.agentId && b.agentId !== me; });
-    if (co) return co.agentId;
-  }
+  // A deal they share with another agent (as co-agent) comes in through the memberIds query in
+  // loadDeals and keeps its own folder (_ownerId). Pointing a member at the other agent's whole
+  // folder was denied by the rules, so loadDeals failed and showed no deals at all; and once the
+  // clients loaded first (as on the phone app after a restart) it happened every time.
   return me;
 }
 function _amTeamLead() { var me = userProfile && userProfile.agentId; return !me || _dealTeamId() === me; }
