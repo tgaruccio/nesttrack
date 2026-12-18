@@ -21312,7 +21312,7 @@ async function renderAgentDashboard() {
   if (el) el.textContent = todayTasks.length > 0 ? todayTasks.length + ' open task' + (todayTasks.length !== 1 ? 's' : '') : 'All clear';
 
   // Open deals (for internal tile use only)
-  var openDeals = (_deals||[]).filter(function(d){ return d.status!=='Closed'; });
+  var openDeals = (_deals||[]).filter(function(d){ return d.status!=='Closed' && !(d.nsFolder && !d.clientUid); });
   el = document.getElementById('ad-deals-count');
   if (el && _deals && _deals.length) el.textContent = openDeals.length + ' open · ' + _deals.length + ' total';
 
@@ -31513,7 +31513,8 @@ async function loadDeals() {
     if (!(typeof isTeamLeader==='function' && isTeamLeader()) && typeof allBuyers !== 'undefined' && allBuyers && allBuyers.length) {
       var _meId = (userProfile && userProfile.agentId) || '';
       _deals = _deals.filter(function(d){
-        // Assigned to the client = the deal is yours. Nothing else to check.
+        // Assigned to the client = the deal is yours. Nothing else to check. Your own NestSign folders stay too.
+        if (d.nsFolder && !d.clientUid) return d.agentId === _meId;
         return !!allBuyers.find(function(b){ return b.uid === d.clientUid; });
       });
     }
@@ -39761,10 +39762,9 @@ function nsSelAll(on){
 function nsSelBar(){
   var el=document.getElementById('ns-selbar'); if (!el) return;
   var n=_nsSelDocs().length, vis=(window._nsShownIds||[]).length;
-  if (!n) { el.innerHTML = vis>1 ? '<div style="font-size:12px;color:var(--text3);margin:-2px 0 8px;">Tick the boxes to email, add to a deal, download or delete several at once. <button onclick="nsSelAll(true)" style="background:none;border:none;color:var(--green-dk,#166534);font-weight:600;cursor:pointer;padding:0;font-size:12px;">Select all</button></div>' : ''; return; }
+  if (!n) { el.innerHTML = vis>1 ? '<div style="font-size:12px;color:var(--text3);margin:-2px 0 8px;">Tick the boxes to move several into a folder, download or delete them. Email from inside a folder. <button onclick="nsSelAll(true)" style="background:none;border:none;color:var(--green-dk,#166534);font-weight:600;cursor:pointer;padding:0;font-size:12px;">Select all</button></div>' : ''; return; }
   el.innerHTML='<div class="ns-selbar"><b style="font-size:13px;margin-right:4px;">'+n+' selected</b>'
-    + '<button onclick="nsBulkEmail()">\ud83d\udce7 Email</button>'
-    + '<button onclick="nsBulkMove()">\ud83c\udfe0 Add to deal</button>'
+    + '<button onclick="nsBulkMove()">\ud83d\udcc1 Move to folder</button>'
     + '<button onclick="sgBulkDownload(\'__ns\')">\u2b07\ufe0f Download</button>'
     + '<button onclick="sgBulkDelete(\'__ns\')">\ud83d\uddd1 Delete</button>'
     + '<span style="flex:1;"></span>'+(n<vis?'<button onclick="nsSelAll(true)">Select all</button>':'')+'<button onclick="nsSelAll(false)">Clear</button></div>';
@@ -40009,9 +40009,10 @@ function nsNewMenu(btn){
   var r=btn.getBoundingClientRect();
   m.style.cssText='position:fixed;z-index:10050;background:var(--surface);border:1px solid var(--border);border-radius:10px;box-shadow:0 8px 28px rgba(0,0,0,.18);padding:6px;min-width:230px;';
   var b=function(label, sub, fn){ return '<button onclick="_sgCloseMenu();'+fn+'" style="display:block;width:100%;text-align:left;background:none;border:none;padding:8px 10px;cursor:pointer;border-radius:6px;font-family:inherit;color:var(--text);" onmouseover="this.style.background=\'var(--surface2)\'" onmouseout="this.style.background=\'none\'"><div style="font-size:13px;font-weight:600;">'+label+'</div><div style="font-size:11px;color:var(--text3);">'+sub+'</div></button>'; };
-  m.innerHTML=b('\u2b06\ufe0f Upload a PDF', 'Any document, for anyone to sign', 'nsOneStart(\'upload\')')
-    + b('\ud83d\udcc4 From templates', 'Your team\u2019s forms', 'nsOneStart(\'tpl\')')
-    + '<div style="font-size:11px;color:var(--text3);padding:6px 10px 4px;border-top:1px solid var(--border);margin-top:4px;">For a deal\u2019s paperwork, start from the deal\u2019s Documents tab so its info fills in.</div>';
+  m.innerHTML=b('\ud83d\udcc1 New folder', 'A folder for a home or a client', 'nsNewFolder()')
+    + b('\u2b06\ufe0f Upload a PDF', 'A one-off, for anyone to sign', 'document.getElementById(\'ns-file\').click()')
+    + b('\ud83d\udcc4 From templates', 'A one-off from your team\u2019s forms', 'sgPickTemplates(\'\')')
+    + '<div style="font-size:11px;color:var(--text3);padding:6px 10px 4px;border-top:1px solid var(--border);margin-top:4px;">For a home or a client, open their folder and add documents there so its info fills in.</div>';
   document.body.appendChild(m);
   m.style.top=Math.min(r.bottom+4, window.innerHeight-m.offsetHeight-8)+'px'; m.style.left=Math.max(8, Math.min(r.left, window.innerWidth-m.offsetWidth-8))+'px';
   setTimeout(function(){ document.addEventListener('pointerdown', function h(e){ if (!m.contains(e.target)) { _sgCloseMenu(); document.removeEventListener('pointerdown', h); } }); }, 0);
@@ -40058,14 +40059,14 @@ function nsDraw(){
     ? '<div style="text-align:center;padding:34px 16px;"><div style="font-size:30px;margin-bottom:6px;">\u270d\ufe0f</div><div style="font-size:14px;font-weight:600;color:var(--text);margin-bottom:4px;">Nothing out for signing yet</div><div style="font-size:12.5px;color:var(--text3);">Tap <b>+ New</b> to send a one-off, or start from a deal\u2019s Documents tab. Everything you send shows up here.</div></div>'
     : '<div style="font-size:13px;color:var(--text3);padding:18px 14px;">Nothing matches.</div>';
   if (_ns.st==='prop') {
-    var fl=_nsFolders(all).filter(function(f){ return !q || (f.title+' '+(f.client?f.client.name:'')+' '+(f.who||'')+' '+f.docs.map(function(d){ return d.name; }).join(' ')).toLowerCase().indexOf(q)!==-1; });
-    window._nsFolderList=fl;
-    el.innerHTML='<div id="ns-selbar"></div>'+(fl.length ? fl.map(function(f,i){ return _nsFolderHtml(f, i, row); }).join('')
-      : '<div style="font-size:13px;color:var(--text3);padding:18px 14px;">No folders yet. A document goes in a folder when it\u2019s on a deal, or has a property address or a client.</div>')
-      + '<div style="font-size:11.5px;color:var(--text3);padding:2px 2px 8px;">Documents with no property or client stay in All.</div>';
-    if (_sgSelected('__ns').length) nsSelBar(); return;
+    var fl=_nsFolderList().filter(function(d){ return !q || (_nsFolderName(d)+' '+(d.clientName||'')+' '+(d.address||'')).toLowerCase().indexOf(q)!==-1; });
+    el.innerHTML='<div style="display:flex;justify-content:flex-end;margin-bottom:8px;"><button class="btn btn-sm btn-g" onclick="nsNewFolder()">+ New folder</button></div>'
+      + (fl.length ? fl.map(_nsFolderHtml).join('') : '<div style="font-size:13px;color:var(--text3);padding:18px 14px;">No folders yet. Tap <b>+ New folder</b> to make one for a home or a client.</div>');
+    _nsClaim();
+    fl.forEach(function(d){ if (_nsOpenF[d.id]) { try { sgLoadList(d.id); } catch(_){} } });
+    return;
   }
-  el.innerHTML='<div id="ns-selbar"></div>'+(_ns.st==='all' && !q ? _nsAllNudges(all) : '')+'<div class="ns-list">'+(shown.length ? shown.map(row).join('') : empty)+'</div>'
+  el.innerHTML='<div id="ns-selbar"></div><div class="ns-list">'+(shown.length ? shown.map(row).join('') : empty)+'</div>'
     + (more>0 ? '<button class="ns-more" onclick="_ns.n=(_ns.n||25)+25;nsDraw()">Show '+Math.min(25, more)+' more <span style="font-weight:400;color:var(--text3);">('+more+' older)</span></button>' : '')
     + '<div style="margin-top:8px;"><button onclick="sgToggleArchived(\'__ns\')" style="background:none;border:none;color:var(--text3);font-size:11.5px;cursor:pointer;padding:0;text-decoration:underline;">'+(_sg.all.__ns?'Hide archived':'Show archived')+'</button></div>';
   nsSelBar();
@@ -40088,208 +40089,177 @@ function nsGoDeal(dealId){
 }
 window.nsOpen=nsOpen; window.nsDraw=nsDraw; window.nsHead=nsHead; window.nsGoTab=nsGoTab; window.nsNewMenu=nsNewMenu; window.nsSet=nsSet; window.nsGoDeal=nsGoDeal; window.nsShown=nsShown;
 
-// ── NestSign Folders: loose documents grouped by house (or by client before there's a house),
-// each with a way into the client's journey, which is where documents belong. ──
-// "12 Sample Street, Town, OH 44000" and "12 sample st" are the same house: number + street name (+ unit).
-function _nsAddrKey(a){
-  var s=String(a||'').toLowerCase().split(',')[0].replace(/[.#]/g,' ').replace(/\s+/g,' ').trim();
-  if (!/^\d/.test(s)) return '';
-  var SUF={street:'st',st:'st',avenue:'ave',ave:'ave',road:'rd',rd:'rd',drive:'dr',dr:'dr',lane:'ln',ln:'ln',court:'ct',ct:'ct',circle:'cir',cir:'cir',boulevard:'blvd',blvd:'blvd',place:'pl',pl:'pl',terrace:'ter',ter:'ter',parkway:'pkwy',pkwy:'pkwy',way:'way',trail:'trl',trl:'trl',highway:'hwy',hwy:'hwy'};
-  return s.split(' ').map(function(w){ return SUF[w]||w; }).join(' ').replace(/\b(apt|unit|suite|ste)\b/g,'u');
+// ── NestSign Folders: one loop. Every journey is a folder, and "+ New folder" makes a folder-only
+// deal (nsFolder, no client) that stays out of the Deal Tracker until a client is added, when that same
+// deal becomes their journey. Documents, people and email all live inside the folder. ──
+function _nsIsFolderOnly(d){ return !!(d && d.nsFolder && !d.clientUid); }
+function _nsStage(d){
+  if (_nsIsFolderOnly(d)) return 'Folder';
+  var st=(typeof dealStatusFromStep==='function') ? dealStatusFromStep(d) : (d.status||'');
+  if (st==='Closed' || d.closed) return 'Closed';
+  var n=d.step||1;
+  if (d.dealType==='seller') return (typeof SELLER_STEPS!=='undefined' && SELLER_STEPS[n-1]) ? SELLER_STEPS[n-1].title : 'Initial Consult';
+  return (typeof TIMELINE_STEPS!=='undefined' && TIMELINE_STEPS[n-1]) ? TIMELINE_STEPS[n-1].name : 'Initial Consult';
 }
-function _nsSameHouse(a, b){ var x=_nsAddrKey(a), y=_nsAddrKey(b); return !!x && x===y; }
-function _nsClientName(c){ return c ? (((c.firstName||'')+' '+(c.lastName||'')).trim() || c.name || c.email || 'Client') : ''; }
-function _nsClients(){ return (typeof myBuyers!=='undefined' && myBuyers && myBuyers.length) ? myBuyers : ((typeof allBuyers!=='undefined' && allBuyers) || []); }
-// Who a loose document is for: the client picked on it, else a signer whose email is one of your clients'.
-function _nsDocClient(d){
-  var cs=_nsClients();
-  if (d.clientUid) { var c=cs.find(function(x){ return x.uid===d.clientUid; }); if (c) return { uid:c.uid, name:_nsClientName(c) }; }
-  var em={}; (d.signers||[]).forEach(function(s){ if (s.email) em[String(s.email).toLowerCase()]=1; });
-  var m=cs.find(function(c){ return (c.email && em[String(c.email).toLowerCase()]) || (c.email2 && em[String(c.email2).toLowerCase()]); });
-  if (m) return { uid:m.uid, name:_nsClientName(m) };
-  return d.clientName ? { uid:'', name:d.clientName } : null;
+function _nsFolderList(){
+  var mine=(_deals||[]).filter(function(d){ return typeof _dealIsMine!=='function' || _dealIsMine(d) || d.nsFolder; });
+  var closed=function(d){ return _nsStage(d)==='Closed'; };
+  var when=function(d){ var t=d.updatedAt||d.createdAt; return (t && t.seconds) ? t.seconds*1000 : (+t||0); };
+  return mine.slice().sort(function(a,b){ return (closed(a)-closed(b)) || (when(b)-when(a)); });
 }
-function _nsOpenDeals(uid){ return (_deals||[]).filter(function(x){ return x.clientUid===uid && !x.closed; }); }
-// The folders: deals first (by their house), then loose houses, then loose clients with no house yet.
-function _nsFolders(all){
-  var map={}, order=[];
-  var add=function(k, f){ if (!map[k]) { map[k]=f; f.docs=[]; order.push(k); } return map[k]; };
-  (all||[]).filter(function(d){ return !d.archived; }).forEach(function(d){
-    if (d.dealId) { var dl=(_deals||[]).find(function(x){ return x.id===d.dealId; })||{}; add('deal:'+d.dealId, { kind:'deal', dealId:d.dealId, title:dl.address||dl.clientName||'Deal', who:dl.clientName||'' }).docs.push(d); return; }
-    var c=_nsDocClient(d), ak=_nsAddrKey(d.address);
-    if (ak) { var f=add('addr:'+ak, { kind:'addr', title:String(d.address).split(',')[0], addr:d.address }); f.docs.push(d); if (c && !f.client) f.client=c; return; }
-    if (c) { var g=add('who:'+(c.uid||c.name.toLowerCase()), { kind:'who', title:c.name, client:c }); g.docs.push(d); }
-  });
-  var out=order.map(function(k){ return map[k]; }).filter(function(f){ return f.kind==='deal' || !f.docs.every(function(d){ return d.propHidden; }); });
-  var rank={ deal:0, addr:1, who:2 };
-  out.sort(function(a,b){ return rank[a.kind]-rank[b.kind]; });
-  return out;
-}
+function _nsFolderName(d){ return d.address ? String(d.address).split(',')[0] : (d.clientName||'Folder'); }
 var _nsOpenF={};
-function nsFold(i){ var f=(window._nsFolderList||[])[i]; if (!f) return; var k=f.kind+':'+f.title; _nsOpenF[k]=!_nsOpenF[k]; nsDraw(); }
-window.nsFold=nsFold;
-function _nsFolderHtml(f, i, row){
-  var w=f.docs.filter(_nsWaiting).length, c=f.client, act='';
-  var sub=(f.kind==='deal' ? (f.who ? partnerEsc(f.who)+' \u00b7 ' : '')+'in the journey' : (f.kind==='addr' ? (c ? partnerEsc(c.name) : 'No client yet') : 'No property yet'))
-    + ' \u00b7 '+f.docs.length+' doc'+(f.docs.length===1?'':'s')+(w ? ' \u00b7 '+w+' waiting' : '');
-  if (f.kind==='deal') act='<button class="btn btn-sm" onclick="nsGoDeal(\''+f.dealId+'\')">Go to journey \u2192</button>';
-  else {
-    var open=c && c.uid ? _nsOpenDeals(c.uid) : [], here=open.find(function(x){ return f.addr && _nsSameHouse(x.address, f.addr); });
-    act = here || open.length
-      ? '<div class="ns-jr"><span>\ud83e\udded '+(here ? 'Keep these in '+partnerEsc(c.name)+'\u2019s journey' : partnerEsc(c.name)+' has a journey')+'</span><button onclick="nsJourney('+i+')">'+(here ? 'Move in' : 'Go to journey')+'</button></div>'
-      : '<div class="ns-jr"><span>\ud83e\udded Keep it all in '+(c ? partnerEsc(c.name)+'\u2019s' : 'a')+' journey</span><button onclick="nsJourney('+i+')">Start journey</button></div>';
-    if (f.kind==='addr') act+='<button onclick="nsDidntHappen('+i+')" style="background:none;border:none;color:var(--text3);font-size:12px;cursor:pointer;padding:6px 0 0;">\ud83d\uddc3\ufe0f Didn\u2019t happen</button>';
-  }
-  var isOpen=!!_nsOpenF[f.kind+':'+f.title];
-  return '<div class="ns-fd"><div class="ns-fh" onclick="nsFold('+i+')">'
-    + '<span style="font-size:20px;">'+(f.kind==='deal' ? '\ud83c\udfe1' : (f.kind==='addr' ? '\ud83c\udfe0' : '\ud83d\udc64'))+'</span>'
-    + '<div style="flex:1;min-width:0;"><div class="ns-name">'+partnerEsc(f.title)+'</div><div class="ns-meta"><span class="s">'+sub+'</span></div></div>'
-    + '<span style="color:var(--text3);">'+(isOpen?'\u25b4':'\u25be')+'</span></div>'
-    + (isOpen ? '<div class="ns-list" style="margin-top:8px;">'+f.docs.map(row).join('')+'</div>' : '')
-    + act + '</div>';
+function nsFold(id){ _nsOpenF[id]=!_nsOpenF[id]; nsDraw(); }
+// The deal's own Docs pane and Parties, right inside the folder. The Deal Tracker may have the same
+// pane on its page; while NestSign shows, its copies give up their ids so the folder's get used.
+function _nsClaim(){
+  ['sg-list-','dd-file-','dd-status-','dc-status2-'].forEach(function(pre){
+    document.querySelectorAll('[id^="'+pre+'"]').forEach(function(el){ if (!el.closest('#page-nestsign')) el.id=el.id+'-off'; });
+  });
 }
-// Start / go to / move into the client's journey for a folder.
-async function nsJourney(i){
-  var f=(window._nsFolderList||[])[i]; if (!f) return;
-  var c=f.client;
-  if (!c || !c.uid) { nsJourneySheet(f); return; }
-  var open=_nsOpenDeals(c.uid), here=open.find(function(x){ return f.addr && _nsSameHouse(x.address, f.addr); });
-  if (here) { await _nsMoveInto(f, here); return; }
-  if (open.length) { nsJourneySheet(f); return; }
-  nsJourneySheet(f);
-}
-// The sheet: who (picked, or pick from your clients), buyer or seller, then start or add.
-function nsJourneySheet(f){
-  var c=f.client||null, docs=f.docs.filter(function(d){ return !d.dealId; });
-  var guessSeller=docs.some(function(d){ return /listing|seller|disclosure/i.test(d.name||''); });
-  var st={ uid:(c&&c.uid)||'', name:(c&&c.name)||'', type:guessSeller?'seller':'buyer' };
-  var m=_sgModal('ns-jsheet', '\ud83e\udded Start journey', '<div id="nsj-b"></div>');
-  var draw=function(){
-    var open=st.uid ? _nsOpenDeals(st.uid) : [];
-    var list=(st.uid ? '' : _nsClients().filter(function(x){ var q=String(st.q||'').toLowerCase(); return q && (_nsClientName(x)+' '+(x.email||'')).toLowerCase().indexOf(q)!==-1; }).slice(0,6));
-    document.getElementById('nsj-b').innerHTML='<div style="font-size:12.5px;color:var(--text3);margin-bottom:10px;">'+partnerEsc(f.addr ? f.title : (c ? c.name : ''))+' \u00b7 '+docs.length+' document'+(docs.length===1?'':'s')+' move in</div>'
-      + '<div class="flabel">Who\u2019s the client?</div>'
-      + (st.uid ? '<div class="ns-opt on"><span>\ud83d\udc64 '+partnerEsc(st.name)+'</span><button onclick="window._nsj.uid=\'\';window._nsj.q=\'\';window._nsjDraw()" style="margin-left:auto;background:none;border:none;color:var(--text3);cursor:pointer;font-size:12px;">Change</button></div>'
-        : '<input id="nsj-q" placeholder="Search your clients" value="'+partnerEsc(st.q||'')+'" style="width:100%;box-sizing:border-box;padding:9px 10px;border:1px solid var(--border);border-radius:8px;font-size:14px;"/>'
-          + (st.name && !st.q ? '<div style="font-size:12px;color:var(--text3);margin-top:6px;">'+partnerEsc(st.name)+' isn\u2019t one of your clients yet. <a href="#" onclick="event.preventDefault();document.getElementById(\'ns-jsheet\').remove();openAddContactModal();">Add them as a client</a>, then come back.</div>' : '')
-          + (list.length ? '<div style="margin-top:6px;">'+list.map(function(x){ return '<div class="ns-opt" onclick="window._nsj.uid=\''+x.uid+'\';window._nsj.name=\''+partnerEsc(_nsClientName(x)).replace(/'/g,'&#39;')+'\';window._nsjDraw()">\ud83d\udc64 '+partnerEsc(_nsClientName(x))+'<span style="margin-left:auto;font-size:11.5px;color:var(--text3);">'+partnerEsc(x.email||'')+'</span></div>'; }).join('')+'</div>' : ''))
-      + '<div class="flabel" style="margin-top:12px;">They\u2019re the</div><div class="ns-seg" style="display:flex;width:100%;"><button style="flex:1;" class="'+(st.type==='buyer'?'on':'')+'" onclick="window._nsj.type=\'buyer\';window._nsjDraw()">Buyer</button><button style="flex:1;" class="'+(st.type==='seller'?'on':'')+'" onclick="window._nsj.type=\'seller\';window._nsjDraw()">Seller</button></div>'
-      + (open.filter(function(x){ return x.dealType===st.type; }).length ? '<div style="font-size:12.5px;color:var(--text2);background:var(--surface2);border-radius:8px;padding:8px 10px;margin-top:12px;">'+partnerEsc(st.name)+' already has a '+st.type+' journey'+(function(){ var x=open.find(function(y){ return y.dealType===st.type; }); return x && x.address ? ' for '+partnerEsc(String(x.address).split(',')[0]) : ''; })()+'.</div>' : '')
-      + '<div id="nsj-err" style="color:#DC2626;font-size:12px;margin-top:8px;"></div>'
-      + '<div style="display:flex;flex-direction:column;gap:8px;margin-top:12px;">'
-      + (function(){ var ex=open.filter(function(y){ return y.dealType===st.type; }); return ex.length
-          ? ex.map(function(x){ return '<button class="btn btn-g" onclick="nsJourneyGo(\''+x.id+'\')">Add to the journey'+(x.address?' for '+partnerEsc(String(x.address).split(',')[0]):'')+'</button>'; }).join('')
-            + '<button class="btn" onclick="nsJourneyGo(\'\')">Start a new journey'+(f.addr?' for '+partnerEsc(f.title):'')+'</button>'
-          : '<button class="btn btn-g" onclick="nsJourneyGo(\'\')">Start journey</button>'; })()
+function _nsFolderHtml(d){
+  var docs=(_sg.lists.__ns||[]).filter(function(x){ return x.dealId===d.id && !x.archived; });
+  var w=docs.filter(_nsWaiting).length, fo=_nsIsFolderOnly(d), stg=_nsStage(d), open=!!_nsOpenF[d.id];
+  var chip='<span style="flex-shrink:0;font-size:11px;font-weight:700;padding:3px 9px;border-radius:999px;'+(fo?'background:var(--surface2);color:var(--text3);':(stg==='Closed'?'background:#E5E7EB;color:#374151;':'background:#DCFCE7;color:#166534;'))+'">'+partnerEsc(stg)+'</span>';
+  var sub=(fo ? 'No client yet' : partnerEsc(d.clientName||''))+' \u00b7 '+docs.length+' doc'+(docs.length===1?'':'s')+(w?' \u00b7 '+w+' waiting':'');
+  var h='<div class="ns-fd"><div class="ns-fh" onclick="nsFold(\''+d.id+'\')">'
+    + '<span style="font-size:20px;">'+(fo?'\ud83d\udcc1':'\ud83c\udfe1')+'</span>'
+    + '<div style="flex:1;min-width:0;"><div class="ns-name">'+partnerEsc(_nsFolderName(d))+'</div><div class="ns-meta"><span class="s">'+sub+'</span></div></div>'
+    + chip + '<span style="color:var(--text3);margin-left:4px;">'+(open?'\u25b4':'\u25be')+'</span></div>';
+  if (open) {
+    var cl=(typeof _ptClient==='function') ? _ptClient(d) : null;
+    h+='<div style="margin-top:10px;">'
+      + (fo ? '<div class="ns-jr" style="margin:0 0 10px;"><span>\ud83e\udded Add the client to start their journey</span><button onclick="nsAddClient(\''+d.id+'\')">Add client</button></div>'
+            : '<div style="display:flex;justify-content:flex-end;margin:-2px 0 6px;"><button class="btn btn-sm" onclick="nsGoDeal(\''+d.id+'\')" style="font-size:12px;">Open in Deal Tracker \u2192</button></div>')
+      + renderDealParties(d, cl)
+      + '<div class="ns-fpane">'+sgDealPane(d)+'</div>'
+      + (fo ? '<div style="display:flex;gap:14px;margin-top:4px;"><button onclick="nsRenameFolder(\''+d.id+'\')" style="background:none;border:none;color:var(--text3);font-size:12px;cursor:pointer;padding:0;">\u270e Rename</button><button onclick="nsDeleteFolder(\''+d.id+'\')" style="background:none;border:none;color:#DC2626;font-size:12px;cursor:pointer;padding:0;">\ud83d\uddd1 Delete folder</button></div>' : '')
       + '</div>';
-    var q=document.getElementById('nsj-q'); if (q) { q.oninput=function(){ st.q=q.value; draw(); var n=document.getElementById('nsj-q'); if (n) { n.focus(); n.setSelectionRange(n.value.length, n.value.length); } }; }
-  };
-  window._nsj=st; window._nsjDraw=draw; window._nsjF=f; draw();
+  }
+  return h+'</div>';
 }
-async function nsJourneyGo(dealId){
-  var st=window._nsj||{}, f=window._nsjF; if (!f) return;
-  var err=document.getElementById('nsj-err');
-  if (!st.uid) { if (err) err.textContent='Pick the client first.'; return; }
-  var sheet=document.getElementById('ns-jsheet');
+// + New folder: a name (any name; Google suggests addresses as you type).
+function nsNewFolder(){
+  _sgModal('ns-nf', '\ud83d\udcc1 New folder', '<label class="flabel">Name it</label>'
+    + '<input id="nsnf-name" type="text" autocomplete="off" placeholder="An address, or any name" style="width:100%;box-sizing:border-box;padding:10px;border:1px solid var(--border);border-radius:8px;font-size:15px;"/>'
+    + '<div style="font-size:12px;color:var(--text3);margin-top:6px;">Add documents and people inside it. Add the client whenever you\u2019re ready and it becomes their journey.</div>'
+    + '<div id="nsnf-err" style="color:#DC2626;font-size:12px;margin-top:6px;"></div>'
+    + '<div style="display:flex;gap:8px;margin-top:12px;"><button class="btn" style="flex:1;" onclick="document.getElementById(\'ns-nf\').remove()">Cancel</button><button class="btn btn-g" style="flex:2;" id="nsnf-go">Create folder</button></div>');
+  try { setupPlacesAC('nsnf-name'); } catch(_){}
+  setTimeout(function(){ var i=document.getElementById('nsnf-name'); if (i) i.focus(); }, 30);
+  document.getElementById('nsnf-go').onclick=async function(){
+    var nm=document.getElementById('nsnf-name').value.trim();
+    if (!nm) { document.getElementById('nsnf-err').textContent='Type a name or an address.'; return; }
+    var btn=this; btn.disabled=true; btn.textContent='Creating\u2026';
+    try {
+      var agentId=(userProfile && userProfile.agentId) || '';
+      var isAddr=/^\d+\s+\S/.test(nm);
+      var data={ nsFolder:true, clientName:isAddr?'':nm, address:isAddr?nm:null, dealType:'buyer', status:'Pipeline', step:1, checklist:[], notes:'', parties:[], agentId:agentId };
+      if (!isAddr) data.clientName=nm;
+      var ref=await fb.addDoc(_dealCol(), Object.assign({}, _stampDealMembers(data, agentId), { createdAt:fb.serverTimestamp() }));
+      data.id=ref.id; data._storedStatus=data.status; data.createdAt={ seconds:Date.now()/1000 };
+      _deals.push(data);
+      document.getElementById('ns-nf').remove();
+      _ns.st='prop'; _nsOpenF={}; _nsOpenF[data.id]=true; nsDraw();
+    } catch(e){ btn.disabled=false; btn.textContent='Create folder'; document.getElementById('nsnf-err').textContent=e.message||'Could not create it. Try again.'; }
+  };
+}
+function nsRenameFolder(id){
+  var d=(_deals||[]).find(function(x){ return x.id===id; }); if (!d) return;
+  _sgModal('ns-rn', 'Rename folder', '<input id="nsrn" type="text" value="'+partnerEsc(_nsFolderName(d))+'" style="width:100%;box-sizing:border-box;padding:10px;border:1px solid var(--border);border-radius:8px;font-size:15px;"/>'
+    + '<div style="display:flex;gap:8px;margin-top:12px;"><button class="btn" style="flex:1;" onclick="document.getElementById(\'ns-rn\').remove()">Cancel</button><button class="btn btn-g" style="flex:2;" id="nsrn-go">Save</button></div>');
+  try { setupPlacesAC('nsrn'); } catch(_){}
+  document.getElementById('nsrn-go').onclick=async function(){
+    var nm=document.getElementById('nsrn').value.trim(); if (!nm) return;
+    var isAddr=/^\d+\s+\S/.test(nm), up=isAddr ? { address:nm, clientName:'' } : { clientName:nm, address:null };
+    Object.assign(d, up); try { await fb.updateDoc(_dealDoc(id), up); } catch(_){}
+    document.getElementById('ns-rn').remove(); nsDraw();
+  };
+}
+async function nsDeleteFolder(id){
+  var d=(_deals||[]).find(function(x){ return x.id===id; }); if (!d) return;
+  var n=(_sg.lists.__ns||[]).filter(function(x){ return x.dealId===id; }).length + (d.documents||[]).length;
+  if (n) { alert('Move or delete the '+n+' document'+(n===1?'':'s')+' in this folder first.'); return; }
+  if (!confirm('Delete the folder "'+_nsFolderName(d)+'"?')) return;
+  try { await fb.deleteDoc(_dealDoc(id)); } catch(e){ alert(e.message); return; }
+  _deals=_deals.filter(function(x){ return x.id!==id; }); nsDraw();
+}
+// Add client: this folder becomes their journey, or its contents join the journey they already have.
+function nsAddClient(id){
+  var f=(_deals||[]).find(function(x){ return x.id===id; }); if (!f) return;
+  var st={ uid:'', name:'', q:'', type:'buyer' };
+  _sgModal('ns-ac', '\ud83e\udded Add client', '<div id="nsac-b"></div>');
+  var draw=function(){
+    var list=st.uid ? [] : _nsClients().filter(function(x){ var q=st.q.toLowerCase(); return q && (_nsClientName(x)+' '+(x.email||'')).toLowerCase().indexOf(q)!==-1; }).slice(0,6);
+    var have=st.uid ? (_deals||[]).filter(function(x){ return x.id!==id && x.clientUid===st.uid && x.dealType===st.type && _nsStage(x)!=='Closed'; }) : [];
+    var b=document.getElementById('nsac-b'); if (!b) return;
+    b.innerHTML='<div class="flabel">Client</div>'
+      + (st.uid ? '<div class="ns-opt on"><span>\ud83d\udc64 '+partnerEsc(st.name)+'</span><button id="nsac-chg" style="margin-left:auto;background:none;border:none;color:var(--text3);cursor:pointer;font-size:12px;">Change</button></div>'
+        : '<input id="nsac-q" placeholder="Search your clients" value="'+partnerEsc(st.q)+'" style="width:100%;box-sizing:border-box;padding:9px 10px;border:1px solid var(--border);border-radius:8px;font-size:14px;"/>'
+          + list.map(function(x,i){ return '<div class="ns-opt" data-i="'+i+'">\ud83d\udc64 '+partnerEsc(_nsClientName(x))+'<span style="margin-left:auto;font-size:11.5px;color:var(--text3);">'+partnerEsc(x.email||'')+'</span></div>'; }).join('')
+          + '<div style="font-size:12px;color:var(--text3);margin-top:6px;">Not in your clients yet? <a href="#" id="nsac-new">Add a contact</a> first.</div>')
+      + '<div class="flabel" style="margin-top:12px;">They\u2019re the</div><div class="ns-seg" style="display:flex;width:100%;"><button style="flex:1;" data-t="buyer" class="'+(st.type==='buyer'?'on':'')+'">Buyer</button><button style="flex:1;" data-t="seller" class="'+(st.type==='seller'?'on':'')+'">Seller</button></div>'
+      + '<div id="nsac-err" style="color:#DC2626;font-size:12px;margin-top:8px;"></div><div style="display:flex;flex-direction:column;gap:8px;margin-top:12px;">'
+      + (have.length ? have.map(function(x){ return '<button class="btn btn-g" data-into="'+x.id+'">Add to '+partnerEsc(st.name)+'\u2019s journey'+(x.address?' for '+partnerEsc(String(x.address).split(',')[0]):'')+' ('+partnerEsc(_nsStage(x))+')</button>'; }).join('')
+          + '<button class="btn" data-into="">Make this folder a new journey</button>'
+        : '<button class="btn btn-g" data-into="">Start '+st.type+' journey</button>')
+      + '</div>';
+    var q=document.getElementById('nsac-q');
+    if (q) { q.oninput=function(){ st.q=q.value; draw(); var n=document.getElementById('nsac-q'); n.focus(); n.setSelectionRange(n.value.length,n.value.length); }; }
+    b.querySelectorAll('.ns-opt[data-i]').forEach(function(el){ el.onclick=function(){ var x=list[+el.dataset.i]; st.uid=x.uid; st.name=_nsClientName(x); draw(); }; });
+    var chg=document.getElementById('nsac-chg'); if (chg) chg.onclick=function(){ st.uid=''; st.q=''; draw(); };
+    var nw=document.getElementById('nsac-new'); if (nw) nw.onclick=function(e){ e.preventDefault(); document.getElementById('ns-ac').remove(); openAddContactModal(); };
+    b.querySelectorAll('[data-t]').forEach(function(el){ el.onclick=function(){ st.type=el.dataset.t; draw(); }; });
+    b.querySelectorAll('[data-into]').forEach(function(el){ el.onclick=function(){
+      if (!st.uid) { document.getElementById('nsac-err').textContent='Pick the client first.'; return; }
+      el.disabled=true; _nsAttach(f, st, el.dataset.into);
+    }; });
+  };
+  draw();
+}
+async function _nsAttach(f, st, intoId){
   try {
-    var deal=dealId ? (_deals||[]).find(function(x){ return x.id===dealId; }) : null;
-    if (!deal) {
-      var before={}; (_deals||[]).forEach(function(x){ before[x.id]=1; });
-      // Any earlier journey of this kind (even closed): ask for a new one so it doesn't reopen the old one.
-      var hadType=(_deals||[]).some(function(x){ return x.clientUid===st.uid && x.dealType===st.type; });
-      if (sheet) sheet.remove();
-      await addToDealTracker(st.uid, st.type, hadType);
-      deal=(_deals||[]).find(function(x){ return !before[x.id] && x.clientUid===st.uid; });
-      if (!deal) return;
-    } else if (sheet) sheet.remove();
-    await _nsMoveInto(f, deal);
+    if (!intoId) {
+      // This folder becomes the client's journey (same record, so nothing moves).
+      var up={ clientUid:st.uid, clientName:st.name, dealType:st.type, nsFolder:false, step:1 };
+      if (!f.address && f.clientName && f.clientName!==st.name) up.nsFolderName=f.clientName;
+      Object.assign(f, up);
+      if (typeof dealStatusFromStep==='function') { f.status=dealStatusFromStep(f); up.status=f.status; f._storedStatus=f.status; }
+      await fb.updateDoc(_dealDoc(f.id), up);
+      try {
+        var other=st.type==='seller'?'buyer':'seller', hasOther=(_deals||[]).some(function(x){ return x.clientUid===st.uid && x.dealType===other; });
+        var jp={ journeyType: hasOther?'both':st.type }; jp[st.type==='seller'?'currentSellerStep':'currentStep']=1;
+        await fb.updateDoc(fb.doc(fb.db,'users',st.uid), jp);
+      } catch(e){ console.log('journey link:', e.message); }
+      if (typeof showToast==='function') showToast(st.name+'\u2019s journey started from this folder');
+    } else {
+      // Its documents, files and people join the journey they already have; the empty folder goes away.
+      var to=(_deals||[]).find(function(x){ return x.id===intoId; }); if (!to) return;
+      var docs=(_sg.lists.__ns||[]).filter(function(x){ return x.dealId===f.id; });
+      for (var i=0;i<docs.length;i++) { try { await _sgMoveOne(docs[i], f.id, to); docs[i].dealId=to.id; } catch(e){ console.log('move:', e.message); } }
+      var up2={};
+      if ((f.documents||[]).length) { to.documents=(to.documents||[]).concat(f.documents); up2.documents=to.documents; }
+      var key=function(p){ return (p.role||'')+'|'+String(p.name||'').toLowerCase(); }, seen={};
+      (to.parties||[]).forEach(function(p){ seen[key(p)]=1; });
+      var add=(f.parties||[]).filter(function(p){ return !seen[key(p)]; });
+      if (add.length) { to.parties=(to.parties||[]).concat(add); up2.parties=to.parties; }
+      if (!to.address && f.address) { to.address=f.address; up2.address=f.address; }
+      if (Object.keys(up2).length) await fb.updateDoc(_dealDoc(to.id), up2);
+      await fb.deleteDoc(_dealDoc(f.id));
+      _deals=_deals.filter(function(x){ return x.id!==f.id; });
+      _nsOpenF={}; _nsOpenF[to.id]=true;
+      if (typeof showToast==='function') showToast('Added to '+st.name+'\u2019s journey');
+    }
+    var m=document.getElementById('ns-ac'); if (m) m.remove();
+    try { sgLoadList('__ns', true); } catch(_){}
+    try { filterDeals(_activeFilter); } catch(_){}
+    nsDraw();
   } catch(e){ alert(e.message||'That didn\u2019t work. Try again.'); }
 }
-// Move a folder's loose documents (and the client's other loose ones) into a deal, then go there.
-async function _nsMoveInto(f, deal){
-  if (f.addr && !deal.address) { deal.address=f.addr; try { await fb.updateDoc(_dealDoc(deal.id), { address:f.addr }); } catch(_){} }
-  var c=f.client||{}, ids={};
-  var docs=(_sg.lists.__ns||[]).filter(function(d){
-    if (d.dealId || d.archived) return false;
-    if (f.docs.indexOf(d)!==-1) return true;
-    // The same client's documents with no house (an agency agreement, say) come along too.
-    var dc=_nsDocClient(d); return !!(c.uid && dc && dc.uid===c.uid && !_nsAddrKey(d.address));
-  });
-  if (typeof showToast==='function') showToast('Moving '+docs.length+' document'+(docs.length===1?'':'s')+' into the journey\u2026');
-  var n=0;
-  for (var i=0;i<docs.length;i++) { try { await _sgMoveOne(docs[i], '', deal); docs[i].dealId=deal.id; n++; } catch(e){ console.log('move:', e.message); } }
-  try { sgLoadList('__ns', true); sgLoadList(deal.id, true); } catch(_){}
-  if (typeof showToast==='function') showToast(n+' document'+(n===1?'':'s')+' moved into '+(deal.clientName||'the')+'\u2019s journey');
-  nsGoDeal(deal.id);
-}
-async function nsDidntHappen(i){
-  var f=(window._nsFolderList||[])[i]; if (!f) return;
-  for (var k=0;k<f.docs.length;k++) { try { await _sgApi('save', { id:f.docs[k].id, meta:{ propHidden:true }, by:_sgMe() }); f.docs[k].propHidden=true; } catch(_){} }
-  nsDraw();
-  if (typeof showToast==='function') showToast(f.title+' tucked away. Its documents are still in All.');
-}
-// Loose documents in All: a line for each client whose documents aren't in their journey yet.
-function _nsAllNudges(all){
-  var by={};
-  (all||[]).forEach(function(d){ if (d.archived || d.dealId) return; var c=_nsDocClient(d); if (!c || !c.uid) return; (by[c.uid]=by[c.uid]||{ c:c, n:0 }).n++; });
-  return Object.keys(by).slice(0,3).map(function(uid){
-    var x=by[uid], open=_nsOpenDeals(uid).length;
-    return '<div class="ns-jr" style="margin:0 0 8px;"><span>\ud83e\udded '+partnerEsc(x.c.name)+' has '+x.n+' document'+(x.n===1?'':'s')+(open ? ' outside the journey' : ' and no journey yet')+'</span><button onclick="nsJourneyFor(\''+uid+'\')">'+(open ? 'Move in' : 'Start journey')+'</button></div>';
-  }).join('');
-}
-function nsJourneyFor(uid){
-  var docs=(_sg.lists.__ns||[]).filter(function(d){ if (d.dealId || d.archived) return false; var c=_nsDocClient(d); return c && c.uid===uid; });
-  if (!docs.length) return;
-  var c=_nsDocClient(docs[0]), a=docs.find(function(d){ return _nsAddrKey(d.address); });
-  var f={ kind:a?'addr':'who', title:a?String(a.address).split(',')[0]:c.name, addr:a?a.address:'', client:c, docs:docs };
-  var open=_nsOpenDeals(uid), here=open.find(function(x){ return f.addr && _nsSameHouse(x.address, f.addr); });
-  if (here) { _nsMoveInto(f, here); return; }
-  if (open.length===1 && !f.addr) { _nsMoveInto(f, open[0]); return; }
-  nsJourneySheet(f);
-}
-window.nsJourney=nsJourney; window.nsJourneyGo=nsJourneyGo; window.nsDidntHappen=nsDidntHappen; window.nsJourneyFor=nsJourneyFor; window.nsJourneySheet=nsJourneySheet;
-
-// ── Starting a one-off: which house and who it's for (both optional) ──
-window._nsOneMeta=null;
-function nsOneStart(kind){
-  var m=_sgModal('ns-one', 'New document', '<div style="font-size:12.5px;color:var(--text3);margin-bottom:10px;">Not on a deal. Both are optional; they put it in the right folder.</div>'
-    + '<label class="flabel">Property address</label><input id="ns1-addr" type="text" autocomplete="off" placeholder="Start typing an address" style="width:100%;box-sizing:border-box;padding:9px 10px;border:1px solid var(--border);border-radius:8px;font-size:14px;"/>'
-    + '<label class="flabel" style="margin-top:12px;display:block;">For</label><input id="ns1-for" type="text" autocomplete="off" placeholder="Search your clients" style="width:100%;box-sizing:border-box;padding:9px 10px;border:1px solid var(--border);border-radius:8px;font-size:14px;"/>'
-    + '<div id="ns1-sug"></div><div id="ns1-jr"></div>'
-    + '<div style="display:flex;gap:8px;margin-top:14px;"><button class="btn" style="flex:1;" onclick="document.getElementById(\'ns-one\').remove()">Cancel</button><button class="btn btn-g" id="ns1-go" style="flex:2;">'+(kind==='upload'?'Pick the PDF':'Pick forms')+'</button></div>');
-  var pick={ uid:'', name:'' }, fin=document.getElementById('ns1-for'), sug=document.getElementById('ns1-sug'), jr=document.getElementById('ns1-jr');
-  try { setupPlacesAC('ns1-addr'); } catch(_){}
-  var showJr=function(){
-    if (!pick.uid) { jr.innerHTML=''; return; }
-    var open=_nsOpenDeals(pick.uid);
-    jr.innerHTML=open.length
-      ? '<div class="ns-jr" style="margin-top:10px;"><span>\ud83e\udded '+partnerEsc(pick.name)+' has a journey. Deal paperwork belongs there.</span><button onclick="document.getElementById(\'ns-one\').remove();nsGoDeal(\''+open[0].id+'\')">Go to journey</button></div>'
-      : '<div class="ns-jr" style="margin-top:10px;"><span>\ud83e\udded '+partnerEsc(pick.name)+' has no journey yet. It keeps every document, date and update together.</span><button id="ns1-sj">Start journey</button></div>';
-    var sj=document.getElementById('ns1-sj');
-    if (sj) sj.onclick=function(){ var a=document.getElementById('ns1-addr').value.trim(); document.getElementById('ns-one').remove();
-      nsJourneySheet({ kind:a?'addr':'who', title:a?a.split(',')[0]:pick.name, addr:a, client:{ uid:pick.uid, name:pick.name }, docs:[] }); };
-  };
-  fin.oninput=function(){
-    pick={ uid:'', name:fin.value.trim() }; showJr();
-    var q=fin.value.trim().toLowerCase();
-    var list=q ? _nsClients().filter(function(x){ return (_nsClientName(x)+' '+(x.email||'')).toLowerCase().indexOf(q)!==-1; }).slice(0,5) : [];
-    sug.innerHTML=list.map(function(x,i){ return '<div class="ns-opt" data-i="'+i+'">\ud83d\udc64 '+partnerEsc(_nsClientName(x))+'<span style="margin-left:auto;font-size:11.5px;color:var(--text3);">'+partnerEsc(x.email||'')+'</span></div>'; }).join('');
-    sug.querySelectorAll('.ns-opt').forEach(function(el){ el.onclick=function(){ var x=list[+el.dataset.i]; pick={ uid:x.uid, name:_nsClientName(x) }; fin.value=pick.name; sug.innerHTML='';
-      var a=document.getElementById('ns1-addr'); if (a && !a.value && x.listingAddress) a.value=x.listingAddress;   // a seller's own home
-      showJr(); }; });
-  };
-  document.getElementById('ns1-go').onclick=function(){
-    window._nsOneMeta={ address:document.getElementById('ns1-addr').value.trim(), clientUid:pick.uid, clientName:pick.name, at:Date.now() };
-    document.getElementById('ns-one').remove();
-    if (kind==='upload') document.getElementById('ns-file').click(); else sgPickTemplates('');
-  };
-}
-// Address and client for a one-off being created (only right after the New document sheet).
-function _nsOneMetaFor(dealId){
-  var m=window._nsOneMeta; if (dealId || !m || Date.now()-m.at>15*60*1000) return {};
-  return { address:m.address||'', clientUid:m.clientUid||'', clientName:m.clientName||'' };
-}
-window.nsOneStart=nsOneStart;
+function _nsClientName(c){ return c ? (((c.firstName||'')+' '+(c.lastName||'')).trim() || c.name || c.email || 'Client') : ''; }
+function _nsClients(){ return (typeof myBuyers!=='undefined' && myBuyers && myBuyers.length) ? myBuyers : ((typeof allBuyers!=='undefined' && allBuyers) || []); }
+function _nsOneMetaFor(){ return {}; }
+window.nsFold=nsFold; window.nsNewFolder=nsNewFolder; window.nsRenameFolder=nsRenameFolder; window.nsDeleteFolder=nsDeleteFolder; window.nsAddClient=nsAddClient;
 
 async function removeDealDoc(dealId, idx) {
   var deal = (_deals||[]).find(function(d){ return d.id===dealId; });
@@ -40860,6 +40830,7 @@ function filterDeals(tab) {
   var q = (_dealSearch||'').trim().toLowerCase();
   var filtered = _deals.filter(function(d){
     if (!_dealIsMine(d)) return false;   // a teammate's deal belongs on the Team tab, not here
+    if (d.nsFolder && !d.clientUid) return false;   // a NestSign folder with no client yet isn't a journey
     var status = dealStatusFromStep(d);
     var tabOk = (tab === 'pipeline') ? status === 'Pipeline'
       : (tab === 'active')   ? status === 'Listed'
@@ -40873,6 +40844,7 @@ function filterDeals(tab) {
   });
   var container = document.getElementById('deal-cards-container');
   if (container) container.innerHTML = renderDealCards(filtered);
+  try { if (typeof nsShown==='function' && nsShown() && _ns.st==='prop') nsDraw(); } catch(_){}
 }
 window.filterDeals = filterDeals;
 
