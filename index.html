@@ -239,9 +239,9 @@ input[type=text],input[type=email],input[type=password],input[type=number],input
 .sr-stats b{display:block;font-size:14px;color:var(--text);white-space:nowrap;}
 .sr-stats span{font-size:11px;color:var(--text3);}
 .cj-sec{font-size:13px;font-weight:600;color:var(--text2);margin:4px 2px 8px;}
-.om-links{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:9px;}
-.om-lnk{background:none;border:none;padding:0;font:500 12px 'DM Sans',sans-serif;color:var(--text2);cursor:pointer;}
-.om-lnk:hover{color:var(--green-dk);text-decoration:underline;}
+.om-links{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:10px;}
+.om-lnk{background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:7px 8px;font:500 12px 'DM Sans',sans-serif;color:var(--text);cursor:pointer;text-align:center;}
+.om-lnk:hover{background:var(--green-lt);border-color:var(--green-md);color:var(--green-dk);}
 .adx-city{font-size:12px;color:var(--text2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px;}
 /* DEAL TRACKER: cards + pop-up */
 .dt-grid{grid-template-columns:repeat(auto-fill,minmax(250px,1fr));}
@@ -13519,7 +13519,7 @@ function nsEmailWrap(agentName, subject, bodyHtml, agentProfile) {
     + headerContent
     + '</div>'
     + '<div style="padding:24px 26px 26px;">'
-    + bodyHtml
+    + (typeof _emailTidy==='function' ? _emailTidy(bodyHtml) : bodyHtml)
     + '<div style="border-top:1px solid #EFEDE8;margin:22px 0 0;padding-top:14px;font-size:13px;color:#6B7570;">Questions? Reply to this email or reach out to '+agentName+' directly.</div>'
     + '</div></div>'
     + '<div style="text-align:center;padding:14px 0 0;">'
@@ -29230,10 +29230,27 @@ async function saveEditedOffer(listingId, offerId) {
 }
 window.saveEditedOffer = saveEditedOffer;
 
+// The seller client for an Offer Manager listing. Older listings (and the practice client's) may not
+// have clientUid saved; find it through the deal linked to the listing, or the deal at the same
+// address, and save it onto the listing so the next lookup is instant.
+function _listingClientUid(listing){
+  if (!listing) return '';
+  if (listing.clientUid) return listing.clientUid;
+  var deals = (typeof _deals!=='undefined' && _deals) || [];
+  var d = deals.find(function(x){ return x.clientUid && (x.offerListingId===listing.id); })
+    || (typeof _streetKey==='function' && listing.address ? (function(){ var same=deals.filter(function(x){ return x.clientUid && x.address && _streetKey(x.address)===_streetKey(listing.address); });
+         return same.find(function(x){ return x.dealType==='seller'; }) || same[0] || null; })() : null);
+  if (!d) return '';
+  listing.clientUid = d.clientUid;
+  try { fb.updateDoc(fb.doc(fb.db,'offer_listings',listing.id), { clientUid:d.clientUid }); } catch(e){}
+  return d.clientUid;
+}
+window._listingClientUid = _listingClientUid;
+
 // ── Send offer summary to client ──
 async function sendOfferToClient(listingId, offerId) {
   var listing = _listings.find(function(l){ return l.id===listingId; });
-  if (!listing || !listing.clientUid) { alert('No seller client linked to this listing.'); return; }
+  if (!listing || !_listingClientUid(listing)) { alert('No seller client linked to this listing. Tap Edit listing and pick the seller under "Link to Seller Client".'); return; }
   var snap = await fb.getDoc(fb.doc(fb.db,'offer_listings',listingId,'offers',offerId));
   if (!snap.exists()) return;
   var o = snap.data();
@@ -30120,7 +30137,7 @@ window.runNetSheetFromOffer = runNetSheetFromOffer;
 // ══════════════════════════════════════════════════════
 async function emailComparisonToClient(listingId) {
   var listing = _listings.find(function(l){ return l.id===listingId; });
-  if (!listing || !listing.clientUid) { alert('No seller client linked to this listing.'); return; }
+  if (!listing || !_listingClientUid(listing)) { alert('No seller client linked to this listing. Tap Edit listing and pick the seller under "Link to Seller Client".'); return; }
   var cSnap = await fb.getDoc(fb.doc(fb.db,'users',listing.clientUid));
   if (!cSnap.exists()) { alert('Client not found.'); return; }
   var client = cSnap.data();
@@ -36527,7 +36544,8 @@ async function srSendReport() {
   srSaveCurrentTab();
   var l = _srCurrent.listing;
   // Find the linked seller client
-  var client = (allBuyers||myBuyers||[]).find(function(b){ return b.uid === l.clientUid; });
+  var _cu = _listingClientUid(l);
+  var client = (allBuyers||myBuyers||[]).find(function(b){ return b.uid === _cu; });
   if (!client || !client.email) {
     alert('No client linked to this listing. Go to Offers tab, edit the listing, and link a seller client first.');
     return;
@@ -36690,8 +36708,9 @@ window.srSendReport = srSendReport;
 function srViewHistory(listingId) {
   var l = _srListings.find(function(x){ return x.id===listingId; });
   if (!l) return;
-  var client = (allBuyers||myBuyers||[]).find(function(b){ return b.uid === l.clientUid; });
-  if (!client) { alert('No client linked to this listing.'); return; }
+  var _cu = _listingClientUid(l);
+  var client = (allBuyers||myBuyers||[]).find(function(b){ return b.uid === _cu; });
+  if (!client) { alert('No client linked to this listing. Edit the listing in Offer Manager and pick the seller.'); return; }
   fb.getDocs(fb.query(
     fb.collection(fb.db,'users',client.uid,'sellerReports'),
     fb.orderBy('sentAt','desc')
@@ -55652,7 +55671,25 @@ function _injectVideoIntoEmail(url, title) {
 
 // Override showEmailPreview to store base html and reset video panel
 var _origShowEmailPreview = showEmailPreview;
+// Brings any email up to the current look, including templates agents saved before the restyle:
+// the soft greens, rounded (not pill) buttons, a clean font, and a plain video label.
+function _emailTidy(html){
+  if (!html) return html;
+  var first = ((typeof userProfile!=='undefined' && userProfile && userProfile.firstName) || '').trim();
+  return String(html)
+    .replace(/#1D9E75|#059669|#10B981|#16A34A/gi, '#3E8A71')
+    .replace(/#065F46|#047857|#0F6E56/gi, '#2F6B57')
+    .replace(/#f0fdf4|#ECFDF5/gi, '#EEF5F1')
+    .replace(/font-family:\s*Georgia,\s*serif;?/gi, 'font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif;')
+    .replace(/<div style="font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:0\.08em;color:#888;margin-bottom:8px;">(?:\uD83D\uDCF9\s*)?Personal Video from Your Agent<\/div>/g,
+      '<div style="font-size:14px;font-weight:600;color:#2F6B57;margin-bottom:8px;">'+(first ? 'A quick video from '+first.replace(/[<>&"]/g,'') : 'A quick video for you')+'</div>')
+    .replace(/(<a\b[^>]*?)border-radius:\s*(?:20|24|25)px/gi, '$1border-radius:10px')
+    .replace(/(<a\b[^>]*>)\u25B6\s*/g, '$1Watch: ');
+}
+window._emailTidy = _emailTidy;
+
 function showEmailPreview(toLabel, subject, emailHtml, onApprove, stepNum, stepType, ccPrefill) {
+  emailHtml = _emailTidy(emailHtml);
   _epoBaseHtml = emailHtml;
   _epoOnCancel = null; // flows that save-on-skip set this AFTER calling showEmailPreview
   var _cb = document.getElementById('epo-cancel-btn');
