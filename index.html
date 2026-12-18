@@ -39970,7 +39970,7 @@ function _nsCss(){
     + '.ns-fd{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:10px 12px;margin-bottom:10px;box-shadow:0 1px 2px rgba(0,0,0,.04);transition:box-shadow .15s}.ns-fd:hover{box-shadow:0 3px 10px rgba(0,0,0,.08)}.ns-fh{display:flex;align-items:center;gap:12px;cursor:pointer}'
     + '.ns-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px}.ns-card{background:var(--surface);border:1px solid var(--border);border-radius:12px;overflow:hidden;cursor:pointer;transition:box-shadow .15s,border-color .15s;box-shadow:0 1px 2px rgba(0,0,0,.04)}.ns-card:hover{box-shadow:0 4px 14px rgba(0,0,0,.09)}.ns-card.on{border:2px solid var(--green-dk,#166534)}'
     + '.ns-cpic{height:118px;background:var(--surface2);overflow:hidden}.ns-tg{font-size:10.5px;font-weight:600;padding:2px 8px;border-radius:999px}'
-    + '.ns-panel{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:14px 16px;margin-top:14px;scroll-margin-top:12px}'
+    + '.ns-panel{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:14px 16px;margin:0 0 4px}'
     + '.ns-jr{display:flex;align-items:center;gap:8px;margin-top:10px;padding:9px 10px;border-radius:10px;background:#DCFCE7;color:#166534;font-size:13px;font-weight:600}.ns-jr span{flex:1;min-width:0}.ns-jr button{flex-shrink:0;border:none;border-radius:8px;padding:7px 11px;background:#166534;color:#fff;font:700 12.5px DM Sans,sans-serif;cursor:pointer}'
     + '.ns-opt{display:flex;align-items:center;gap:8px;padding:9px 10px;border:1px solid var(--border);border-radius:9px;margin-top:6px;cursor:pointer;font-size:14px;background:var(--surface)}.ns-opt:hover{background:var(--surface2)}.ns-opt.on{border:2px solid var(--green-dk,#166534);padding:8px 9px}'
     + '@media (max-width:600px){.ns-av{display:none!important}.ns-deal{max-width:150px}.ns-row{padding:10px 12px}}';
@@ -40106,8 +40106,7 @@ function nsDraw(){
     el.innerHTML='<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;">'
       + '<span style="display:inline-flex;background:var(--surface2);border:1px solid var(--border);border-radius:999px;padding:2px;">'+tg(!shC,'Open',false)+tg(shC,'Closed'+(cl.length?' ('+cl.length+')':''),true)+'</span>'
       + '<button class="btn btn-sm btn-g" onclick="nsNewFolder()">+ New deal</button></div>'
-      + (list.length ? '<div class="ns-grid">'+list.map(_nsCardHtml).join('')+'</div>'
-          + (function(){ var d=list.find(function(x){ return x.id===window._nsSel; }); return d ? _nsPanelHtml(d) : ''; })()
+      + (list.length ? '<div class="ns-grid">'+list.map(function(d){ return _nsCardHtml(d) + (d.id===window._nsSel ? '<div style="grid-column:1/-1;">'+_nsPanelHtml(d)+'</div>' : ''); }).join('')+'</div>'
         : '<div style="font-size:13px;color:var(--text3);padding:18px 14px;">'+(shC && !q ? 'No closed deals yet.' : 'No deals yet. Tap <b>+ New deal</b> to make one for a home or a client.')+'</div>');
     _nsClaim();
     if (window._nsSel) { try { sgLoadList(window._nsSel); } catch(_){} }
@@ -40163,8 +40162,17 @@ function _nsFolderList(){
 }
 function _nsFolderName(d){ return d.address ? String(d.address).split(',')[0] : (d.clientName||'Folder'); }
 window._nsSel='';
-function nsFold(id){ window._nsSel = window._nsSel===id ? '' : id; nsDraw();
-  if (window._nsSel) setTimeout(function(){ var p=document.getElementById('ns-panel'); if (p) p.scrollIntoView({ behavior:'smooth', block:'start' }); }, 60); }
+function nsFold(id){
+  // Keep the tapped card where it was on screen, so opening and closing never jumps you around.
+  var c=document.getElementById('ns-card-'+id), top=c ? c.getBoundingClientRect().top : null;
+  window._nsSel = window._nsSel===id ? '' : id; nsDraw();
+  var c2=document.getElementById('ns-card-'+id);
+  if (c2 && top!==null) {
+    var dy=c2.getBoundingClientRect().top - top, el=c2.parentElement;
+    while (el && el!==document.body) { var oy=getComputedStyle(el).overflowY; if ((oy==='auto'||oy==='scroll') && el.scrollHeight>el.clientHeight) break; el=el.parentElement; }
+    if (el && el!==document.body) el.scrollTop+=dy; else window.scrollBy(0, dy);
+  }
+}
 // The deal's own Docs pane and Parties, right inside the folder. The Deal Tracker may have the same
 // pane on its page; while NestSign shows, its copies give up their ids so the folder's get used.
 // Leaving NestSign: the Deal Tracker gets its ids back, and NestSign's copies let go of theirs.
@@ -40189,14 +40197,19 @@ function _nsHouseSvg(side){
     + '<circle cx="40" cy="62" r="11" fill="'+c+'" opacity=".3"/><rect x="39" y="66" width="2" height="12" fill="'+c+'" opacity=".5"/></svg>';
 }
 function _nsSide(d){ return _nsIsFolderOnly(d) ? '' : (d.dealType==='seller' ? 'seller' : (d.dealType==='both' ? 'both' : 'buyer')); }
-function _nsPic(d){ return d.photoUrl ? '<img src="'+partnerEsc(d.photoUrl)+'" alt="" loading="lazy" style="width:100%;height:100%;object-fit:cover;display:block;"/>' : _nsHouseSvg(_nsSide(d)); }
+// The photo sits over the drawn house, so a photo that doesn't load just shows the house.
+function _nsPic(d){
+  if (!d.photoUrl) return _nsHouseSvg(_nsSide(d));
+  return '<div style="position:relative;width:100%;height:100%;">'+_nsHouseSvg(_nsSide(d))
+    + '<img src="'+partnerEsc(d.photoUrl)+'" alt="" onerror="this.remove()" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block;"/></div>';
+}
 function _nsDocsOf(d){ return (_sg.lists.__ns||[]).filter(function(x){ return x.dealId===d.id && !x.archived; }); }
 // A deal card in the grid: picture on top, name, client and counts, Buyer/Seller and stage tags.
 function _nsCardHtml(d){
   var docs=_nsDocsOf(d), w=docs.filter(_nsWaiting).length, fo=_nsIsFolderOnly(d), side=_nsSide(d), on=window._nsSel===d.id;
   var sub=(fo ? 'No client yet' : partnerEsc(d.clientName||''))+' \u00b7 '+docs.length+' doc'+(docs.length===1?'':'s')+(w?' \u00b7 '+w+' waiting':'');
   var tag=side ? '<span class="ns-tg" style="'+(side==='seller'?'background:#FAEEDA;color:#633806;':'background:#EAF3DE;color:#27500A;')+'">'+(side==='seller'?'Seller':(side==='both'?'Buyer & seller':'Buyer'))+'</span>' : '';
-  return '<div class="ns-card'+(on?' on':'')+'" onclick="nsFold(\''+d.id+'\')"><div class="ns-cpic">'+_nsPic(d)+'</div>'
+  return '<div class="ns-card'+(on?' on':'')+'" id="ns-card-'+d.id+'" onclick="nsFold(\''+d.id+'\')"><div class="ns-cpic">'+_nsPic(d)+'</div>'
     + '<div style="padding:9px 12px 12px;"><div class="ns-name">'+partnerEsc(_nsFolderName(d))+'</div><div class="ns-meta"><span class="s">'+sub+'</span></div>'
     + '<div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:7px;">'+tag+'<span class="ns-tg" style="background:var(--surface2);color:var(--text2);">'+partnerEsc(_nsStage(d))+'</span></div></div></div>';
 }
