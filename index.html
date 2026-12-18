@@ -12718,6 +12718,7 @@ window.rateInline = rateInline;
 
 // ─── NAVIGATION ───
 function go(page, el) {
+  if (page!=='nestsign') { try { var _nd=document.getElementById('ns-deal'); if (_nd) { _nd.remove(); window._nsSel=''; if (typeof _nsLock==='function') _nsLock(false); } } catch(_){} }
   if (page!=='nestsign' && typeof _nsRelease==='function') { try { _nsRelease(); } catch(_){} }
   document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
   document.querySelectorAll('.nb').forEach(n => n.classList.remove('active'));
@@ -38405,8 +38406,15 @@ async function sgCreateFromTemplates(dealId, list, val, source, addOnly){
   sgLoadList(dealId, true);
   sgOpen(j.doc.id, dealId);
 }
+// Right after the app opens, the PDF tools can still be loading: wait for them (up to ~15s) instead of doing nothing.
+async function _sgEnginesWait(){
+  if (window.PDFLib && window.pdfjsLib && window.NTSign) return true;
+  if (typeof showToast==='function') showToast('Getting the forms ready\u2026');
+  for (var i=0;i<60 && !(window.PDFLib && window.pdfjsLib && window.NTSign);i++) await new Promise(function(r){ setTimeout(r, 250); });
+  return _sgEngines();
+}
 async function sgPickTemplates(dealId, intoFolder){
-  if (!_sgEngines()) return;
+  if (!(await _sgEnginesWait())) return;
   window._sgPickInto = intoFolder || '';   // from a folder's + Add: the new documents go in it
   try { await dtEnsureTemplates(); } catch(e){ alert('Could not load templates: '+e.message); return; }
   try { if (typeof dpEnsure==='function') await dpEnsure(); } catch(_){}
@@ -39970,9 +39978,8 @@ function _nsCss(){
     + '.ns-fd{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:10px 12px;margin-bottom:10px;box-shadow:0 1px 2px rgba(0,0,0,.04);transition:box-shadow .15s}.ns-fd:hover{box-shadow:0 3px 10px rgba(0,0,0,.08)}.ns-fh{display:flex;align-items:center;gap:12px;cursor:pointer}'
     + '.ns-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px}.ns-card{background:var(--surface);border:1px solid var(--border);border-radius:12px;overflow:hidden;cursor:pointer;transition:box-shadow .15s,border-color .15s;box-shadow:0 1px 2px rgba(0,0,0,.04)}.ns-card:hover{box-shadow:0 4px 14px rgba(0,0,0,.09)}.ns-card.on{border:2px solid var(--green-dk,#166534)}'
     + '.ns-cpic{height:118px;background:var(--surface2);overflow:hidden}.ns-tg{font-size:10.5px;font-weight:600;padding:2px 8px;border-radius:999px}'
-    + '.ns-panel{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:14px 16px;margin:0 0 4px}'
-    // On a phone the open deal and its card are one box: no gap, one green outline.
-    + '@media (max-width:600px){.ns-card.on{border-bottom:none;border-radius:12px 12px 0 0}.ns-pwrap{margin-top:-12px}.ns-pwrap .ns-panel{border:2px solid var(--green-dk,#166534);border-top:none;border-radius:0 0 12px 12px;padding-top:4px}.ns-pwrap .ns-phead{display:none!important}.ns-pwrap .ns-panel>div:nth-child(2){margin-top:4px!important}}'
+    + '.ns-dbox{background:var(--surface);border-radius:14px;width:100%;max-width:760px;max-height:calc(100vh - 24px);max-height:calc(100dvh - 24px - env(safe-area-inset-top,0px));overflow:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;box-shadow:0 12px 40px rgba(0,0,0,.25)}'
+    + '.ns-panel{padding:0 18px 18px}.ns-phead{position:sticky;top:0;z-index:2;background:var(--surface);display:flex;align-items:center;gap:12px;padding:14px 0 10px;border-bottom:1px solid var(--border);margin-bottom:4px}'
     + '.ns-jr{display:flex;align-items:center;gap:8px;margin-top:10px;padding:9px 10px;border-radius:10px;background:#DCFCE7;color:#166534;font-size:13px;font-weight:600}.ns-jr span{flex:1;min-width:0}.ns-jr button{flex-shrink:0;border:none;border-radius:8px;padding:7px 11px;background:#166534;color:#fff;font:700 12.5px DM Sans,sans-serif;cursor:pointer}'
     + '.ns-opt{display:flex;align-items:center;gap:8px;padding:9px 10px;border:1px solid var(--border);border-radius:9px;margin-top:6px;cursor:pointer;font-size:14px;background:var(--surface)}.ns-opt:hover{background:var(--surface2)}.ns-opt.on{border:2px solid var(--green-dk,#166534);padding:8px 9px}'
     + '@media (max-width:600px){.ns-av{display:none!important}.ns-deal{max-width:150px}.ns-row{padding:10px 12px}}';
@@ -40108,8 +40115,9 @@ function nsDraw(){
     el.innerHTML='<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;">'
       + '<span style="display:inline-flex;background:var(--surface2);border:1px solid var(--border);border-radius:999px;padding:2px;">'+tg(!shC,'Open',false)+tg(shC,'Closed'+(cl.length?' ('+cl.length+')':''),true)+'</span>'
       + '<button class="btn btn-sm btn-g" onclick="nsNewFolder()">+ New deal</button></div>'
-      + (list.length ? '<div class="ns-grid">'+list.map(function(d){ return _nsCardHtml(d) + (d.id===window._nsSel ? '<div class="ns-pwrap" style="grid-column:1/-1;">'+_nsPanelHtml(d)+'</div>' : ''); }).join('')+'</div>'
+      + (list.length ? '<div class="ns-grid">'+list.map(_nsCardHtml).join('')+'</div>'
         : '<div style="font-size:13px;color:var(--text3);padding:18px 14px;">'+(shC && !q ? 'No closed deals yet.' : 'No deals yet. Tap <b>+ New deal</b> to make one for a home or a client.')+'</div>');
+    _nsDealPop();
     _nsClaim();
     if (window._nsSel) { try { sgLoadList(window._nsSel); } catch(_){} }
     return;
@@ -40164,17 +40172,36 @@ function _nsFolderList(){
 }
 function _nsFolderName(d){ return d.address ? String(d.address).split(',')[0] : (d.clientName||'Folder'); }
 window._nsSel='';
-function nsFold(id){
-  // Keep the tapped card where it was on screen, so opening and closing never jumps you around.
-  var c=document.getElementById('ns-card-'+id), top=c ? c.getBoundingClientRect().top : null;
-  window._nsSel = window._nsSel===id ? '' : id; nsDraw();
-  var c2=document.getElementById('ns-card-'+id);
-  if (c2 && top!==null) {
-    var dy=c2.getBoundingClientRect().top - top, el=c2.parentElement;
-    while (el && el!==document.body) { var oy=getComputedStyle(el).overflowY; if ((oy==='auto'||oy==='scroll') && el.scrollHeight>el.clientHeight) break; el=el.parentElement; }
-    if (el && el!==document.body) el.scrollTop+=dy; else window.scrollBy(0, dy);
-  }
+// A deal opens in a pop-up over the grid (phone and computer alike); the grid never moves.
+function nsFold(id){ window._nsSel = window._nsSel===id ? '' : id; nsDraw(); }
+// While the pop-up is open the page behind it can't scroll; only the pop-up does.
+function _nsLock(on){
+  var els=[document.documentElement, document.body], p=document.getElementById('page-nestsign');
+  for (var e=p && p.parentElement; e && e!==document.body; e=e.parentElement) { var oy=getComputedStyle(e).overflowY; if (oy==='auto'||oy==='scroll') els.push(e); }
+  els.forEach(function(el){ if (on) { if (el.dataset.nsLock===undefined) el.dataset.nsLock=el.style.overflow||''; el.style.overflow='hidden'; }
+    else if (el.dataset.nsLock!==undefined) { el.style.overflow=el.dataset.nsLock; delete el.dataset.nsLock; } });
 }
+function nsCloseDeal(){ window._nsSel=''; var m=document.getElementById('ns-deal'); if (m) m.remove(); _nsLock(false); document.removeEventListener('keydown', _nsDealEsc);
+  try { if (typeof nsShown==='function' && nsShown()) nsDraw(); } catch(_){} }
+function _nsDealEsc(e){ if (e.key==='Escape' && !document.querySelector('[id^="sg-"][style*="position:fixed"],#sg-ed')) nsCloseDeal(); }
+function _nsDealPop(){
+  var m=document.getElementById('ns-deal'), id=window._nsSel, d=id ? (_deals||[]).find(function(x){ return x.id===id; }) : null;
+  if (!d) { if (m) { m.remove(); _nsLock(false); document.removeEventListener('keydown', _nsDealEsc); } return; }
+  var keep=0;
+  if (!m) {
+    m=document.createElement('div'); m.id='ns-deal';
+    // Layer 250: over the page, menu and top bar, and under every other pop-up (they start at 300),
+    // so anything opened from inside the deal (Quick fill, the signing editor, + Add person…) lands on top.
+    m.style.cssText='position:fixed;inset:0;z-index:250;background:rgba(0,0,0,.5);display:flex;align-items:flex-start;justify-content:center;padding:calc(12px + env(safe-area-inset-top,0px)) 10px 12px;overscroll-behavior:contain;';
+    m.onclick=function(e){ if (e.target===m) nsCloseDeal(); };
+    // A finger on the dark area can't drag the page behind.
+    m.addEventListener('touchmove', function(e){ if (!e.target.closest('.ns-dbox')) e.preventDefault(); }, { passive:false });
+    document.body.appendChild(m); _nsLock(true); document.addEventListener('keydown', _nsDealEsc);
+  } else { var b0=m.querySelector('.ns-dbox'); keep=b0 ? b0.scrollTop : 0; }
+  m.innerHTML='<div class="ns-dbox">'+_nsPanelHtml(d)+'</div>';
+  m.querySelector('.ns-dbox').scrollTop=keep;
+}
+window.nsCloseDeal=nsCloseDeal;
 // The deal's own Docs pane and Parties, right inside the folder. The Deal Tracker may have the same
 // pane on its page; while NestSign shows, its copies give up their ids so the folder's get used.
 // Leaving NestSign: the Deal Tracker gets its ids back, and NestSign's copies let go of theirs.
@@ -40187,7 +40214,7 @@ function _nsRelease(){
 window._nsRelease=_nsRelease;
 function _nsClaim(){
   ['sg-list-','dd-file-','dd-status-','dc-status2-'].forEach(function(pre){
-    document.querySelectorAll('[id^="'+pre+'"]').forEach(function(el){ if (!el.closest('#page-nestsign') && !/-off$/.test(el.id)) el.id=el.id+'-off'; });
+    document.querySelectorAll('[id^="'+pre+'"]').forEach(function(el){ if (!el.closest('#page-nestsign') && !el.closest('#ns-deal') && !/-off$/.test(el.id)) el.id=el.id+'-off'; });
   });
 }
 // A drawn house when a deal has no photo: green for buyers, orange for sellers, gray for a new deal.
@@ -40227,12 +40254,12 @@ function _nsPanelHtml(d){
       + (shut ? '' : '<div style="padding-top:6px;">'+body+'</div>')+'</div>'; };
   var ppl=(typeof _dealAgentRows==='function' ? _dealAgentRows(d).length : 0)+(cl?1:0)+(d.parties||[]).length;
   return '<div class="ns-panel" id="ns-panel">'
-    + '<div class="ns-phead" style="display:flex;align-items:center;gap:12px;"><div class="ns-ph-hide" style="width:56px;height:56px;border-radius:10px;overflow:hidden;flex-shrink:0;">'+_nsPic(d)+'</div>'
+    + '<div class="ns-phead"><div class="ns-ph-hide" style="width:56px;height:56px;border-radius:10px;overflow:hidden;flex-shrink:0;">'+_nsPic(d)+'</div>'
     + '<div class="ns-ph-name" style="flex:1;min-width:0;"><div class="ns-ph-hide" style="font-size:17px;font-weight:600;">'+partnerEsc(_nsFolderName(d))+'</div><div class="ns-meta"><span class="s">'+(fo?'No client yet':partnerEsc(d.clientName||''))+' \u00b7 '+partnerEsc(_nsStage(d))+'</span></div></div>'
-    + '<button onclick="nsFold(\''+d.id+'\')" title="Close" style="background:none;border:none;font-size:18px;color:var(--text3);cursor:pointer;">\u2715</button></div>'
+    + '<button onclick="nsCloseDeal()" title="Close" style="background:none;border:none;font-size:20px;color:var(--text3);cursor:pointer;padding:4px 6px;">\u2715</button></div>'
     + (fo ? '<div class="ns-jr" style="margin:10px 0 0;"><span>Add the client to start their journey</span><button onclick="nsAddClient(\''+d.id+'\')">Add client</button></div>'
-          : '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px;">'+(d.clientUid ? '<button class="btn btn-sm" onclick="openBuyerDetail(\''+d.clientUid+'\')" style="font-size:12px;">Client card</button>' : '')
-            + '<button class="btn btn-sm" onclick="nsGoDeal(\''+d.id+'\')" style="font-size:12px;">Open in Deal Tracker \u2192</button></div>')
+          : '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px;">'+(d.clientUid ? '<button class="btn btn-sm" onclick="nsCloseDeal();openBuyerDetail(\''+d.clientUid+'\')" style="font-size:12px;">Client card</button>' : '')
+            + '<button class="btn btn-sm" onclick="nsCloseDeal();nsGoDeal(\''+d.id+'\')" style="font-size:12px;">Open in Deal Tracker \u2192</button></div>')
     + sec('ppl', 'People <span style="font-weight:400;color:var(--text3);font-size:12px;">'+ppl+'</span>', '<button class="btn btn-sm btn-g" onclick="addDealPartyModal(\''+d.id+'\')" style="font-size:12px;">+ Add person</button>', renderDealParties(d, cl, { bare:true }))
     + sec('docs', 'Documents', '', '<div class="ns-fpane">'+sgDealPane(d)+'</div>')
     + (fo ? '<div style="display:flex;gap:14px;margin-top:10px;"><button onclick="nsRenameFolder(\''+d.id+'\')" style="background:none;border:none;color:var(--text3);font-size:12px;cursor:pointer;padding:0;">Rename</button><button onclick="nsDeleteFolder(\''+d.id+'\')" style="background:none;border:none;color:#DC2626;font-size:12px;cursor:pointer;padding:0;">Delete deal</button></div>' : '')
