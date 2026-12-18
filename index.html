@@ -8109,6 +8109,10 @@ function dtResolvePrefills(deal){
   (deal.parties||[]).forEach(function(p){ var m=String(p.role||'').match(/^(Buyer|Seller) (\d)$/); if(m && +m[2]>=1 && +m[2]<=4) names[m[1]][+m[2]-1]=nm(p.name); });
   var joinNames=function(a){ a=a.filter(Boolean); return a.length<=2 ? a.join(' and ') : a.slice(0,-1).join(', ')+' and '+a[a.length-1]; };
   var me=userProfile||{}, oa=pObj('Other Agent')||{}, ti=pObj('Title')||{}, ln=pObj('Lender')||{};
+  // The other agent's brokerage and license: the Parties card's Company / License # first, then "Name (Brokerage)".
+  var oaCo=String(oa.company||'').trim()||co(oa.name), oaLic=String(oa.license||'').trim();
+  // Title company and lender: the company name when there is one, otherwise the name.
+  var tiName=String(ti.company||'').trim()||nm(ti.name), lnName=String(ln.company||'').trim()||nm(ln.name);
   var meName=dtSelfAgentName(), meLic=me.licenseNumber||'';
   var firstOther=(deal.parties||[]).find(function(p){ return p.role===other+' 1'; })||{};
   // Address pieces from "123 Sample Lane, Anytown, OH 44000".
@@ -8126,16 +8130,16 @@ function dtResolvePrefills(deal){
     buyerEmail: isBuyer?((_cl&&_cl.email)||''):(firstOther.email||''), buyerPhone: isBuyer?((_cl&&_cl.phone)||''):(firstOther.phone||''),
     sellerEmail: !isBuyer?((_cl&&_cl.email)||''):(firstOther.email||''), sellerPhone: !isBuyer?((_cl&&_cl.phone)||''):(firstOther.phone||''),
     buyerAgent: isBuyer?meName:nm(oa.name), sellerAgent: !isBuyer?meName:nm(oa.name),
-    buyerAgentBrokerage: isBuyer?(me.brokerage||''):co(oa.name), sellerAgentBrokerage: !isBuyer?(me.brokerage||''):co(oa.name),
+    buyerAgentBrokerage: isBuyer?(me.brokerage||''):oaCo, sellerAgentBrokerage: !isBuyer?(me.brokerage||''):oaCo,
     buyerAgentEmail: isBuyer?(me.email||''):(oa.email||''), sellerAgentEmail: !isBuyer?(me.email||''):(oa.email||''),
     buyerAgentPhone: isBuyer?(me.phone||''):(oa.phone||''), sellerAgentPhone: !isBuyer?(me.phone||''):(oa.phone||''),
-    buyerAgentLicense: isBuyer?meLic:'', sellerAgentLicense: !isBuyer?meLic:'',
+    buyerAgentLicense: isBuyer?meLic:oaLic, sellerAgentLicense: !isBuyer?meLic:oaLic,
     myName: meName, myBrokerage: me.brokerage||'', myLicense: meLic, myPhone: me.phone||'', myEmail: me.email||'', myOffice: me.officeAddress||me.mailingAddress||'',
     titleEmail: ti.email||'', titlePhone: ti.phone||'', lenderEmail: ln.email||'', lenderPhone: ln.phone||'', attorney: party('Attorney'),
     downPayment: ot.downPayment?dtFmtPrice(ot.downPayment):'', financingType: ot.financingType||'', closingCosts: ot.closingCosts?dtFmtPrice(ot.closingCosts):'',
     inspectionDays: ot.inspectionDays?String(ot.inspectionDays):'', homeSaleCont: ot.homeSaleCont||'', homeSaleAddr: ot.homeSaleAddr||'',
-    titleCo: party('Title'),
-    lender: party('Lender'),
+    titleCo: tiName,
+    lender: lnName,
     contractDate: dtFmtDate(deal.contractDate),
     closingDate: dtFmtDate(deal.closingDate),
     inspectionDate: dtFmtDate(deal.inspectionDate),
@@ -37501,7 +37505,8 @@ function addDealPartyModal(dealId){
     '<label class="flabel">Who are they on this deal?</label>'
     + '<div id="dpa-roles" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px;">'+roles.map(function(r, k){ return '<button type="button" class="btn btn-sm dpa-r" data-r="'+partnerEsc(r[0])+'" style="font-size:12.5px;'+(k===0?'background:var(--green-dk,#166534);color:#fff;':'background:var(--surface2);color:var(--text);border:1px solid var(--border);')+'">'+partnerEsc(r[1])+'</button>'; }).join('')+'</div>'
     + inp('dpa-name','Full name','text','Name')
-    + inp('dpa-co','Company (title company, lender, brokerage\u2026)','text','Company <span style="font-weight:400;color:var(--text3);">(optional)</span>')
+    + inp('dpa-co','Company (title company, lender, brokerage\u2026)','text','<span id="dpa-col">Company</span> <span style="font-weight:400;color:var(--text3);">(optional)</span>')
+    + '<div id="dpa-licw" style="display:none;">'+inp('dpa-lic','License number','text','License # <span style="font-weight:400;color:var(--text3);">(optional)</span>')+'</div>'
     + inp('dpa-email','name@example.com','email','Email')
     + inp('dpa-phone','(555) 555-0100','tel','Phone')
     + '<label style="display:flex;align-items:center;gap:8px;font-size:13px;margin:2px 0 12px;cursor:pointer;"><input type="checkbox" id="dpa-show" style="width:16px;height:16px;"/> Show on my client\u2019s <b>Your Team</b> list (they can call, text or email them)</label>'
@@ -37509,8 +37514,10 @@ function addDealPartyModal(dealId){
     + '<div style="display:flex;justify-content:flex-end;gap:8px;"><button class="btn" onclick="document.getElementById(\'dp-add\').remove()">Cancel</button><button class="btn btn-g" id="dpa-go">Add party</button></div>');
   var role='Buyer', show=document.getElementById('dpa-show');
   show.checked=_partyDefaultShow(role);
+  // Agents get "Brokerage" and a License # box (both fill in on forms).
+  var agentUi=function(){ var ag=(role==='Other Agent'||role==='Co-Agent'); document.getElementById('dpa-licw').style.display=ag?'':'none'; document.getElementById('dpa-col').textContent=ag?'Brokerage':'Company'; };
   m.querySelectorAll('.dpa-r').forEach(function(b){ b.onclick=function(){
-    role=b.dataset.r; show.checked=_partyDefaultShow(role);
+    role=b.dataset.r; show.checked=_partyDefaultShow(role); agentUi();
     m.querySelectorAll('.dpa-r').forEach(function(x){ var on=x===b; x.style.background=on?'var(--green-dk,#166534)':'var(--surface2)'; x.style.color=on?'#fff':'var(--text)'; x.style.border=on?'none':'1px solid var(--border)'; });
   }; });
   setTimeout(function(){ var n=document.getElementById('dpa-name'); if (n && window.matchMedia && matchMedia('(pointer:fine)').matches) n.focus(); }, 50);
@@ -37520,7 +37527,7 @@ function addDealPartyModal(dealId){
     if (!v('dpa-name') && !em && !v('dpa-phone')) { document.getElementById('dpa-err').textContent='Add a name, email or phone.'; return; }
     if (em && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(em)) { document.getElementById('dpa-err').textContent='That email doesn\u2019t look right.'; return; }
     this.disabled=true; this.textContent='Adding\u2026';
-    await addDealParty(dealId, { role:role, name:v('dpa-name'), company:v('dpa-co'), email:em, phone:v('dpa-phone'), show:show.checked });
+    await addDealParty(dealId, { role:role, name:v('dpa-name'), company:v('dpa-co'), license:(role==='Other Agent'||role==='Co-Agent')?v('dpa-lic'):'', email:em, phone:v('dpa-phone'), show:show.checked });
     m.remove();
   };
 }
@@ -37541,6 +37548,7 @@ async function addDealParty(dealId, f) {
   }
   var np = { role:role, name:name, email:email, phone:phone, showClient:(f.show!==undefined ? !!f.show : _partyDefaultShow(role)) };
   if (f.company) np.company = f.company;
+  if (f.license) np.license = f.license;
   deal.parties.push(np);
   var agentId = userProfile.agentId|| '';
   try { await fb.updateDoc(_dealDoc(dealId), { parties: deal.parties }); }
@@ -37561,7 +37569,8 @@ function editDealParty(dealId, idx){
   var m=_sgModal('dp-edit', '\u270f\ufe0f Edit '+partnerEsc(p.name||_ptLabel(deal, p.role)),
     '<label class="flabel">Role</label><select id="dpe-role" style="width:100%;font-size:14px;padding:8px;margin-bottom:8px;">'+roles.map(function(r){ return '<option value="'+partnerEsc(r[0])+'"'+(r[0]===p.role?' selected':'')+'>'+partnerEsc(r[1])+'</option>'; }).join('')+'</select>'
     + '<label class="flabel">Name</label>'+inp('dpe-name', p.name, 'Name')
-    + '<label class="flabel">Company</label>'+inp('dpe-co', p.company, 'Company (optional)')
+    + '<label class="flabel">Company / brokerage</label>'+inp('dpe-co', p.company || ((/\(([^)]*)\)\s*$/.exec(p.name||'')||[])[1]||''), 'Company or brokerage (optional)')
+    + ((p.role==='Other Agent'||p.role==='Co-Agent') ? '<label class="flabel">License #</label>'+inp('dpe-lic', p.license, 'License number (optional)') : '')
     + '<label class="flabel">Email</label>'+inp('dpe-email', p.email, 'Email', 'email')
     + '<label class="flabel">Phone</label>'+inp('dpe-phone', p.phone, 'Phone', 'tel')
     + '<div style="font-size:11.5px;color:var(--text3);margin-bottom:10px;">Changing an email here doesn\u2019t change a signing link already sent. Use Send again on the document.</div>'
@@ -37570,6 +37579,9 @@ function editDealParty(dealId, idx){
     var v=function(id){ return String(document.getElementById(id).value||'').trim(); };
     p.role=v('dpe-role'); p.name=v('dpe-name'); p.email=v('dpe-email'); p.phone=v('dpe-phone');
     if (v('dpe-co')) p.company=v('dpe-co'); else delete p.company;
+    if (document.getElementById('dpe-lic')) { if (v('dpe-lic')) p.license=v('dpe-lic'); else delete p.license; }
+    // A brokerage typed into the name as "Name (Brokerage)" moves to its own box.
+    if (p.company && /\s*\([^)]*\)\s*$/.test(p.name||'')) p.name=String(p.name).replace(/\s*\([^)]*\)\s*$/,'').trim();
     try { await fb.updateDoc(_dealDoc(dealId), { parties: deal.parties }); m.remove(); filterDeals(_activeFilter); }
     catch(e){ alert('That didn\u2019t save: '+e.message); }
   };
@@ -38305,6 +38317,24 @@ window.sgFromTemplate = sgFromTemplate;
 // fill-ins empty to type into, checkboxes to click, signature boxes in place. Nothing is baked
 // into the PDF, so every field can still be changed until someone signs.
 // val(box, tplId) gives a box's starting value: text for a fill-in, true/false for a checkbox.
+// The deal fact a blank's label names, only when it's one NestTrack can fill ("Listing Agent Brokerage" → sellerAgentBrokerage).
+function _sgLabelBind(label){
+  var k=label ? dtBindForName(label) : ''; if (!k) return '';
+  for (var i=0;i<DT_PREFILLS.length;i++) for (var j=0;j<DT_PREFILLS[i].items.length;j++) if (DT_PREFILLS[i].items[j].k===k) return k;
+  return '';
+}
+// Open document: link its blanks named for deal facts and fill the empty ones from the deal.
+function _sgeLinkLabels(){
+  if (!SGE || !SGE.dealId) return 0;
+  var pf=null, n=0;
+  SGE.items.forEach(function(i){
+    if (i.kind!=='text' || !i.field || i.bind || i.role || i.locked || i.signedAt) return;
+    var k=_sgLabelBind(i.label); if (!k) return;
+    i.bind=k; pf=pf||dtResolvePrefills(_sgeDeal());
+    if (!String(i.text||'').trim() && pf[k]) { i.text=pf[k]; n++; }
+  });
+  return n;
+}
 async function _sgTplBuild(list, val){
   var P=window.PDFLib, merged=await P.PDFDocument.create(), items=[], off=0;
   for (var k=0;k<list.length;k++){
@@ -38317,7 +38347,13 @@ async function _sgTplBuild(list, val){
       else if (dtIsOwned(b)) items.push(Object.assign(base, b.type==='check' ? { kind:'check', off:true } : { kind:'text', text:'', fs:b.fontSize||10 },
         { role:b.owner, label:b.label||'', required:!!b.required }, b.type==='date' ? { fmt:'date' } : {}));
       else if (b.type==='check') items.push(Object.assign(base, { kind:'check', field:true, label:b.label||'Checkbox', off:!val(b, it.tpl.id) }));
-      else items.push(Object.assign(base, { kind:'text', field:true, label:(b.type==='prefill'?dtPrefillLabel(b.bind):(b.label||'Field')), text:String(val(b, it.tpl.id)||''), fs:b.fontSize||10 }, b.type==='prefill'?{ bind:b.bind }:{}));
+      else {
+        // A plain blank named for a deal fact ("Buyer Agent Brokerage") fills in like an autofill box.
+        var lk=(b.type==='text' || !b.type) ? _sgLabelBind(b.label) : '';
+        var tx=String(val(b, it.tpl.id)||'');
+        if (lk && !tx) tx=String(val({ type:'prefill', bind:lk }, it.tpl.id)||'');
+        items.push(Object.assign(base, { kind:'text', field:true, label:(b.type==='prefill'?dtPrefillLabel(b.bind):(b.label||'Field')), text:tx, fs:b.fontSize||10 }, b.type==='prefill'?{ bind:b.bind }:(lk?{ bind:lk }:{})));
+      }
     });
     off+=pages.length;
   }
@@ -38592,6 +38628,8 @@ async function sgOpen(id, dealId){
     var pdf=await pdfjsLib.getDocument({ data: bytes.slice() }).promise;
     SGE={ id:id, dealId:dealId, doc:j.doc, items:JSON.parse(JSON.stringify(j.doc.items||[])), bytes:bytes, pdf:pdf, tool:null, sel:null, dirty:false, drag:null, dims:{}, zoom:1, group:'',
       people:JSON.parse(JSON.stringify(j.doc.people||[])), parked:JSON.parse(JSON.stringify(j.doc.parked||[])) };
+    // Drafts: blanks named for deal facts (brokerage, license…) fill in from the deal.
+    try { if (!j.doc.status || j.doc.status==='draft') { if (_sgeLinkLabels()) SGE.dirty=true; } } catch(_){}
     var roles=_sgeRoles(); SGE.role = roles.find(function(r){ return /^(Buyer|Seller|Signer) 1$/.test(r); }) || roles[0];
     SGE.owner = SGE.role;   // who the next box is for: 'me' or a signer role
     _sgeChrome();
@@ -39036,6 +39074,7 @@ function _sgePop(i){
 }
 // Refill every autofill box from the deal as it is now. Boxes someone already signed over stay.
 function sgeAutofill(){
+  _sgeLinkLabels();
   var deal=_sgeDeal(), pf=dtResolvePrefills(deal), n=0;
   SGE.items.forEach(function(i){ if (i.bind && i.kind==='text' && !i.locked && !i.role && pf[i.bind] && pf[i.bind]!==i.text) { i.text=pf[i.bind]; n++; } });
   if (n) { SGE.dirty=true; _sgeDrawAll(); }
