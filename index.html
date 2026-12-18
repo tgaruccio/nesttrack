@@ -3416,7 +3416,7 @@ textarea.pln-in.short{min-height:140px;}
     <button id="agent-tab-reports" onclick="switchAgentTab('reports')" style="flex:1;min-width:fit-content;padding:9px 6px;font-size:12.5px;font-weight:500;background:var(--surface2);color:var(--text2);border:none;cursor:pointer;border-left:1px solid var(--border);white-space:nowrap;">Seller Reports</button>
     <button id="agent-tab-partners" onclick="switchAgentTab('partners')" style="display:none;flex:1;min-width:fit-content;padding:9px 6px;font-size:12.5px;font-weight:500;background:var(--surface2);color:var(--text2);border:none;cursor:pointer;border-left:1px solid var(--border);white-space:nowrap;">Partners</button>
     <button id="agent-tab-teamstats" onclick="switchAgentTab('teamstats')" style="flex:1;min-width:fit-content;padding:9px 6px;font-size:12.5px;font-weight:500;background:var(--surface2);color:var(--text2);border:none;cursor:pointer;border-left:1px solid var(--border);white-space:nowrap;position:relative;">Team <span id="ad-team-chat-badge" style="display:none;position:absolute;top:4px;right:4px;background:#E24B4A;color:#fff;border-radius:10px;padding:0 4px;font-size:9px;font-weight:700;">!</span></button>
-    <button id="agent-tab-finances" onclick="switchAgentTab('finances')" style="flex:1;min-width:fit-content;padding:9px 6px;font-size:12.5px;font-weight:500;background:var(--surface2);color:var(--text2);border:none;cursor:pointer;border-left:1px solid var(--border);white-space:nowrap;">&#128181; Finances</button>
+    <button id="agent-tab-finances" onclick="switchAgentTab('finances')" style="flex:1;min-width:fit-content;padding:9px 6px;font-size:12.5px;font-weight:500;background:var(--surface2);color:var(--text2);border:none;cursor:pointer;border-left:1px solid var(--border);white-space:nowrap;">Finances</button>
   </div>
 
   <div id="agent-buyers-panel" style="display:flex;flex-direction:column;gap:12px;">
@@ -28122,7 +28122,7 @@ function _offerCardHtml(l) {
     + (l.deadline ? '<div class="adx-line"><span style="color:#8A5A2B;">Offers due '+partnerEsc((function(){ var d=new Date(l.deadline); return isNaN(d) ? String(l.deadline) : d.toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}); })())+'</span></div>' : '')
     + '<div class="om-links">'
     + lnk('Open house QR', 'showOpenHouseQRFromListing(\''+l.id+'\',\''+partnerEsc(l.address||'').replace(/'/g,'\\\'')+'\')')
-    + lnk('Seller reports', 'go(\'agent\',document.querySelector(\'[data-pg=agent]\'));setTimeout(function(){switchAgentTab(\'reports\')},200)')
+    + lnk('Seller reports', 'window._srFocus=\''+l.id+'\';window._srQ=\'\';go(\'agent\',document.querySelector(\'[data-pg=agent]\'));setTimeout(function(){switchAgentTab(\'reports\')},200)')
     + lnk('Create deal', 'createDealFromListing(\''+l.id+'\')')
     + lnk('Archive', 'archiveListing(\''+l.id+'\')', '#B4553F')
     + '</div></div>'
@@ -32134,6 +32134,13 @@ function _stBuyerAgent(desc){
 }
 window._icsClean=_icsClean; window._photoForAddress=_photoForAddress;
 
+function srFilter(q){
+  window._srQ = q || '';
+  var t = String(q||'').trim().toLowerCase(), shown = 0;
+  document.querySelectorAll('[id^="sr-card-"]').forEach(function(c){ var ok = !t || (c.getAttribute('data-q')||'').indexOf(t) > -1; c.style.display = ok ? '' : 'none'; if (ok) shown++; });
+  var none = document.getElementById('sr-none'); if (none) none.style.display = shown ? 'none' : '';
+}
+window.srFilter = srFilter;
 function renderSellerReports() {
   var container = document.getElementById('seller-reports-container');
   if (!container) return;
@@ -32167,7 +32174,9 @@ function renderSellerReports() {
     }
 
     var html = '<div style="padding:0 0 12px;"><div style="font-size:18px;font-weight:600;margin-bottom:4px;">Seller Reports</div>'
-      + '<div style="font-size:13px;color:var(--text3);">Create and send weekly listing activity reports to your sellers.</div></div>';
+      + '<div style="font-size:13px;color:var(--text3);">Create and send weekly listing activity reports to your sellers.</div></div>'
+      + '<input id="sr-search" type="text" placeholder="Search by address or seller\u2026" oninput="srFilter(this.value)" value="'+partnerEsc(window._srQ||'')+'" style="width:100%;box-sizing:border-box;padding:9px 12px;border:1px solid var(--border2);border-radius:10px;font-size:14px;background:var(--surface);color:var(--text);margin-bottom:12px;"/>'
+      + '<div id="sr-none" style="display:none;" class="adx-docs"><div class="adx-empty">No listings match that search.</div></div>';
 
     html += '<div class="adx-grid dt-grid">'+_srListings.map(function(l) {
       var showings = srMatchShowings(l.address||'');
@@ -32179,13 +32188,24 @@ function renderSellerReports() {
       var draft = (l.aiReportDraft && l.aiReportDraft.at && !l.aiReportDraft.appliedAt);
       var tag = draft ? '<span class="adx-tag" style="background:#F7EDE5;color:#8A5A2B;">Draft from your AI</span>'
         : (due ? '<span class="adx-tag" style="background:#B4553F;color:#fff;">Report due</span>' : '<span class="adx-tag" style="color:#2F6B57;">Up to date</span>');
-      return '<div class="adx-card dt-card" onclick="srOpenBuilder(\'' + l.id + '\')"><div class="adx-pic">'+_cardPic(l.photoUrl || _photoForAddress(l.address))+tag+'</div>'
+      return '<div class="adx-card dt-card" id="sr-card-' + l.id + '" data-q="' + partnerEsc(((l.address||'')+' '+(l.clientName||'')).toLowerCase()) + '" onclick="srOpenBuilder(\'' + l.id + '\')"><div class="adx-pic">'+_cardPic(l.photoUrl || _photoForAddress(l.address))+tag+'</div>'
         + '<div class="adx-body"><div class="adx-nm">'+partnerEsc(ap.street||'Listing')+'</div>'+(ap.rest?'<div class="adx-city">'+partnerEsc(ap.rest)+'</div>':'')
         + '<div class="sr-stats"><div><b>'+dom+'</b><span>days on market</span></div><div><b>'+showings.length+'</b><span>showing'+(showings.length===1?'':'s')+'</span></div><div><b>'+lastReport+'</b><span>last report</span></div></div>'
         + '</div><div class="dt-cfoot" onclick="event.stopPropagation()"><button onclick="srOpenBuilder(\'' + l.id + '\')">Create report</button><button onclick="srViewHistory(\'' + l.id + '\')">History</button></div></div>';
     }).join('')+'</div>';
 
     container.innerHTML = html;
+    if (window._srQ) srFilter(window._srQ);
+    // Came here from a listing in Offer Manager: bring that listing's card into view.
+    if (window._srFocus) {
+      var _fid = window._srFocus; window._srFocus = '';
+      setTimeout(function(){
+        var c = document.getElementById('sr-card-'+_fid); if (!c) return;
+        c.scrollIntoView({ behavior:'smooth', block:'center' });
+        c.style.transition = 'box-shadow .3s'; c.style.boxShadow = '0 0 0 3px var(--green-md)';
+        setTimeout(function(){ c.style.boxShadow = ''; }, 2200);
+      }, 150);
+    }
   }).catch(function(e) {
     container.innerHTML = '<div class="card" style="color:var(--red-dk);font-size:13px;">Error loading listings: ' + e.message + '</div>';
   });
