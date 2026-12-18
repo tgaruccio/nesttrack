@@ -267,7 +267,7 @@ input[type=text],input[type=email],input[type=password],input[type=number],input
 .dt-tg{font-size:11px;font-weight:600;padding:2px 9px;border-radius:999px;}
 .dt-x{background:none;border:none;font-size:20px;line-height:1;color:var(--text3);cursor:pointer;padding:2px 4px;}
 .dt-ban{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin:10px 14px;padding:8px 12px;border-radius:10px;background:#FBF4EA;}
-@media(max-width:700px){.dt-grid{display:grid;overflow:visible;}.dt-grid .adx-card{flex:none;}.dt-box{border-radius:14px;}.dt-fhead{flex-wrap:wrap;}}
+@media(max-width:700px){.adx-grid.dt-grid{display:grid;grid-template-columns:1fr;overflow:visible;}.adx-grid.dt-grid .adx-card{flex:none;}.adx-grid.dt-grid.dt-swipe{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;-webkit-overflow-scrolling:touch;padding-bottom:4px;}.adx-grid.dt-grid.dt-swipe .adx-card{flex:0 0 82%;scroll-snap-align:start;}.dt-box{border-radius:14px;}.dt-fhead{flex-wrap:wrap;}}
 @media(max-width:700px){.adx-grid{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;-webkit-overflow-scrolling:touch;padding-bottom:4px;}.adx-grid .adx-card{flex:0 0 78%;scroll-snap-align:start;}}
 
 /* FORMS */
@@ -13475,6 +13475,27 @@ window.calcNetSheet = calcNetSheet;
 // ─── CLIENT NOTIFICATION EMAILS ───
 var PREAPPROVAL_LINK = (typeof agentPreApproval==='function' ? agentPreApproval() : '');
 var APP_LINK = 'https://app.nesttrack.io';
+
+// Alert emails to agents (new offer, offer received confirmation): white card with a thin green line,
+// a small green kicker line, the headline, the details, and one green button.
+function _ntAlertCard(kicker, title, bodyHtml, btnText, btnUrl, foot){
+  return '<!DOCTYPE html><html><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/></head><body style="margin:0;padding:0;background:#F6F5F1;">'
+    + '<div style="background:#F6F5F1;padding:24px 12px;font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif;color:#1F2A27;">'
+    + '<div style="max-width:560px;margin:0 auto;background:#fff;border:1px solid #E7E5DF;border-radius:14px;overflow:hidden;">'
+    + '<div style="height:4px;background:#3E8A71;"></div>'
+    + '<div style="padding:20px 24px 6px;"><div style="font-size:12px;color:#3E8A71;font-weight:600;">'+kicker+'</div><div style="font-size:21px;font-weight:600;margin-top:2px;">'+title+'</div></div>'
+    + '<div style="padding:12px 24px 24px;font-size:14px;line-height:1.6;">'+bodyHtml
+    + (btnUrl ? '<div style="margin-top:20px;"><a href="'+btnUrl+'" style="display:inline-block;background:#3E8A71;color:#fff;text-decoration:none;font-weight:600;font-size:15px;padding:12px 26px;border-radius:10px;">'+btnText+'</a></div>' : '')
+    + '</div></div>'
+    + (foot ? '<div style="text-align:center;font-size:11px;color:#A8AFAB;margin-top:12px;">'+foot+'</div>' : '')
+    + '</div></body></html>';
+}
+function _ntRow(k, v){ return '<tr><td style="padding:9px 0;border-bottom:1px solid #EFEDE8;color:#6B7570;font-size:14px;">'+k+'</td><td style="padding:9px 0;border-bottom:1px solid #EFEDE8;text-align:right;font-size:14px;font-weight:500;color:#1F2A27;">'+v+'</td></tr>'; }
+// "225000" → "$225,000"; anything that isn't a plain number is left as typed.
+function _ntMoney(v){ var t=String(v==null?'':v).trim(); var n=t.replace(/[$,\s]/g,''); return /^\d+(\.\d+)?$/.test(n) ? '$'+Math.round(parseFloat(n)).toLocaleString('en-US') : t; }
+// "2026-11-20" → "Nov 20, 2026"
+function _ntDate(v){ var m=String(v||'').match(/^(\d{4})-(\d{2})-(\d{2})$/); if(!m) return String(v||''); return new Date(+m[1],+m[2]-1,+m[3]).toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'}); }
+window._ntAlertCard=_ntAlertCard;
 
 function nsEmailWrap(agentName, subject, bodyHtml, agentProfile) {
   // Agent branding — pull from profile if available
@@ -29540,26 +29561,18 @@ async function confirmSendOffer(listingId, offerId) {
       +'</div>';
   }
 
-  var emailHtml = '<div style="font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif;max-width:560px;margin:0 auto;color:#1a1a1a;">'
-    +'<div style="background:#3E8A71;padding:22px 26px;border-radius:10px 10px 0 0;">'
-    +'<div style="font-size:22px;font-weight:300;color:#fff;">New Offer Received</div>'
-    +'<div style="font-size:12px;color:rgba(255,255,255,0.85);margin-top:3px;">'+partnerEsc(listing.address||'')+'</div>'
-    +'</div>'
-    +'<div style="background:#fff;padding:24px;border:1px solid #e5e7eb;border-top:none;border-radius:0 0 10px 10px;">'
+  var emailHtml = nsEmailWrap(agentName, 'New offer on '+(listing.address||''), ''
     +'<p style="font-size:15px;font-weight:500;margin:0 0 16px;">Hi '+clientFirst+',</p>'
     +'<p style="font-size:14px;color:#444;line-height:1.65;margin:0 0 16px;">An offer has been submitted on your property:</p>'
     +'<div style="background:#f9fafb;border-radius:8px;overflow:hidden;margin-bottom:20px;">'
-    +'<div style="background:#3E8A71;padding:10px 14px;"><div style="font-size:22px;font-weight:700;color:#fff;">'+(o.offerPrice||'—')+'</div><div style="font-size:11px;color:rgba(255,255,255,0.8);">Offered Price</div></div>'
+    +'<div style="background:#E5F0EB;padding:12px 16px;"><div style="font-size:24px;font-weight:700;color:#2F6B57;">'+partnerEsc(_ntMoney(o.offerPrice)||'—')+'</div><div style="font-size:12px;color:#2F6B57;">Offered Price</div></div>'
     +'<table width="100%" cellpadding="0" cellspacing="0">'+detailRows+'</table>'
     +'</div>'
     +(o.notes?'<div style="padding:12px 14px;background:#f9f9f9;border-radius:8px;font-size:13px;color:#555;font-style:italic;margin-bottom:16px;line-height:1.6;">'+partnerEsc(o.notes)+'</div>':'')
     +(o.pdfUrl?'<div style="margin-bottom:20px;"><a href="'+o.pdfUrl+'" target="_blank" style="display:inline-flex;align-items:center;gap:8px;background:#3E8A71;color:#fff;text-decoration:none;padding:10px 18px;border-radius:8px;font-size:14px;font-weight:600;">&#128196; Download Offer PDF</a></div>':'')
     +nsSection
     +'<p style="font-size:14px;color:#444;line-height:1.65;margin:0 0 20px;">I will be in touch shortly to discuss next steps.</p>'
-    +'<hr style="border:none;border-top:1px solid #f0f0f0;margin:0 0 14px;"/>'
-    +'<div style="font-size:14px;font-weight:600;">'+agentName+'</div>'
-    +'<div style="font-size:12px;color:#888;">Sent via Nest Track</div>'
-    +'</div></div>';
+    , userProfile);
 
   var sendBtn = document.getElementById('sor-send-btn');
   if (sendBtn) { sendBtn.disabled=true; sendBtn.textContent='Sending...'; }
@@ -29595,21 +29608,11 @@ async function confirmSendOffer(listingId, offerId) {
       body:JSON.stringify({to:clientToList(client), cc:sorCc, subject:'New Offer on '+subjectText(listing.address||''), html:emailHtml, from:agentFromField(), reply_to:agentReplyTo(),signature:agentSignatureHtml()})}).catch(function(){});
 
     if (o.agentEmail) {
-      var confirmHtml = '<div style="font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif;max-width:500px;margin:0 auto;">'
-        +'<div style="background:#3E8A71;padding:20px 24px;border-radius:10px 10px 0 0;">'
-        +'<div style="font-size:20px;font-weight:300;color:#fff;">Offer Submitted Successfully</div>'
-        +'<div style="font-size:12px;color:rgba(255,255,255,0.7);margin-top:2px;">Nest Track Offer Portal</div>'
-        +'</div>'
-        +'<div style="background:#fff;padding:22px;border:1px solid #e5e7eb;border-top:none;border-radius:0 0 10px 10px;">'
-        +'<p style="font-size:14px;color:#444;line-height:1.65;margin:0 0 14px;">Hi '+partnerEsc(o.agentName||'there')+',</p>'
-        +'<p style="font-size:14px;color:#444;line-height:1.65;margin:0 0 14px;">Your offer of <strong>'+(o.offerPrice||'—')+'</strong> on <strong>'+partnerEsc(listing.address||'')+'</strong> has been forwarded to the seller for review.</p>'
-        +'<div style="font-size:13px;color:#888;">'+agentName+' — Nest Track</div>'
-        +'</div>'
-        +'<div style="background:#f0fdf4;border:1px solid #DCEBE3;border-radius:0 0 10px 10px;padding:16px 22px;text-align:center;">'
-        +'<div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;color:#2F6B57;margin-bottom:6px;">Powered by Nest Track</div>'
-        +'<div style="font-size:13px;color:#2F6B57;line-height:1.6;margin-bottom:10px;">Behind this offer portal is the full NestTrack platform — client journeys, deal tracking, offer management, automated follow-up, and more. Everything you need to run your business in one place.</div>'
-        +'<a href="https://nesttrack.io" style="display:inline-block;background:#3E8A71;color:#fff;text-decoration:none;padding:8px 18px;border-radius:20px;font-size:12px;font-weight:600;">Start your free trial →</a>'
-        +'</div></div>';
+      var confirmHtml = _ntAlertCard('Offer received \u00b7 '+partnerEsc(listing.address||''), 'Your offer was sent to the seller',
+        '<p style="margin:0 0 12px;">Hi '+partnerEsc(o.agentName||'there')+',</p>'
+        + '<p style="margin:0 0 12px;">Your offer of <strong>'+partnerEsc(_ntMoney(o.offerPrice)||'')+'</strong> on <strong>'+partnerEsc(listing.address||'')+'</strong> has been forwarded to the seller for review. '+partnerEsc(agentName)+' will be in touch.</p>'
+        + '<div style="margin-top:18px;background:#F6F5F1;border-radius:10px;padding:14px 16px;font-size:13px;color:#3B4641;">This offer portal runs on NestTrack: client journeys, deal tracking, offers and follow-up in one place. <a href="https://nesttrack.io" style="color:#2F6B57;font-weight:600;">Start a free trial</a></div>',
+        '', '', 'Sent from the NestTrack offer portal.');
       fetch(PROXY_URL,{method:'POST',headers:{'Content-Type':'application/json','X-Action':'email'},
         body:JSON.stringify({to:o.agentEmail, subject:'Offer Submitted — '+subjectText(listing.address||''), html:confirmHtml, from:agentFromField(), reply_to:agentReplyTo(),signature:agentSignatureHtml()})}).catch(function(){});
     }
@@ -29848,40 +29851,27 @@ async function submitPublicOffer(listingId) {
               }
             });
           }
-          var alertHtml = '<div style="font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif;max-width:520px;margin:0 auto;">'
-            +'<div style="background:#3E8A71;padding:20px 24px;border-radius:10px 10px 0 0;">'
-            +'<div style="font-size:20px;font-weight:300;color:#fff;">New Offer Received</div>'
-            +'<div style="font-size:12px;color:rgba(255,255,255,0.75);margin-top:2px;">'+partnerEsc(lData.address||'')+'</div>'
-            +'</div>'
-            +'<div style="background:#fff;padding:22px;border:1px solid #e5e7eb;border-top:none;border-radius:0 0 10px 10px;">'
-            +'<div style="background:#f0fdf4;border-radius:8px;padding:16px;margin-bottom:16px;text-align:center;">'
-            +'<div style="font-size:32px;font-weight:700;color:#2F6B57;">'+(data.offerPrice||'&mdash;')+'</div>'
-            +'<div style="font-size:12px;color:#2F6B57;margin-top:2px;">Offered Price</div>'
-            +'</div>'
-            +'<table style="width:100%;border-collapse:collapse;margin-bottom:16px;">'
-            +'<tr><td style="padding:6px 0;color:#555;border-bottom:1px solid #f0f0f0;font-size:13px;"><strong>Financing</strong></td><td style="padding:6px 0;text-align:right;font-size:13px;border-bottom:1px solid #f0f0f0;">'+(data.financingType||'&mdash;')+'</td></tr>'
-            +'<tr><td style="padding:6px 0;color:#555;border-bottom:1px solid #f0f0f0;font-size:13px;"><strong>Closing Date</strong></td><td style="padding:6px 0;text-align:right;font-size:13px;border-bottom:1px solid #f0f0f0;">'+(data.closingDate||'&mdash;')+'</td></tr>'
-            +(data.earnestMoney?'<tr><td style="padding:6px 0;color:#555;border-bottom:1px solid #f0f0f0;font-size:13px;"><strong>Earnest Money</strong></td><td style="padding:6px 0;text-align:right;font-size:13px;border-bottom:1px solid #f0f0f0;">'+partnerEsc(data.earnestMoney)+'</td></tr>':'')
-            +(data.inspectionDays?'<tr><td style="padding:6px 0;color:#555;border-bottom:1px solid #f0f0f0;font-size:13px;"><strong>Inspection Period</strong></td><td style="padding:6px 0;text-align:right;font-size:13px;border-bottom:1px solid #f0f0f0;">'+partnerEsc(data.inspectionDays)+' days</td></tr>':'')
-            +(data.downPayment?'<tr><td style="padding:6px 0;color:#555;border-bottom:1px solid #f0f0f0;font-size:13px;"><strong>Down Payment</strong></td><td style="padding:6px 0;text-align:right;font-size:13px;border-bottom:1px solid #f0f0f0;">'+partnerEsc(data.downPayment)+'</td></tr>':'')
-            +(data.loanType?'<tr><td style="padding:6px 0;color:#555;border-bottom:1px solid #f0f0f0;font-size:13px;"><strong>Loan Type</strong></td><td style="padding:6px 0;text-align:right;font-size:13px;border-bottom:1px solid #f0f0f0;">'+partnerEsc(data.loanType)+'</td></tr>':'')
-            + customRows
-            +'</table>'
-            +'<div style="background:#f9f9f9;border-radius:8px;padding:14px;margin-bottom:16px;">'
-            +'<div style="font-size:11px;text-transform:uppercase;letter-spacing:0.08em;color:#888;margin-bottom:8px;">Submitted By</div>'
-            +'<div style="font-size:15px;font-weight:600;color:#1a1a1a;">'+partnerEsc(data.agentName||'&mdash;')+(data.agentBrokerage?' &mdash; '+partnerEsc(data.agentBrokerage):'')+'</div>'
-            +(data.agentPhone?'<div style="font-size:13px;color:#555;margin-top:4px;">&#x1F4DE; '+partnerEsc(data.agentPhone)+'</div>':'')
-            +(data.agentEmail?'<div style="font-size:13px;color:#555;margin-top:2px;">&#x2709;&#xFE0F; '+partnerEsc(data.agentEmail)+'</div>':'')
-            +(data.notes?'<div style="margin-top:10px;padding-top:10px;border-top:1px solid #eee;font-size:13px;color:#555;"><strong>Notes:</strong> '+partnerEsc(data.notes)+'</div>':'')
-            +'</div>'
-            +(data.pdfUrl?'<div style="margin-bottom:16px;"><a href="'+data.pdfUrl+'" style="display:inline-block;background:#3E8A71;color:#fff;border-radius:8px;padding:10px 20px;font-size:13px;font-weight:600;text-decoration:none;">View Attached Offer</a></div>':'')
-            +'<p style="font-size:13px;color:#888;margin:0;">Log in to Nest Track to review, compare, and respond.</p>'
-            +'<hr style="border:none;border-top:1px solid #f0f0f0;margin:14px 0;"/>'
-            +'<div style="font-size:12px;color:#aaa;">Sent via Nest Track Offer Portal</div>'
-            +'</div></div>';
+          var esc=partnerEsc, dash='&mdash;';
+          var alertHtml = _ntAlertCard('New offer \u00b7 '+esc(lData.address||''), esc(_ntMoney(data.offerPrice)||'New')+' offer',
+            '<table style="width:100%;border-collapse:collapse;">'
+            + _ntRow('Financing', esc(data.financingType||'')||dash)
+            + (data.loanType ? _ntRow('Loan type', esc(data.loanType)) : '')
+            + (data.downPayment ? _ntRow('Down payment', esc(_ntMoney(data.downPayment))) : '')
+            + (data.earnestMoney ? _ntRow('Earnest money', esc(_ntMoney(data.earnestMoney))) : '')
+            + (data.inspectionDays ? _ntRow('Inspection period', esc(data.inspectionDays)+' days') : '')
+            + _ntRow('Closing date', esc(_ntDate(data.closingDate))||dash)
+            + customRows.replace(/<tr><td style="[^"]*"><strong>/g,'<tr><td style="padding:9px 0;border-bottom:1px solid #EFEDE8;color:#6B7570;font-size:14px;">').replace(/<\/strong><\/td><td style="[^"]*">/g,'</td><td style="padding:9px 0;border-bottom:1px solid #EFEDE8;text-align:right;font-size:14px;font-weight:500;">')
+            + '</table>'
+            + '<div style="margin-top:16px;background:#F6F5F1;border-radius:10px;padding:14px 16px;"><div style="font-size:12px;color:#6B7570;margin-bottom:4px;">From the buyer\u2019s agent</div>'
+            + '<div style="font-size:15px;font-weight:600;">'+esc(data.agentName||'')+(data.agentBrokerage?' \u00b7 '+esc(data.agentBrokerage):'')+'</div>'
+            + ((data.agentPhone||data.agentEmail) ? '<div style="font-size:13px;color:#6B7570;margin-top:2px;">'+[data.agentPhone,data.agentEmail].filter(Boolean).map(esc).join(' \u00b7 ')+'</div>' : '')
+            + (data.notes ? '<div style="font-size:13px;color:#3B4641;margin-top:8px;">'+esc(data.notes)+'</div>' : '')
+            + '</div>'
+            + (data.pdfUrl ? '<div style="margin-top:14px;"><a href="'+data.pdfUrl+'" style="font-size:14px;color:#2F6B57;font-weight:600;text-decoration:underline;">View the attached offer (PDF)</a></div>' : ''),
+            'Review and compare offers', 'https://app.nesttrack.io', 'Sent from your Offer Manager in NestTrack.');
           await fetch(PROXY_URL,{method:'POST',headers:{'Content-Type':'application/json','X-Action':'email'},
             body:JSON.stringify({to:(agentEmail?[agentEmail]:[]), to_agent:(agentEmail?undefined:lData.agentId),
-              subject:'🏠 New Offer — '+subjectText(lData.address||'')+' ('+subjectText(data.offerPrice||'')+')',
+              subject:'New offer — '+subjectText(lData.address||'')+' ('+subjectText(_ntMoney(data.offerPrice||''))+')',
               // Hitting reply on this alert answers the buyer's agent who submitted the offer.
               from:agentFromField(), reply_to:(data.agentEmail||agentReplyTo()),signature:agentSignatureHtml(), html:alertHtml})});
           // Push to agent
@@ -30325,7 +30315,7 @@ async function renderShowingInbox() {
 
   if (manualShowings.length) {
     html += '<div class="cj-sec">Added by you</div>';
-    html += '<div class="adx-grid dt-grid" style="margin-bottom:14px;">'+manualShowings.map(function(m) {
+    html += '<div class="adx-grid dt-grid dt-swipe" style="margin-bottom:14px;">'+manualShowings.map(function(m) {
       var mDt = new Date(m.date);
       var mDateStr = mDt.toLocaleDateString('en-US',{weekday:'short',month:'short',day:'numeric'});
       var mTimeStr = mDt.toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'});
@@ -30342,7 +30332,7 @@ async function renderShowingInbox() {
     if (manualShowings.length) {
       html += '<div class="cj-sec">From ShowingTime</div>';
     }
-    html += '<div class="adx-grid dt-grid">'+events.map(function(ev, ei) {
+    html += '<div class="adx-grid dt-grid dt-swipe">'+events.map(function(ev, ei) {
       var dt = new Date(ev.start||ev.date||Date.now());
       var dt2 = ev.end ? new Date(ev.end) : null;
       var dayStr = dt.toLocaleDateString('en-US',{weekday:'short'}).toUpperCase();
@@ -30931,7 +30921,7 @@ async function renderApptList() {
     }
 
     window._apptCache = appts;
-    el.innerHTML = '<div class="adx-grid dt-grid">'+appts.map(function(a) {
+    el.innerHTML = '<div class="adx-grid dt-grid dt-swipe">'+appts.map(function(a) {
       var dt = new Date(a.date);
       var _ap = _addrParts(a.address||'');
       return '<div class="adx-card dt-card" style="cursor:default;">'
