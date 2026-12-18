@@ -3670,7 +3670,8 @@ textarea.pln-in.short{min-height:140px;}
       <label style="font-size:12px;color:var(--text3);font-weight:600;">Year:</label>
       <select id="finance-year" onchange="onFinanceYearChange()" style="font-size:13px;padding:6px 10px;border:1px solid var(--border);border-radius:var(--r-sm);background:var(--surface);"></select>
       <div style="flex:1;"></div>
-      <button class="btn btn-sm btn-g" onclick="exportFinancesCSV()">⬇ Export Report</button>
+      <button class="btn btn-sm" onclick="finFillAI()">Fill with AI</button>
+      <button class="btn btn-sm btn-g" onclick="finExportOpen()">Export</button>
     </div>
     <div id="finance-summary"></div>
     <div id="finance-body"></div>
@@ -11439,6 +11440,7 @@ function _finLineRow(section, ref, key, label, isExpense){
       return '<div style="display:flex;align-items:center;gap:8px;padding:4px 0;font-size:11.5px;color:var(--text3);">'
         +'<span style="width:54px;flex-shrink:0;">'+_finDateShort(e.date)+'</span>'
         +'<span style="flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">'+partnerEsc(e.note||'')+'</span>'
+        +(e.source==='assistant'?'<span title="Added by your AI" style="font-size:9.5px;font-weight:700;letter-spacing:.04em;color:var(--green-dk);background:var(--green-lt);border-radius:6px;padding:1px 5px;flex-shrink:0;">AI</span>':'')
         +'<span style="font-weight:600;color:'+accent+';">'+(isExpense?'-':'')+_finFmt(e.amount)+'</span>'
         +'<button onclick="deleteFinanceEntry(\''+e.id+'\')" style="background:none;border:none;color:var(--text3);font-size:14px;cursor:pointer;">\u2715</button>'
         +'</div>';
@@ -11595,6 +11597,134 @@ function exportFinancesCSV(){
   a.href=URL.createObjectURL(blob); a.download='finance-report-'+yr+'.csv'; a.click();
 }
 window.exportFinancesCSV=exportFinancesCSV;
+
+// ── Fill with AI: the agent's own AI reads a statement and fills My Finances through the connector ──
+var FIN_AI_MSG = 'Fill in my NestTrack My Finances from the statement I am attaching. Sort the income and spending into my categories (combine similar items), ask me about anything unclear, show me the totals by category, and only add them to NestTrack after I say yes.';
+function finFillAI(){
+  var old=document.getElementById('fin-ai-ov'); if(old) old.remove();
+  var ov=document.createElement('div'); ov.id='fin-ai-ov';
+  ov.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,0.4);display:flex;align-items:center;justify-content:center;z-index:99999;padding:20px;';
+  var step=function(n,t,sub){ return '<div style="display:flex;gap:10px;margin-bottom:12px;"><div style="width:24px;height:24px;border-radius:50%;background:var(--green-lt);color:var(--green-dk);font-weight:700;font-size:12px;display:flex;align-items:center;justify-content:center;flex-shrink:0;">'+n+'</div><div><div style="font-size:13.5px;font-weight:600;">'+t+'</div>'+(sub?'<div style="font-size:12px;color:var(--text3);margin-top:2px;line-height:1.45;">'+sub+'</div>':'')+'</div></div>'; };
+  ov.innerHTML='<div style="background:var(--surface);border-radius:var(--r);padding:20px;max-width:420px;width:100%;box-shadow:0 10px 40px rgba(0,0,0,0.25);max-height:90vh;overflow:auto;">'
+    +'<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;"><div style="font-size:16px;font-weight:700;">Fill with AI</div><button onclick="document.getElementById(\'fin-ai-ov\').remove()" style="background:none;border:none;font-size:18px;color:var(--text3);cursor:pointer;">\u2715</button></div>'
+    +'<div style="font-size:12.5px;color:var(--text3);margin-bottom:16px;line-height:1.5;">Your AI reads a bank or card statement and fills in your income and expenses for you.</div>'
+    +step(1,'Copy this message')
+    +'<div style="background:var(--surface2);border:1px solid var(--border);border-radius:var(--r-sm);padding:10px 12px;font-size:12.5px;line-height:1.5;margin:-4px 0 8px 34px;">'+partnerEsc(FIN_AI_MSG)+'</div>'
+    +'<div style="margin:0 0 14px 34px;"><button class="btn btn-sm btn-g" id="fin-ai-copy" onclick="finFillAICopy()">Copy message</button></div>'
+    +step(2,'Paste it into your AI and attach your statement','A PDF or a screenshot of your bank or card statement.')
+    +step(3,'Answer its questions, then say yes','It sorts everything, asks about anything unclear, and shows you the totals first. Each entry it adds is marked AI, and you can undo the whole batch.')
+    +'<div style="font-size:11.5px;color:var(--text3);border-top:1px solid var(--border);padding-top:10px;margin-top:4px;line-height:1.5;">Your AI needs to be connected to NestTrack first. <a href="#" onclick="document.getElementById(\'fin-ai-ov\').remove();try{aiOpenCard();}catch(e){}return false;" style="color:var(--green-dk);">Connect your AI</a></div>'
+    +'</div>';
+  ov.addEventListener('click',function(e){ if(e.target===ov) ov.remove(); });
+  document.body.appendChild(ov);
+}
+window.finFillAI=finFillAI;
+async function finFillAICopy(){
+  var b=document.getElementById('fin-ai-copy');
+  try{ await navigator.clipboard.writeText(FIN_AI_MSG); if(b) b.textContent='Copied \u2713'; }
+  catch(e){ if(b) b.textContent='Select the text above and copy it'; }
+}
+window.finFillAICopy=finFillAICopy;
+
+// ── Export: CSV for the accountant, or a one-page PDF summary ──
+function finExportOpen(){
+  var old=document.getElementById('fin-ex-ov'); if(old) old.remove();
+  var yr=_financeYear, ov=document.createElement('div'); ov.id='fin-ex-ov';
+  ov.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,0.4);display:flex;align-items:center;justify-content:center;z-index:99999;padding:20px;';
+  var opt=function(fn,t,sub){ return '<button onclick="'+fn+'" style="display:block;width:100%;text-align:left;background:var(--surface);border:1px solid var(--border2);border-radius:var(--r-sm);padding:12px 14px;margin-bottom:8px;cursor:pointer;font-family:inherit;"><div style="font-size:13.5px;font-weight:600;color:var(--text);">'+t+'</div><div style="font-size:12px;color:var(--text3);margin-top:2px;">'+sub+'</div></button>'; };
+  ov.innerHTML='<div style="background:var(--surface);border-radius:var(--r);padding:20px;max-width:380px;width:100%;box-shadow:0 10px 40px rgba(0,0,0,0.25);">'
+    +'<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;"><div style="font-size:16px;font-weight:700;">Export</div><button onclick="document.getElementById(\'fin-ex-ov\').remove()" style="background:none;border:none;font-size:18px;color:var(--text3);cursor:pointer;">\u2715</button></div>'
+    +'<div style="display:flex;gap:8px;margin-bottom:14px;"><div style="flex:1;"><label class="flabel">From</label><input type="date" id="fin-ex-from" value="'+yr+'-01-01" style="width:100%;box-sizing:border-box;"/></div><div style="flex:1;"><label class="flabel">To</label><input type="date" id="fin-ex-to" value="'+yr+'-12-31" style="width:100%;box-sizing:border-box;"/></div></div>'
+    +opt('finExportCSV()','Spreadsheet for your accountant','CSV: every entry, totals by category and by month')
+    +opt('finExportPDF()','PDF summary','One page: income, expenses and profit by category')
+    +'</div>';
+  ov.addEventListener('click',function(e){ if(e.target===ov) ov.remove(); });
+  document.body.appendChild(ov);
+}
+window.finExportOpen=finExportOpen;
+// Everything the two exports need, for the dates picked.
+function _finExportData(){
+  var from=(document.getElementById('fin-ex-from')||{}).value||(_financeYear+'-01-01');
+  var to=(document.getElementById('fin-ex-to')||{}).value||(_financeYear+'-12-31');
+  if(from>to){ var t=from; from=to; to=t; }
+  var received=_finReceivedAgents(), nameByKey={}; received.forEach(function(a){ nameByKey[a.id]=a.name; });
+  var ents=_financeEntries.filter(function(e){ var d=e.date||''; return d>=from && d<=to; }).slice().sort(function(a,b){ return (a.date||'').localeCompare(b.date||''); });
+  var cats={income:{},expense:{}}, months={}, mcat={};
+  ents.forEach(function(e){
+    var kind=e.section==='expense'?'expense':'income';
+    var lbl=(e.section==='received'?(nameByKey[e.lineKey]||e.lineLabel||'Commission')+' (received)':(e.lineLabel||e.lineKey||'Other'));
+    e._lbl=lbl; e._kind=kind;
+    var a=Number(e.amount)||0, m=(e.date||'').slice(0,7);
+    cats[kind][lbl]=(cats[kind][lbl]||0)+a;
+    months[m]=months[m]||{income:0,expense:0}; months[m][kind]+=a;
+    var k=kind+'|'+lbl; mcat[k]=mcat[k]||{}; mcat[k][m]=(mcat[k][m]||0)+a;
+  });
+  var sum=function(o){ return Object.keys(o).reduce(function(s,k){ return s+o[k]; },0); };
+  var ti=sum(cats.income), te=sum(cats.expense);
+  return { from:from, to:to, ents:ents, cats:cats, months:months, mcat:mcat, ti:ti, te:te, net:ti-te, monthKeys:Object.keys(months).sort() };
+}
+function _finMonthName(m){ try{ return new Date(m+'-15T12:00:00').toLocaleDateString('en-US',{month:'short',year:'numeric'}); }catch(e){ return m; } }
+function finExportCSV(){
+  var D=_finExportData(), r2=function(n){ return Math.round(n*100)/100; };
+  var rows=[['NestTrack Finance Report'],['From',D.from],['To',D.to],[]];
+  rows.push(['Date','Type','Category','Description','Amount','Added by AI']);
+  D.ents.forEach(function(e){ rows.push([e.date, e._kind==='expense'?'Expense':'Income', e._lbl, e.note||'', r2(Number(e.amount)||0), e.source==='assistant'?'Yes':'']); });
+  rows.push([]); rows.push(['TOTALS BY CATEGORY']); rows.push(['Type','Category','','','Total']);
+  ['income','expense'].forEach(function(k){ Object.keys(D.cats[k]).sort().forEach(function(c){ rows.push([k==='expense'?'Expense':'Income', c,'','', r2(D.cats[k][c])]); }); });
+  rows.push([]); rows.push(['BY MONTH']);
+  rows.push(['Type','Category'].concat(D.monthKeys.map(_finMonthName)).concat(['Total']));
+  ['income','expense'].forEach(function(k){ Object.keys(D.cats[k]).sort().forEach(function(c){
+    var m=D.mcat[k+'|'+c]||{}; rows.push([k==='expense'?'Expense':'Income', c].concat(D.monthKeys.map(function(x){ return m[x]?r2(m[x]):''; })).concat([r2(D.cats[k][c])]));
+  }); });
+  rows.push(['','Total income'].concat(D.monthKeys.map(function(x){ return r2(D.months[x].income); })).concat([r2(D.ti)]));
+  rows.push(['','Total expenses'].concat(D.monthKeys.map(function(x){ return r2(D.months[x].expense); })).concat([r2(D.te)]));
+  rows.push(['','Net'].concat(D.monthKeys.map(function(x){ return r2(D.months[x].income-D.months[x].expense); })).concat([r2(D.net)]));
+  rows.push([]); rows.push(['Total income','','','',r2(D.ti)]); rows.push(['Total expenses','','','',r2(D.te)]); rows.push(['Net / Profit','','','',r2(D.net)]);
+  var csv=rows.map(function(r){ return r.map(function(v){ return '"'+String(v==null?'':v).replace(/"/g,'""')+'"'; }).join(','); }).join('\r\n');
+  var blob=new Blob(['\ufeff'+csv],{type:'text/csv'}); var a=document.createElement('a');
+  a.href=URL.createObjectURL(blob); a.download='finances-'+D.from+'-to-'+D.to+'.csv'; document.body.appendChild(a); a.click(); a.remove();
+  var ov=document.getElementById('fin-ex-ov'); if(ov) ov.remove();
+}
+window.finExportCSV=finExportCSV;
+function _finSummaryHtml(D){
+  var e=function(x){ return String(x==null?'':x).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); };
+  var sg=function(n){ return (n<0?'-':'')+_finFmt(Math.abs(n)); };
+  var nm=((userProfile&&userProfile.firstName)||'')+' '+((userProfile&&userProfile.lastName)||'');
+  var long=function(d){ try{ return new Date(d+'T12:00:00').toLocaleDateString('en-US',{month:'long',day:'numeric',year:'numeric'}); }catch(x){ return d; } };
+  var table=function(title,obj,total,neg){
+    var keys=Object.keys(obj).sort(function(a,b){ return obj[b]-obj[a]; });
+    return '<h2>'+title+'</h2><table>'+(keys.length?keys.map(function(k){ return '<tr><td>'+e(k)+'</td><td class="n">'+(neg?'-':'')+_finFmt(obj[k])+'</td></tr>'; }).join(''):'<tr><td class="mute">None in this period</td><td></td></tr>')
+      +'<tr class="tot"><td>Total '+title.toLowerCase()+'</td><td class="n">'+(neg?'-':'')+_finFmt(total)+'</td></tr></table>';
+  };
+  var months=D.monthKeys.length>1?'<h2>By month</h2><table><tr><th>Month</th><th class="n">Income</th><th class="n">Expenses</th><th class="n">Net</th></tr>'+D.monthKeys.map(function(m){ var x=D.months[m]; return '<tr><td>'+e(_finMonthName(m))+'</td><td class="n">'+_finFmt(x.income)+'</td><td class="n">-'+_finFmt(x.expense)+'</td><td class="n">'+sg(x.income-x.expense)+'</td></tr>'; }).join('')+'</table>':'';
+  return '<!DOCTYPE html><html><head><meta charset="utf-8"><title>Finance summary</title><style>'
+    +'body{font-family:-apple-system,"DM Sans",Helvetica,Arial,sans-serif;color:#1f2321;margin:0;padding:32px;font-size:11pt}'
+    +'.k{font-size:8.5pt;letter-spacing:.1em;text-transform:uppercase;color:#6b716d;font-weight:600}h1{font-size:22pt;margin:4px 0 2px}.sub{color:#6b716d;margin-bottom:20px}'
+    +'.tiles{display:flex;gap:10px;margin:0 0 22px}.tile{flex:1;border:1px solid #e3e2dd;border-radius:10px;padding:12px 14px}.tile .v{font-size:17pt;font-weight:700;margin-top:4px}'
+    +'.tile.net{background:#E5F0EB;border-color:#B9D8CB}.tile.net .v{color:#2F6B57}'
+    +'h2{font-size:12pt;margin:18px 0 6px;color:#2F6B57}table{width:100%;border-collapse:collapse}td,th{padding:6px 4px;border-bottom:1px solid #ecebe6;text-align:left}th{font-size:8.5pt;text-transform:uppercase;letter-spacing:.06em;color:#6b716d}'
+    +'.n{text-align:right;font-variant-numeric:tabular-nums}.tot td{font-weight:700;border-bottom:2px solid #3E8A71}.mute{color:#8a8f8b}.foot{margin-top:24px;font-size:8.5pt;color:#8a8f8b}'
+    +'@page{size:letter;margin:0.6in}@media print{body{padding:0}}'
+    +'</style></head><body>'
+    +'<div class="k">Income &amp; expense summary</div><h1>'+e(nm.trim()||'My Finances')+'</h1><div class="sub">'+e(long(D.from))+' \u2013 '+e(long(D.to))+'</div>'
+    +'<div class="tiles"><div class="tile"><div class="k">Income</div><div class="v">'+_finFmt(D.ti)+'</div></div><div class="tile"><div class="k">Expenses</div><div class="v">'+_finFmt(D.te)+'</div></div><div class="tile net"><div class="k">Profit</div><div class="v">'+sg(D.net)+'</div></div></div>'
+    +table('Income',D.cats.income,D.ti,false)+table('Expenses',D.cats.expense,D.te,true)+months
+    +'<div class="foot">Made with NestTrack on '+e(long(new Date().toISOString().slice(0,10)))+' \u00b7 '+D.ents.length+' entries. For your records; not tax advice.</div>'
+    +'</body></html>';
+}
+function finExportPDF(){
+  var D=_finExportData(), html=_finSummaryHtml(D);
+  var ov=document.getElementById('fin-ex-ov'); if(ov) ov.remove();
+  var f=document.getElementById('fin-print-frame'); if(f) f.remove();
+  f=document.createElement('iframe'); f.id='fin-print-frame';
+  f.style.cssText='position:fixed;right:0;bottom:0;width:0;height:0;border:0;';
+  document.body.appendChild(f);
+  try{
+    var d=f.contentWindow.document; d.open(); d.write(html); d.close();
+    setTimeout(function(){ try{ f.contentWindow.focus(); f.contentWindow.print(); }catch(e){ var w=window.open('','_blank'); if(w){ w.document.write(html); w.document.close(); } } },300);
+  }catch(e){ var w=window.open('','_blank'); if(w){ w.document.write(html); w.document.close(); } }
+}
+window.finExportPDF=finExportPDF;
 
 // ── EMAIL EDITOR ──
 var _customEmailTemplates = {};
@@ -40129,7 +40259,7 @@ window.sgRestore = sgRestore;
 
 // ── NestSign: every document of yours in one list, on a deal or not ──
 // Uses the same records, editor, menu and Send as each deal's Documents tab. "__ns" is its list key.
-var _ns = { st:'all', one:false, q:'', n:25 };
+var _ns = { st:'prop', one:false, q:'', n:25 };
 function nsShown(){ var p=document.getElementById('page-nestsign'); return !!(p && p.classList.contains('active')); }
 function _nsCss(){
   if (document.getElementById('ns-css')) return;
@@ -40247,7 +40377,7 @@ function nsDraw(){
   var nW=live.filter(_nsWaiting).length, nS=live.filter(function(d){ return d.status==='done'; }).length;
   if (seg) {
     var sb=function(k, label){ return '<button class="'+(_ns.st===k?'on':'')+'" onclick="nsSet(\'st\',\''+k+'\')">'+label+'</button>'; };
-    seg.innerHTML='<span class="ns-seg">'+sb('all','All')+sb('waiting','Waiting'+(nW?' ('+nW+')':''))+sb('signed','Signed'+(nS?' ('+nS+')':''))+sb('prop','Deals')+'</span>';
+    seg.innerHTML='<span class="ns-seg">'+sb('prop','Deals')+sb('all','All')+sb('waiting','Waiting'+(nW?' ('+nW+')':''))+sb('signed','Signed'+(nS?' ('+nS+')':''))+'</span>';
   }
   if (!all) { el.innerHTML='<div style="font-size:13px;color:var(--text3);padding:14px 2px;">Loading\u2026</div>'; return; }
   var q=String(_ns.q||'').trim().toLowerCase();
