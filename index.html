@@ -29403,7 +29403,9 @@ async function sendOfferToClient(listingId, offerId) {
   var clientSnap = await fb.getDoc(fb.doc(fb.db,'users',listing.clientUid));
   if (!clientSnap.exists()) { alert('Client not found.'); return; }
   var client = clientSnap.data();
-  if (!client.email) { alert('Client has no email.'); return; }
+  client.uid = listing.clientUid;
+  var _sorPhone = String(client.phone||'').replace(/[^0-9]/g,'').length >= 10;
+  if (!client.email) { alert('This client has no email. Add one on their card first.'); return; }
 
   // Compute net sheet
   var nsPrice    = parseFloat((o.offerPrice||'0').replace(/[^0-9.]/g,''))||0;
@@ -29553,6 +29555,27 @@ async function sendOfferToClient(listingId, offerId) {
   nsDiv.appendChild(netDisp);
   body.appendChild(nsDiv);
 
+  // Always emailed; the ▾ on the send button adds a text. The text links to a page showing this same
+  // email (app.nesttrack.io/o/...). Text goes through Quo when it's connected, otherwise to the agent's
+  // phone to send from Messages (same as step updates). The last choice is remembered on the profile.
+  var _sorKey = (function(){ var a='ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789', out='';
+    try { var r = new Uint32Array(24); crypto.getRandomValues(r); for (var k=0;k<24;k++) out += a[r[k] % a.length]; }
+    catch(e){ out=''; for (var k2=0;k2<24;k2++) out += a[Math.floor(Math.random()*a.length)]; } return out; })();
+  var _sorLink = 'https://app.nesttrack.io/o/' + listingId + '.' + offerId + '.' + _sorKey;
+  window._sorShare = { key: _sorKey, link: _sorLink };
+  window._sorVia = (_sorPhone && userProfile && userProfile.offerSendText === true) ? 'both' : 'email';
+  var sbWrap = document.createElement('div');
+  var txWrap = document.createElement('div');
+  txWrap.id = 'sor-text-wrap';
+  txWrap.style.display = window._sorVia === 'both' ? '' : 'none';
+  var quoOn = !!(userProfile && userProfile.quoApiKey && userProfile.quoFrom) && userProfile.textUpdates !== false && client.textUpdates !== false && !client.isPracticeClient;
+  txWrap.innerHTML = '<label style="font-size:12px;font-weight:600;color:var(--text2);display:block;margin-bottom:4px;">Text message</label>'
+    + '<textarea id="sor-text" rows="3" style="width:100%;padding:8px;border:1px solid var(--border);border-radius:8px;font-size:13px;box-sizing:border-box;font-family:inherit;line-height:1.45;resize:vertical;"></textarea>'
+    + '<div style="font-size:11.5px;color:var(--text3);margin-top:5px;">' + (quoOn ? 'Sends from your Quo number.' : 'You send it from your phone: it pops up ready to go (or comes as a notification).') + ' The link opens this offer, the same as the email.</div>';
+  sbWrap.appendChild(txWrap);
+  txWrap.querySelector('#sor-text').value = 'New offer received on ' + ((((typeof _addrParts === 'function') ? _addrParts(listing.address || '').street : '') || listing.address || 'your home')) + '. View it: ' + _sorLink;
+  body.appendChild(sbWrap);
+
   // CC (optional)
   var ccWrap = document.createElement('div');
   var ccLabel = document.createElement('label');
@@ -29576,9 +29599,49 @@ async function sendOfferToClient(listingId, offerId) {
   var sendBtn = document.createElement('button');
   sendBtn.className = 'btn btn-g';
   sendBtn.id = 'sor-send-btn';
-  sendBtn.innerHTML = '&#128228; Send to Client';
+  var _sorLabel = function(){ return window._sorVia === 'both' ? 'Send email + text' : 'Send email'; };
+  sendBtn.textContent = _sorLabel();
   sendBtn.onclick = function(){ confirmSendOffer(listingId, offerId); };
-  btnRow.appendChild(cancelBtn); btnRow.appendChild(sendBtn);
+  var sendWrap = document.createElement('span');
+  sendWrap.style.cssText = 'display:inline-flex;position:relative;';
+  sendWrap.appendChild(sendBtn);
+  if (_sorPhone) {
+    // The ▾ half: a small menu with the two choices, like the AI buttons.
+    var arrow = document.createElement('button');
+    arrow.type = 'button'; arrow.className = 'btn btn-g'; arrow.textContent = '\u25BE';
+    arrow.setAttribute('aria-label', 'Email or email + text');
+    arrow.style.cssText = 'margin-left:-1px;padding-left:9px;padding-right:9px;min-width:0;border-top-left-radius:0;border-bottom-left-radius:0;border-left:1px solid rgba(255,255,255,.35);';
+    sendBtn.style.borderTopRightRadius = '0'; sendBtn.style.borderBottomRightRadius = '0';
+    arrow.onclick = function(ev){
+      ev.preventDefault(); ev.stopPropagation();
+      var old = document.getElementById('sor-via-menu'); if (old) { old.remove(); return; }
+      var m = document.createElement('div'); m.id = 'sor-via-menu';
+      m.style.cssText = 'position:absolute;right:0;bottom:calc(100% + 6px);background:var(--surface);border:1px solid var(--border2);border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.14);padding:4px;min-width:170px;z-index:5;';
+      [['email','Email'],['both','Email + text']].forEach(function(c){
+        var it = document.createElement('button'); it.type = 'button';
+        it.textContent = (window._sorVia === c[0] ? '\u2713 ' : '\u2003 ') + c[1];
+        it.style.cssText = 'display:block;width:100%;text-align:left;background:none;border:none;padding:9px 10px;border-radius:7px;font-size:13px;cursor:pointer;color:var(--text);font-family:inherit;';
+        it.onmouseenter = function(){ it.style.background = 'var(--surface2)'; };
+        it.onmouseleave = function(){ it.style.background = 'none'; };
+        it.onclick = function(e2){
+          e2.stopPropagation();
+          window._sorVia = c[0]; sendBtn.textContent = _sorLabel();
+          var tw = document.getElementById('sor-text-wrap'); if (tw) tw.style.display = c[0] === 'both' ? '' : 'none';
+          m.remove();
+          var want = c[0] === 'both';
+          if (userProfile && userProfile.offerSendText !== want) {
+            userProfile.offerSendText = want;
+            try { fb.updateDoc(fb.doc(fb.db,'users',currentUser.uid), { offerSendText: want }).catch(function(){}); } catch(e3){}
+          }
+        };
+        m.appendChild(it);
+      });
+      sendWrap.appendChild(m);
+      setTimeout(function(){ document.addEventListener('click', function cl(){ var x = document.getElementById('sor-via-menu'); if (x) x.remove(); document.removeEventListener('click', cl); }); }, 0);
+    };
+    sendWrap.appendChild(arrow);
+  }
+  btnRow.appendChild(cancelBtn); btnRow.appendChild(sendWrap);
   body.appendChild(btnRow);
 
   box.appendChild(body);
@@ -29635,6 +29698,24 @@ function updateSORNet() {
   window._sorCtx._inputs = {price:price,listPct:listPct,buyPct:buyPct,taxes:taxes,county:county,mortgage:mortgage,credits:credits};
 }
 window.updateSORNet = updateSORNet;
+
+// ── Offer texts ──
+// Quo sends it when it's connected and on for this client; otherwise it goes to the agent's phone
+// (pop-up on a phone, push notification from a computer) to send from Messages.
+async function _offerTextClient(client, text, subject) {
+  try {
+    if (!client || !client.uid) return;
+    var inList = (allBuyers || []).some(function(b){ return b.uid === client.uid; });
+    var quo = inList && !client.isPracticeClient && !!(userProfile && userProfile.quoApiKey && userProfile.quoFrom)
+      && userProfile.textUpdates !== false && client.textUpdates !== false;
+    if (!quo) { await _stepTextPending(client, text, subject); return; }
+    var r = await textClient(client.uid, text);
+    if (r && r.ok) { showToast('\u2713 Text sent to ' + (client.firstName || 'your client')); return; }
+    // Quo couldn't send it (textClient already showed why) - hand it to the phone instead.
+    await _stepTextPending(client, text, subject);
+  } catch(e) { console.log('offer text:', e && e.message); }
+}
+window._offerTextClient = _offerTextClient;
 
 async function confirmSendOffer(listingId, offerId) {
   var ctx = window._sorCtx;
@@ -29696,9 +29777,10 @@ async function confirmSendOffer(listingId, offerId) {
     +(o.notes?'<div style="padding:12px 14px;background:#f9f9f9;border-radius:8px;font-size:13px;color:#555;font-style:italic;margin-bottom:16px;line-height:1.6;">'+partnerEsc(o.notes)+'</div>':'')
     +(o.pdfUrl?'<div style="margin-bottom:20px;"><a href="'+o.pdfUrl+'" target="_blank" style="display:inline-flex;align-items:center;gap:8px;background:#3E8A71;color:#fff;text-decoration:none;padding:10px 18px;border-radius:8px;font-size:14px;font-weight:600;">&#128196; Download Offer PDF</a></div>':'')
     +nsSection
-    +'<p style="font-size:14px;color:#444;line-height:1.65;margin:0 0 20px;">I will be in touch shortly to discuss next steps.</p>'
     , userProfile);
 
+  var via = window._sorVia || 'email';
+  var doEmail = true, txt = ((document.getElementById('sor-text')||{}).value||'').trim(), doText = via === 'both' && !!txt;
   var sendBtn = document.getElementById('sor-send-btn');
   if (sendBtn) { sendBtn.disabled=true; sendBtn.textContent='Sending...'; }
   try {
@@ -29706,17 +29788,29 @@ async function confirmSendOffer(listingId, offerId) {
     // Audit trail: record WHEN the offer was presented to the seller and that the submitting
     // agent was notified. Agents get accused of not presenting offers — this is the receipt,
     // visible in Offer Manager instead of buried in the email provider's logs.
-    await fb.updateDoc(fb.doc(fb.db,'offer_listings',listingId,'offers',offerId),{
-      status:'Under Review',
-      presentedAt: Date.now(),
-      agentNotifiedAt: Date.now()
-    });
+    var _share = window._sorShare || null;
+    await fb.updateDoc(fb.doc(fb.db,'offer_listings',listingId,'offers',offerId), { status:'Under Review', presentedAt: Date.now(), agentNotifiedAt: Date.now() });
+    // The text's link shows this same email (worker /api/v1/offer-view, reached by /o/ in _redirects).
+    // Saved on its own so a failure here never stops the offer going out; without it the link is
+    // taken out of the text rather than sending one that doesn't open.
+    if (doText && _share) {
+      try {
+        var _sig = ''; try { _sig = agentSignatureHtml() || ''; } catch(e){}
+        await fb.updateDoc(fb.doc(fb.db,'offer_listings',listingId,'offers',offerId), { shareKey: _share.key, sharedAt: Date.now(),
+          shareHtml: emailHtml.replace('Questions? Reply to this email or reach out to ', 'Questions? Reach out to ') + (_sig ? '<div style="max-width:600px;margin:0 auto;padding:0 16px;">' + _sig + '</div>' : '') });
+      } catch(e) {
+        console.log('offer share save:', e && e.message);
+        txt = txt.split(_share.link).join('').replace(/\s*View it:\s*$/,'').trim();
+        if (!/details are in your email/i.test(txt)) txt += ' Details are in your email.';
+      }
+    }
 
     // 2. Show confirmation right away — no more waiting
     var overlay = document.getElementById('sor-overlay');
     if (overlay) overlay.remove();
-    showDealToast('\u2705 Offer sent to '+clientFirst+'!'+(includeNS?' Net sheet included.':''), null, null);
+    showDealToast('\u2705 Offer sent to '+clientFirst+'!'+(includeNS && doEmail?' Net sheet included.':''), null, null);
     viewOffers(listingId);
+    if (doText) _offerTextClient(client, txt, 'New offer on '+(listing.address||'your listing'));
 
     // 3. Push to seller client
     if (ctx.listing && ctx.listing.clientUid) {
@@ -29729,13 +29823,13 @@ async function confirmSendOffer(listingId, offerId) {
     }
 
     // 5. Emails in background — non-blocking
-    fetch(PROXY_URL,{method:'POST',headers:{'Content-Type':'application/json','X-Action':'email'},
+    if (doEmail) fetch(PROXY_URL,{method:'POST',headers:{'Content-Type':'application/json','X-Action':'email'},
       body:JSON.stringify({to:clientToList(client), cc:sorCc, subject:'New Offer on '+subjectText(listing.address||''), html:emailHtml, from:agentFromField(), reply_to:agentReplyTo(),signature:agentSignatureHtml()})}).catch(function(){});
 
     if (o.agentEmail) {
       var confirmHtml = _ntAlertCard('Offer received \u00b7 '+partnerEsc(listing.address||''), 'Your offer was sent to the seller',
         '<p style="margin:0 0 12px;">Hi '+partnerEsc(o.agentName||'there')+',</p>'
-        + '<p style="margin:0 0 12px;">Your offer of <strong>'+partnerEsc(_ntMoney(o.offerPrice)||'')+'</strong> on <strong>'+partnerEsc(listing.address||'')+'</strong> has been forwarded to the seller for review. '+partnerEsc(agentName)+' will be in touch.</p>'
+        + '<p style="margin:0 0 12px;">Your offer of <strong>'+partnerEsc(_ntMoney(o.offerPrice)||'')+'</strong> on <strong>'+partnerEsc(listing.address||'')+'</strong> has been forwarded to the seller for review.</p>'
         + '<div style="margin-top:18px;background:#F6F5F1;border-radius:10px;padding:14px 16px;font-size:13px;color:#3B4641;">This offer portal runs on NestTrack: client journeys, deal tracking, offers and follow-up in one place. <a href="https://nesttrack.io" style="color:#2F6B57;font-weight:600;">Start a free trial</a></div>',
         '', '', 'Sent from the NestTrack offer portal.');
       fetch(PROXY_URL,{method:'POST',headers:{'Content-Type':'application/json','X-Action':'email'},
@@ -29744,7 +29838,7 @@ async function confirmSendOffer(listingId, offerId) {
 
   } catch(e) {
     alert('Failed to send: '+e.message);
-    if (sendBtn) { sendBtn.disabled=false; sendBtn.innerHTML='&#128228; Send to Client'; }
+    if (sendBtn) { sendBtn.disabled=false; sendBtn.textContent = doText ? 'Send email + text' : 'Send email'; }
   }}
 window.confirmSendOffer = confirmSendOffer;
 
@@ -29940,7 +30034,7 @@ async function submitPublicOffer(listingId) {
               + (data.agentName ? '<tr><td style="padding:7px 0;color:#666;border-bottom:1px solid #f0f0f0;">Submitted by</td><td style="padding:7px 0;text-align:right;border-bottom:1px solid #f0f0f0;">' + partnerEsc(data.agentName) + '</td></tr>' : '')
               + '<tr><td style="padding:7px 0;color:#666;">Received</td><td style="padding:7px 0;text-align:right;">' + rWhen + '</td></tr>'
             + '</table>'
-            + '<p style="font-size:13px;color:#666;line-height:1.6;margin:18px 0 0;">This confirms delivery, not acceptance. The listing agent will be in touch about next steps.</p>'
+            + '<p style="font-size:13px;color:#666;line-height:1.6;margin:18px 0 0;">This confirms delivery, not acceptance.</p>'
           + '</div>'
         + '</div>';
         var _rcpt = { to:[data.agentEmail], subject:'Offer received \u2014 ' + rAddr, html:rHtml };
@@ -30004,7 +30098,7 @@ async function submitPublicOffer(listingId) {
           sendPushToAgentByShortId(lData.agentId, '🏠 New Offer Received', (data.offerPrice||'Offer')+' on '+partnerEsc(lData.address||'your listing')+' from '+partnerEsc(data.agentName||'buyer agent'), 'offer:'+listingId);
           // Push to seller client
           if (lData.clientUid) {
-            sendPushToUser(lData.clientUid, '📋 New Offer on Your Home!', 'A '+(data.offerPrice||'new')+' offer has been received. Your agent will be in touch shortly.');
+            sendPushToUser(lData.clientUid, '📋 New Offer on Your Home!', 'A '+(data.offerPrice||'new')+' offer has been received. Open NestTrack to see it.');
           }
         }
       }
@@ -30167,8 +30261,7 @@ async function autoSendOfferToClient(listingId, offerId, listingData) {
       +'<table width="100%" cellpadding="0" cellspacing="0">'+detailRows+'</table>'
       +'</div>'
       +(o.pdfUrl?'<div style="margin-bottom:20px;"><a href="'+o.pdfUrl+'" target="_blank" style="display:inline-flex;align-items:center;gap:8px;background:#3E8A71;color:#fff;text-decoration:none;padding:10px 18px;border-radius:8px;font-size:14px;font-weight:600;">&#128196; Download Offer PDF</a></div>':'')
-      +'<p style="font-size:14px;color:#444;line-height:1.65;margin:0 0 20px;">Your agent will be in touch to discuss next steps.</p>'
-      +'<hr style="border:none;border-top:1px solid #f0f0f0;margin:0 0 14px;"/>'
+        +'<hr style="border:none;border-top:1px solid #f0f0f0;margin:0 0 14px;"/>'
       +'<div style="font-size:13px;color:#888;">Sent automatically via Nest Track</div>'
       +'</div></div>';
     var _laEmail = await _poListingAgentEmail(listingData);
@@ -30256,6 +30349,7 @@ async function emailComparisonToClient(listingId) {
   var cSnap = await fb.getDoc(fb.doc(fb.db,'users',listing.clientUid));
   if (!cSnap.exists()) { alert('Client not found.'); return; }
   var client = cSnap.data();
+  client.uid = listing.clientUid;
   if (!client.email) { alert('Client has no email address.'); return; }
   var snap = await fb.getDocs(fb.query(
     fb.collection(fb.db,'offer_listings',listingId,'offers'),
@@ -30322,7 +30416,7 @@ async function emailComparisonToClient(listingId) {
     +'<div style="overflow-x:auto;-webkit-overflow-scrolling:touch;margin-bottom:20px;">'
     +'<table style="border-collapse:collapse;min-width:100%;">'+headerRow+rows+pdfRow+'</table>'
     +'</div>'
-    +'<p style="font-size:14px;color:#444;line-height:1.65;margin:0 0 20px;">Please review carefully. I am available to discuss any questions you have about these offers.</p>'
+    +'<p style="font-size:14px;color:#444;line-height:1.65;margin:0 0 20px;">Please review carefully, and let me know if you have any questions.</p>'
     +'<hr style="border:none;border-top:1px solid #f0f0f0;margin:0 0 14px;"/>'
     +'<div style="font-size:14px;font-weight:600;">'+agentName+'</div>'
     +'<div style="font-size:12px;color:#888;">Sent via Nest Track</div>'
@@ -30331,7 +30425,7 @@ async function emailComparisonToClient(listingId) {
     try {
       await fetch(PROXY_URL,{method:'POST',headers:{'Content-Type':'application/json','X-Action':'email'},
         body:JSON.stringify({to:clientToList(client), subject:'Offer Comparison — '+subjectText(listing.address||''), html:finalHtml||emailHtml, from:agentFromField(), reply_to: agentReplyTo(), signature: agentSignatureHtml()})});
-      alert('Comparison emailed to '+clientFirst+'!');
+      showToast('\u2713 Comparison emailed to '+clientFirst);
     } catch(e) { alert('Failed to send: '+e.message); }
   });
 }
@@ -53475,7 +53569,7 @@ async function lsRequestShowing(id) {
       await fb.updateDoc(fb.doc(fb.db,'users',_uid,'listings',id),
         { showingRequestedAt: fb.serverTimestamp(), lastActivityAt: fb.serverTimestamp() });
     } catch(e){}
-    if (typeof showToast === 'function') showToast('Sent \u2014 your agent will be in touch.');
+    if (typeof showToast === 'function') showToast('Sent to your agent.');
   } catch(e) {
     console.log('showing request failed:', e && e.message);
     if (typeof showToast === 'function') showToast('Could not send that \u2014 try again.');
