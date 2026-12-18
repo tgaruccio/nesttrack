@@ -6606,18 +6606,31 @@ window.backfillTeamFields=backfillTeamFields;
 function dtTeamId(){ return (userProfile && userProfile.teamId) || (userProfile && userProfile.agentId) || ''; }
 // Agents on the current user's team (leader + their members). Used to scope agent pickers.
 function _myTeamAgents(){ var t=(userProfile&&(userProfile.teamId||userProfile.agentId))|| ''; return (DEFAULT_AGENTS||[]).filter(function(a){ return (typeof agentTeamId!=='function') || agentTeamId(a)===t; }); }
+// Team members see the team's templates (marked "Team template": use them, or make their own copy
+// to change) plus their own, which live in their own folder and only they see unless they share them.
+// The team leader builds the team's templates, as before.
+function dtMyId(){ return (userProfile && userProfile.agentId) || ''; }
+function dtIsMember(){ var me=dtMyId(); return !!me && dtTeamId()!==me && !(typeof isTeamLeader==='function' && isTeamLeader()); }
+function dtHomeId(){ return dtIsMember() ? dtMyId() : dtTeamId(); }   // where a new template of mine goes
+function dtOwnerOf(id){ var t=(window._dtTemplates||[]).find(function(x){ return x.id===id; }); return (t && t._owner) || dtHomeId(); }
 function dtCol(){ return fb.collection(fb.db,'agents',dtTeamId(),'docTemplates'); }
-function dtDoc(id){ return fb.doc(fb.db,'agents',dtTeamId(),'docTemplates',id); }
-function dtStoragePath(id){ return 'docTemplates/'+dtTeamId()+'/'+id+'.pdf'; }
+function dtDoc(id){ return fb.doc(fb.db,'agents',dtOwnerOf(id),'docTemplates',id); }
+function dtStoragePath(id){ return 'docTemplates/'+dtOwnerOf(id)+'/'+id+'.pdf'; }
+// The team's templates, plus a member's own.
+async function _dtFetchAll(){
+  var list=[], seen={};
+  var add=function(snap, owner, team){ snap.forEach(function(d){ if (seen[d.id]) return; seen[d.id]=1; var o=d.data(); o.id=d.id; o._owner=owner; if (team) o._team=true; list.push(o); }); };
+  add(await fb.getDocs(dtCol()), dtTeamId(), dtIsMember());
+  if (dtIsMember()) { try { add(await fb.getDocs(fb.collection(fb.db,'agents',dtMyId(),'docTemplates')), dtMyId(), false); } catch(e){ console.log('my templates:', e && e.message); } }
+  list.sort(function(a,b){ return (a.name||'').localeCompare(b.name||''); });
+  return list;
+}
 
 async function dtLoadLibrary(){
   var grid=document.getElementById('dt-library'); if(!grid) return;
   grid.innerHTML='<div style="color:var(--text3);font-size:13px;">Loading…</div>';
   try{
-    var snap=await fb.getDocs(dtCol());
-    window._dtTemplates=[];
-    snap.forEach(function(d){ var o=d.data(); o.id=d.id; window._dtTemplates.push(o); });
-    window._dtTemplates.sort(function(a,b){ return (a.name||'').localeCompare(b.name||''); });
+    window._dtTemplates=await _dtFetchAll();
     dtRenderLibrary();
     await dpLoad();
   }catch(e){ grid.innerHTML='<div style="color:var(--text3);font-size:13px;">Could not load templates: '+escapeHtml(e.message)+'</div>'; }
@@ -6752,11 +6765,12 @@ function _dtCard(tp){
     var meta='<span>'+nf+' field'+(nf===1?'':'s')+' \u00b7 '+np+' page'+(np===1?'':'s')+'</span>'
       + _dtFoldersOf(tp).filter(function(f){ return fname[f]; }).map(function(f){ return '<span>\ud83d\udcc1 '+escapeHtml(fname[f])+'</span>'; }).join('')
       + (tp.shared ? '<span class="dt-badge" style="background:#DBEAFE;color:#1E40AF;">Shared by '+escapeHtml(tp.shared.fromName||'another agent')+' \u00b7 updates automatically</span>' : '')
+      + (tp._team ? '<span class="dt-badge" style="background:var(--green-lt);color:var(--green-dk);">Team template</span>' : '')
       + (who ? '<span class="dt-badge" style="background:#EEF2FF;color:#3730A3;cursor:pointer;" onclick="dtShareModal(\'tpl\',\''+tp.id+'\')">\u2197 Shared with '+who+'</span>' : '');
-    var ck = tp.shared ? '' : '<input type="checkbox" class="dt-ck" data-id="'+tp.id+'"'+(_dtSel[tp.id]?' checked':'')+' onchange="dtSelToggle(\''+tp.id+'\',this.checked)" title="Select" style="width:16px;height:16px;margin:0;flex-shrink:0;cursor:pointer;accent-color:var(--green-dk,#166534);"/>';
+    var ck = (tp.shared || tp._team) ? '' : '<input type="checkbox" class="dt-ck" data-id="'+tp.id+'"'+(_dtSel[tp.id]?' checked':'')+' onchange="dtSelToggle(\''+tp.id+'\',this.checked)" title="Select" style="width:16px;height:16px;margin:0;flex-shrink:0;cursor:pointer;accent-color:var(--green-dk,#166534);"/>';
     return '<div class="dt-tc'+(_dtSel[tp.id]?' sel':'')+'"><div style="display:flex;align-items:center;gap:8px;min-width:0;">'+ck+'<div class="dt-tc-n" style="flex:1;min-width:0;" title="'+escapeHtml(tp.name||'Untitled')+'">'+escapeHtml(tp.name||'Untitled')+'</div></div><div class="dt-tc-m">'+meta+'</div>'
       + '<div style="display:flex;gap:6px;margin-top:2px;">'
-      + (tp.shared ? '' : '<button class="btn btn-sm btn-g" onclick="dtEditTemplate(\''+tp.id+'\')">Edit</button>')
+      + (tp._team ? '<button class="btn btn-sm btn-g" onclick="dtOwnCopy(\''+tp.id+'\')">Make a copy</button>' : (tp.shared ? '' : '<button class="btn btn-sm btn-g" onclick="dtEditTemplate(\''+tp.id+'\')">Edit</button>'))
       + '<button class="btn btn-sm" style="background:var(--surface2);color:var(--text2);" onclick="dtTestFill(\''+tp.id+'\')">Test fill</button>'
       + '<span style="flex:1;"></span><button class="btn btn-sm" style="background:var(--surface2);color:var(--text2);padding:4px 10px;" onclick="dtTplMenu(\''+tp.id+'\',this)" title="More">\u22ef</button>'
       + '</div></div>';
@@ -6780,6 +6794,8 @@ function _dtMenu(btn, items){
 }
 function dtTplMenu(id, btn){
   var tp=(window._dtTemplates||[]).find(function(x){ return x.id===id; }); if (!tp) return;
+  if (tp._team) return _dtMenu(btn, [
+    ['\ud83d\udcc4 Make my own copy to edit', 'dtOwnCopy(\''+id+'\')'], ['\ud83e\uddea Test fill', 'dtTestFill(\''+id+'\')'], ['\ud83d\udce6 Add to my package', 'dtAddToPkgModal(\''+id+'\')']]);
   if (tp.shared) return _dtMenu(btn, [
     ['\ud83d\udcc4 Make my own copy', 'dtOwnCopy(\''+id+'\')'], ['\ud83e\uddea Test fill', 'dtTestFill(\''+id+'\')'], '-',
     ['\ud83d\uddd1 Remove from my library', 'dtDeleteTemplate(\''+id+'\')', '#DC2626']]);
@@ -6905,12 +6921,12 @@ function dtSelToggle(id, on){ if (on) _dtSel[id]=1; else delete _dtSel[id]; var 
 function dtSelAll(on){
   var q=String(window._dtQ||'').trim().toLowerCase(), fname={}; _dtFolders().forEach(function(f){ fname[f.id]=f.name; });
   var match=function(t){ return !q || ((t.name||'')+' '+_dtFoldersOf(t).map(function(f){ return fname[f]||''; }).join(' ')).toLowerCase().indexOf(q)!==-1; };
-  (window._dtTemplates||[]).forEach(function(t){ if (t.shared) return; if (on) { if (match(t)) _dtSel[t.id]=1; } else delete _dtSel[t.id]; });
+  (window._dtTemplates||[]).forEach(function(t){ if (t.shared || t._team) return; if (on) { if (match(t)) _dtSel[t.id]=1; } else delete _dtSel[t.id]; });
   dtRenderLibrary();
 }
 function dtSelBar(){
   var el=document.getElementById('dt-filter'); if (!el) return;
-  var ids=Object.keys(_dtSel), n=ids.length, own=(window._dtTemplates||[]).filter(function(t){ return !t.shared; }).length;
+  var ids=Object.keys(_dtSel), n=ids.length, own=(window._dtTemplates||[]).filter(function(t){ return !t.shared && !t._team; }).length;
   if (!n) { el.innerHTML = own>1 ? '<div style="font-size:12px;color:var(--text3);margin:-2px 0 8px;">Tick the boxes to move, package or share several at once. <button onclick="dtSelAll(true)" style="background:none;border:none;color:var(--green-dk,#166534);font-weight:600;cursor:pointer;padding:0;font-size:12px;">Select all</button></div>' : ''; return; }
   el.innerHTML='<div class="dt-selbar"><b style="font-size:13px;margin-right:4px;">'+n+' selected</b>'
     + '<button onclick="dtMoveFolderModal(Object.keys(_dtSel))">Add to folder</button>'
@@ -6941,9 +6957,10 @@ function dtShareMany(ids){
 window.dtFolderPick=dtFolderPick; window.dtSelToggle=dtSelToggle; window.dtSelAll=dtSelAll; window.dtShareMany=dtShareMany;
 async function dtAddToPkgModal(id){
   var sel=(Array.isArray(id) ? id : [id]).filter(function(x){ return (window._dtTemplates||[]).some(function(t){ return t.id===x; }); });
+  // A member adds to their own packages; the team's stay the leader's.
   if (!sel.length) return;
   var tp=(window._dtTemplates||[]).find(function(x){ return x.id===sel[0]; });
-  var pk=(window._dtPackages||[]).filter(function(p){ return !p.shared; });
+  var pk=(window._dtPackages||[]).filter(function(p){ return !p.shared && !p._team; });
   // A package is ticked when every picked form is already in it.
   var inAll=function(p){ return sel.every(function(x){ return (p.templateIds||[]).indexOf(x)!==-1; }); };
   var m=_sgModal('dt-addpk', '\ud83d\udce6 Add '+(sel.length===1 ? '"'+escapeHtml(tp.name||'Untitled')+'"' : sel.length+' templates')+' to a package',
@@ -6972,9 +6989,9 @@ async function dtAddToPkgModal(id){
 async function dtOwnCopy(id){
   var tp=(window._dtTemplates||[]).find(function(x){ return x.id===id; }); if (!tp) return;
   try {
-    var c=Object.assign({}, tp); delete c.shared; delete c.folder; delete c.folderName; delete c.folders; delete c.folderNames; delete c.sharedWith;
+    var c=Object.assign({}, tp); delete c.shared; delete c.folder; delete c.folderName; delete c.folders; delete c.folderNames; delete c.sharedWith; delete c._team; delete c._owner;
     c.name=(tp.name||'Template')+' (my copy)';
-    await dtCopyTemplateToTeam(c, dtTeamId());
+    await dtCopyTemplateToTeam(c, dtHomeId());
     if (typeof showToast==='function') showToast('Saved as "'+c.name+'". Edit it any way you like.');
     dtLoadLibrary();
   } catch(e){ alert('Could not copy it: '+e.message); }
@@ -8107,10 +8124,7 @@ function dtResolvePrefills(deal){
 
 async function dtEnsureTemplates(){
   if(window._dtTemplates) return;
-  var snap=await fb.getDocs(dtCol());
-  window._dtTemplates=[];
-  snap.forEach(function(d){ var o=d.data(); o.id=d.id; window._dtTemplates.push(o); });
-  window._dtTemplates.sort(function(a,b){ return (a.name||'').localeCompare(b.name||''); });
+  window._dtTemplates=await _dtFetchAll();
 }
 
 async function dtGenerateForDeal(dealId){
@@ -8461,14 +8475,31 @@ async function dtFillSendToLoop(){
 
 // ── Doc Packages — named sets of templates for one-tap generate ──
 function dpCol(){ return fb.collection(fb.db,'agents',dtTeamId(),'docPackages'); }
-function dpDoc(id){ return fb.doc(fb.db,'agents',dtTeamId(),'docPackages',id); }
+function dpDoc(id){ var p=(window._dtPackages||[]).find(function(x){ return x.id===id; }); return fb.doc(fb.db,'agents',(p && p._owner) || dtHomeId(),'docPackages',id); }
+// The team's packages (a member sees them as "Team package": use them or copy one) plus a member's own.
+async function _dpFetchAll(){
+  var list=[], seen={};
+  var add=function(snap, owner, team){ snap.forEach(function(d){ if (seen[d.id]) return; seen[d.id]=1; var o=d.data(); o.id=d.id; o._owner=owner; if (team) o._team=true; list.push(o); }); };
+  add(await fb.getDocs(dpCol()), dtTeamId(), dtIsMember());
+  if (dtIsMember()) { try { add(await fb.getDocs(fb.collection(fb.db,'agents',dtMyId(),'docPackages')), dtMyId(), false); } catch(e){ console.log('my packages:', e && e.message); } }
+  list.sort(function(a,b){ return (a.name||'').localeCompare(b.name||''); });
+  return list;
+}
+async function dpOwnCopy(id){
+  var pk=(window._dtPackages||[]).find(function(x){ return x.id===id; }); if (!pk) return;
+  try {
+    var nid='pkg_'+Date.now()+'_'+Math.random().toString(36).slice(2,7);
+    await fb.setDoc(fb.doc(fb.db,'agents',dtHomeId(),'docPackages',nid), { name:(pk.name||'Package')+' (my copy)', templateIds:(pk.templateIds||[]).slice(), createdAt:fb.serverTimestamp(), updatedAt:fb.serverTimestamp() });
+    if (typeof showToast==='function') showToast('Saved as "'+(pk.name||'Package')+' (my copy)". Change it any way you like.');
+    window._dtPackages=null; dpLoad();
+  } catch(e){ alert('Could not copy it: '+e.message); }
+}
+window.dpOwnCopy=dpOwnCopy;
 
 async function dpLoad(){
   var grid=document.getElementById('dt-packages'); if(!grid) return;
   try{
-    var snap=await fb.getDocs(dpCol());
-    window._dtPackages=[]; snap.forEach(function(d){ var o=d.data(); o.id=d.id; window._dtPackages.push(o); });
-    window._dtPackages.sort(function(a,b){ return (a.name||'').localeCompare(b.name||''); });
+    window._dtPackages=await _dpFetchAll();
     dpRender();
   }catch(e){ grid.innerHTML='<div style="color:var(--text3);font-size:13px;">Could not load packages: '+escapeHtml(e.message)+'</div>'; }
 }
@@ -8485,10 +8516,12 @@ function dpRender(){
       +'<div class="dt-tc-n">\ud83d\udce6 '+escapeHtml(pk.name||'Untitled')+'</div>'
       +'<div class="dt-tc-m"><span>'+n+' form'+(n===1?'':'s')+(list?': '+list:'')+'</span>'
       +(pk.shared ? '<span class="dt-badge" style="background:#DBEAFE;color:#1E40AF;">Shared by '+escapeHtml(pk.shared.fromName||'another agent')+' \u00b7 updates automatically</span>' : '')
+      +(pk._team ? '<span class="dt-badge" style="background:var(--green-lt);color:var(--green-dk);">Team package</span>' : '')
       +(who ? '<span class="dt-badge" style="background:#EEF2FF;color:#3730A3;cursor:pointer;" onclick="dtShareModal(\'pkg\',\''+pk.id+'\')">\u2197 Shared with '+who+'</span>' : '')+'</div>'
       +'<div style="display:flex;gap:6px;margin-top:2px;">'
-      +(pk.shared ? '' : '<button class="btn btn-g btn-sm" onclick="dpEdit(\''+pk.id+'\')">Edit</button><button class="btn btn-sm" style="background:#EEF2FF;color:#3730A3;" onclick="dtShareModal(\'pkg\',\''+pk.id+'\')">\u2197 Share</button>')
-      +'<span style="flex:1;"></span><button class="btn btn-sm" style="background:var(--surface2);color:var(--text2);" onclick="dpDelete(\''+pk.id+'\')">'+(pk.shared?'Remove':'Delete')+'</button>'
+      +(pk._team ? '<button class="btn btn-g btn-sm" onclick="dpOwnCopy(\''+pk.id+'\')">Make a copy</button>'
+        : (pk.shared ? '' : '<button class="btn btn-g btn-sm" onclick="dpEdit(\''+pk.id+'\')">Edit</button><button class="btn btn-sm" style="background:#EEF2FF;color:#3730A3;" onclick="dtShareModal(\'pkg\',\''+pk.id+'\')">\u2197 Share</button>'))
+      +(pk._team ? '' : '<span style="flex:1;"></span><button class="btn btn-sm" style="background:var(--surface2);color:var(--text2);" onclick="dpDelete(\''+pk.id+'\')">'+(pk.shared?'Remove':'Delete')+'</button>')
       +'</div></div>';
   }).join('');
 }
@@ -8576,9 +8609,7 @@ async function dpDelete(id){
 }
 async function dpEnsure(){
   if(window._dtPackages) return;
-  var snap=await fb.getDocs(dpCol());
-  window._dtPackages=[]; snap.forEach(function(d){ var o=d.data(); o.id=d.id; window._dtPackages.push(o); });
-  window._dtPackages.sort(function(a,b){ return (a.name||'').localeCompare(b.name||''); });
+  window._dtPackages=await _dpFetchAll();
 }
 function dpApplyToPicker(pkgId){
   var pk=(window._dtPackages||[]).find(function(x){return x.id===pkgId;}); if(!pk) return;
@@ -40409,7 +40440,8 @@ function _nsCss(){
 // The title and the Documents | Templates tabs (Templates is for team leaders, who build the team's forms).
 function nsHead(){
   _nsCss();
-  var lead = typeof isTeamLeader==='function' && isTeamLeader();
+  // Every agent gets Templates: a member sees the team's (to use or copy) and builds their own.
+  var lead = !!(userProfile && userProfile.role !== 'client');
   document.querySelectorAll('.ns-head').forEach(function(h){
     var on = h.closest('#page-doc-templates') ? 'templates' : 'docs';
     var t=function(k, label){ return '<button class="ns-tab'+(k===on?' on':'')+'" onclick="nsGoTab(\''+k+'\')">'+label+'</button>'; };
