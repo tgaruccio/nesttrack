@@ -37058,16 +37058,42 @@ function _dtCardHtml(deal){
     extra+='<div class="dt-cban" onclick="event.stopPropagation()">Should be at '+partnerEsc(nm)+'? <button onclick="setDealStep(\''+id+'\','+n.step+')">Move</button><button onclick="dealNudgeSkip(\''+id+'\','+n.step+')" style="color:var(--text3);">Not yet</button></div>'; } } catch(e){}
   if (deal.dealType!=='seller' && has && st==='Pipeline' && deal.offerStatus!=='accepted')
     extra+='<div class="dt-cban" onclick="event.stopPropagation()">Offer out <button id="coach-offer-accepted" onclick="markOfferAccepted(\''+id+'\')">Accepted</button><button onclick="markOfferRejected(\''+id+'\')" style="color:#B4553F;">Rejected</button></div>';
-  if (deal.dealType==='seller' && has && (!deal.offerListingId || !deal.landingPageId))
-    extra+='<div class="dt-cban" style="background:var(--surface2);color:var(--text2);" onclick="event.stopPropagation()">Listing not set up yet <button onclick="_goLiveByDeal(\''+id+'\')">Set it up</button></div>';
   return '<div class="adx-card dt-card" id="dt-card-'+id+'" onclick="dtOpen(\''+id+'\')"><div class="adx-pic">'+(typeof _nsPic==='function' ? _nsPic(deal) : '')+tag+'</div>'
     + '<div class="adx-body"><div class="adx-nm">'+(has ? partnerEsc(ap.street) : (deal.dealType==='seller' ? 'Preparing to list' : 'House hunting'))+'</div>'
     + (ap.rest ? '<div class="adx-city">'+partnerEsc(ap.rest)+'</div>' : '')
     + '<div class="adx-sub">'+partnerEsc(deal.clientName||'Unlinked')+(price ? ' \u00b7 $'+Math.round(price).toLocaleString() : '')+'</div>'
     + '<div class="adx-line">'+line+'</div>'+extra
     + '<label class="dt-stg" onclick="event.stopPropagation()"><span>Stage</span><select id="coach-stage-'+id+'" data-coach-stage="1" onchange="setDealStep(\''+id+'\',parseInt(this.value))">'+si.opts+'</select></label>'
-    + '</div><div class="dt-cfoot" onclick="event.stopPropagation()"><button onclick="dtOpen(\''+id+'\',\'docs\')">Send docs</button><button onclick="dtOpen(\''+id+'\')">Open</button></div></div>';
+    + '</div><div class="dt-cfoot" onclick="event.stopPropagation()">'+_dtFootBtns(deal)+'</div></div>';
 }
+// Card footer: Docs for every deal; a seller deal also gets Offers and Report (straight to that
+// listing in Offer Manager / Seller Reports), or Set up listing when it has no listing yet.
+// Tapping the card itself opens the deal, so there's no Open button.
+function _dtFootBtns(deal){
+  var id=deal.id, lid=deal.offerListingId||'';
+  var b='<button onclick="dtOpen(\''+id+'\',\'docs\')">Docs</button>';
+  if (deal.dealType==='seller') {
+    if (lid) b+='<button onclick="dtGoOffers(\''+lid+'\')">Offers</button><button onclick="dtGoReport(\''+lid+'\')">Report</button>';
+    else if (_addrParts(deal.address).street) b+='<button onclick="_goLiveByDeal(\''+id+'\')">Set up listing</button>';
+  }
+  return b;
+}
+function dtGoOffers(listingId){
+  try { go('agent', document.querySelector('[data-pg=agent]')); switchAgentTab('offers'); } catch(e){}
+  // Offer Manager loads its listings when the tab opens; wait for this one, then open its offers.
+  var tries=0;
+  (function wait(){
+    var l=(window._listings||[]).find(function(x){ return x.id===listingId; });
+    if (l) { try { switchOfferTab(l.closedAt ? 'closed' : 'active'); } catch(e){} try { viewOffers(listingId); } catch(e){} return; }
+    if (++tries < 20) setTimeout(wait, 200);
+  })();
+}
+function dtGoReport(listingId){
+  window._srFocus=listingId; window._srQ='';
+  try { go('agent', document.querySelector('[data-pg=agent]')); } catch(e){}
+  setTimeout(function(){ try { switchAgentTab('reports'); } catch(e){} }, 200);
+}
+window.dtGoOffers=dtGoOffers; window.dtGoReport=dtGoReport;
 function renderDealCards(deals) {
   if (!deals.length) return '<div class="adx-docs"><div class="adx-empty">No deals here yet. Tap + New Deal or invite a client to get started.</div></div>';
   return '<div class="adx-grid dt-grid">'+deals.map(_dtCardHtml).join('')+'</div>';
