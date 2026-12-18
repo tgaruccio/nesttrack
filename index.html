@@ -11616,7 +11616,7 @@ function finExportOpen(){
   ov.innerHTML='<div style="background:var(--surface);border-radius:var(--r);padding:20px;max-width:380px;width:100%;box-shadow:0 10px 40px rgba(0,0,0,0.25);">'
     +'<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;"><div style="font-size:16px;font-weight:700;">Export</div><button onclick="document.getElementById(\'fin-ex-ov\').remove()" style="background:none;border:none;font-size:18px;color:var(--text3);cursor:pointer;">\u2715</button></div>'
     +'<div style="display:flex;gap:8px;margin-bottom:14px;"><div style="flex:1;"><label class="flabel">From</label><input type="date" id="fin-ex-from" value="'+yr+'-01-01" style="width:100%;box-sizing:border-box;"/></div><div style="flex:1;"><label class="flabel">To</label><input type="date" id="fin-ex-to" value="'+yr+'-12-31" style="width:100%;box-sizing:border-box;"/></div></div>'
-    +opt('finExportCSV()','Spreadsheet for your accountant','CSV: every entry, totals by category and by month')
+    +opt('finExportCSV()','Spreadsheet for your accountant','CSV: totals by category, every entry under its category, and by month')
     +opt('finExportPDF()','PDF summary','One page: income, expenses and profit by category')
     +'</div>';
   ov.addEventListener('click',function(e){ if(e.target===ov) ov.remove(); });
@@ -11647,20 +11647,34 @@ function _finExportData(){
 function _finMonthName(m){ try{ return new Date(m+'-15T12:00:00').toLocaleDateString('en-US',{month:'short',year:'numeric'}); }catch(e){ return m; } }
 function finExportCSV(){
   var D=_finExportData(), r2=function(n){ return Math.round(n*100)/100; };
+  var K={income:'Income',expense:'Expenses'};
+  var order=function(k){ return Object.keys(D.cats[k]).sort(function(a,b){ return D.cats[k][b]-D.cats[k][a]; }); };
   var rows=[['NestTrack Finance Report'],['From',D.from],['To',D.to],[]];
-  rows.push(['Date','Type','Category','Description','Amount','Added by AI']);
-  D.ents.forEach(function(e){ rows.push([e.date, e._kind==='expense'?'Expense':'Income', e._lbl, e.note||'', r2(Number(e.amount)||0), e.source==='assistant'?'Yes':'']); });
-  rows.push([]); rows.push(['TOTALS BY CATEGORY']); rows.push(['Type','Category','','','Total']);
-  ['income','expense'].forEach(function(k){ Object.keys(D.cats[k]).sort().forEach(function(c){ rows.push([k==='expense'?'Expense':'Income', c,'','', r2(D.cats[k][c])]); }); });
-  rows.push([]); rows.push(['BY MONTH']);
+  // 1. Summary: one line per category, so the accountant sees the whole picture first.
+  rows.push(['SUMMARY BY CATEGORY']); rows.push(['Type','Category','Entries','Total']);
+  ['income','expense'].forEach(function(k){
+    order(k).forEach(function(c){ var n=D.ents.filter(function(e){ return e._kind===k && e._lbl===c; }).length; rows.push([K[k], c, n, r2(D.cats[k][c])]); });
+    rows.push(['','Total '+K[k].toLowerCase(),'', r2(k==='income'?D.ti:D.te)]); rows.push([]);
+  });
+  rows.push(['','Net / Profit','', r2(D.net)]); rows.push([]);
+  // 2. Every entry, grouped under its category with a subtotal.
+  rows.push(['DETAIL BY CATEGORY']);
+  ['income','expense'].forEach(function(k){
+    order(k).forEach(function(c){
+      rows.push([K[k]+': '+c]); rows.push(['Date','Description','Amount','Added by AI']);
+      D.ents.filter(function(e){ return e._kind===k && e._lbl===c; }).forEach(function(e){ rows.push([e.date, e.note||'', r2(Number(e.amount)||0), e.source==='assistant'?'Yes':'']); });
+      rows.push(['','Subtotal: '+c, r2(D.cats[k][c])]); rows.push([]);
+    });
+  });
+  // 3. Month by month, per category.
+  rows.push(['BY MONTH']);
   rows.push(['Type','Category'].concat(D.monthKeys.map(_finMonthName)).concat(['Total']));
-  ['income','expense'].forEach(function(k){ Object.keys(D.cats[k]).sort().forEach(function(c){
-    var m=D.mcat[k+'|'+c]||{}; rows.push([k==='expense'?'Expense':'Income', c].concat(D.monthKeys.map(function(x){ return m[x]?r2(m[x]):''; })).concat([r2(D.cats[k][c])]));
+  ['income','expense'].forEach(function(k){ order(k).forEach(function(c){
+    var m=D.mcat[k+'|'+c]||{}; rows.push([K[k], c].concat(D.monthKeys.map(function(x){ return m[x]?r2(m[x]):''; })).concat([r2(D.cats[k][c])]));
   }); });
   rows.push(['','Total income'].concat(D.monthKeys.map(function(x){ return r2(D.months[x].income); })).concat([r2(D.ti)]));
   rows.push(['','Total expenses'].concat(D.monthKeys.map(function(x){ return r2(D.months[x].expense); })).concat([r2(D.te)]));
   rows.push(['','Net'].concat(D.monthKeys.map(function(x){ return r2(D.months[x].income-D.months[x].expense); })).concat([r2(D.net)]));
-  rows.push([]); rows.push(['Total income','','','',r2(D.ti)]); rows.push(['Total expenses','','','',r2(D.te)]); rows.push(['Net / Profit','','','',r2(D.net)]);
   var csv=rows.map(function(r){ return r.map(function(v){ return '"'+String(v==null?'':v).replace(/"/g,'""')+'"'; }).join(','); }).join('\r\n');
   var blob=new Blob(['\ufeff'+csv],{type:'text/csv'}); var a=document.createElement('a');
   a.href=URL.createObjectURL(blob); a.download='finances-'+D.from+'-to-'+D.to+'.csv'; document.body.appendChild(a); a.click(); a.remove();
