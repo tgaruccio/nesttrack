@@ -28545,7 +28545,7 @@ window._lpFollowDeal = _lpFollowDeal;
 // The small photo in a deal's top bar: tap to add or change it.
 function _dealThumb(deal){
   var om = deal.offerListingId && Array.isArray(_listings) ? _listings.find(function(l){ return l.id === deal.offerListingId; }) : null;
-  var ph = deal.photoUrl || (om && (om.photoUrl || (Array.isArray(om.photos) && om.photos[0]))) || '';
+  var ph = _dealCardPhoto(deal) || (om && (om.photoUrl || (Array.isArray(om.photos) && om.photos[0]))) || '';
   return '<label onclick="event.stopPropagation()" title="' + (ph ? 'Change photo' : 'Add a photo') + '" style="flex:none;width:40px;height:40px;border-radius:8px;cursor:pointer;overflow:hidden;display:flex;align-items:center;justify-content:center;background:rgba(255,255,255,.2);border:1px solid rgba(255,255,255,.45);font-size:18px;">'
     + (ph ? '<img src="' + partnerEsc(ph) + '" alt="" style="width:100%;height:100%;object-fit:cover;"/>' : '\ud83d\udcf7')
     + '<input type="file" accept="image/*" style="display:none;" onchange="dealPhotoUpload(event,\'' + deal.id + '\')"/></label>';
@@ -28559,12 +28559,42 @@ async function dealPhotoUpload(ev, dealId){
     deal.photoUrl = url;
     await fb.updateDoc(_dealDoc(dealId), { photoUrl: url });
     await ntPhotoSync({ dealId: dealId, photo: url });
+    try { await _ntEnsureThumb(deal); } catch(_){}
+    try { if (typeof nsShown==='function' && nsShown()) nsDraw(); } catch(_){}
     var r = document.getElementById('dlb-photo-row'); if (r) r.innerHTML = '<span style="color:#047857;">\u2713 Photo added. It shows on your website\'s Homes Sold.</span>';
     if (typeof renderDealTracker === 'function') renderDealTracker();
     if (typeof showDealToast === 'function') showDealToast('Photo added to the deal, listing and landing page', null, null);
   } catch(e) { alert('The photo could not be uploaded: ' + ((e && e.message) || '')); }
 }
 window.dealPhotoUpload = dealPhotoUpload; window._dealThumb = _dealThumb;
+// Card photos: the shared photo (deal, Offer Manager, landing page) stays full size. Each deal also keeps a
+// small card copy (photoThumb, made from photoThumbFor) that only the cards use, so the grid loads fast.
+function _dealCardPhoto(d){ return (d && d.photoThumb && d.photoThumbFor===d.photoUrl) ? d.photoThumb : ((d && d.photoUrl) || ''); }
+var _ntThumbBusy={}, _ntThumbFailed={};
+async function _ntEnsureThumb(d){
+  if (!d || !d.photoUrl || d.photoThumbFor===d.photoUrl || _ntThumbBusy[d.id] || _ntThumbFailed[d.photoUrl]) return false;
+  _ntThumbBusy[d.id]=true;
+  try {
+    var r=await fetch(d.photoUrl); if (!r.ok) throw new Error('HTTP '+r.status);
+    var big=await r.blob();
+    var small=await (await fetch(await resizeImageToDataUrl(big, 640, 0.78))).blob();
+    var url=await _siteStoreImage(small);
+    var src=d.photoUrl; d.photoThumb=url; d.photoThumbFor=src;
+    await fb.updateDoc(_dealDoc(d.id), { photoThumb:url, photoThumbFor:src });
+    return true;
+  } catch(e){ _ntThumbFailed[d.photoUrl]=1; console.log('card photo:', e && e.message); return false; }
+  finally { delete _ntThumbBusy[d.id]; }
+}
+// Once a session, in the background: card copies for deals that have a photo but no copy yet.
+var _ntThumbsRan=false;
+async function _ntThumbsAll(){
+  if (_ntThumbsRan || typeof _deals==='undefined') return; _ntThumbsRan=true;
+  var need=(_deals||[]).filter(function(d){ return d.photoUrl && d.photoThumbFor!==d.photoUrl && (typeof _dealIsMine!=='function' || _dealIsMine(d) || d.nsFolder); });
+  var made=0;
+  for (var i=0;i<need.length;i++) { if (await _ntEnsureThumb(need[i])) made++; }
+  if (made) { try { if (typeof nsShown==='function' && nsShown()) nsDraw(); } catch(_){} }
+}
+window._dealCardPhoto=_dealCardPhoto; window._ntEnsureThumb=_ntEnsureThumb; window._ntThumbsAll=_ntThumbsAll;
 
 // Deal moved back off Closed \u2014 the listing becomes live again.
 async function reopenListingForDeal(deal) {
@@ -38029,6 +38059,9 @@ function _sgListHtml(dealId){
         + '<div style="flex:1;min-width:0;cursor:pointer;" onclick="'+(d.archived?'sgHistory(\''+d.id+'\')':'sgOpen(\''+d.id+'\',\''+dealId+'\')')+'">'
         + '<div style="font-size:13px;font-weight:600;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">'+partnerEsc(d.name)+'</div>'
         + '<div style="font-size:11px;color:var(--text3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">'+partnerEsc(_sgSub(d))+'</div></div>'
+        // Who signed and who it's waiting on: the status chip and a bubble per signer.
+        + _sgChip(d)
+        + '<span style="display:inline-flex;padding-left:5px;flex-shrink:0;">'+_sgAvatars(d)+'</span>'
         + nb(d)
         + '<button class="btn btn-sm" onclick="sgMenu(\''+d.id+'\',\''+dealId+'\',this)" aria-label="More" style="font-size:13px;padding:2px 9px;flex-shrink:0;">\u22ef</button>'
         + '</div>'; }
@@ -40119,6 +40152,7 @@ function nsDraw(){
         : '<div style="font-size:13px;color:var(--text3);padding:18px 14px;">'+(shC && !q ? 'No closed deals yet.' : 'No deals yet. Tap <b>+ New deal</b> to make one for a home or a client.')+'</div>');
     _nsDealPop();
     _nsClaim();
+    try { setTimeout(_ntThumbsAll, 1500); } catch(_){}
     if (window._nsSel) { try { sgLoadList(window._nsSel); } catch(_){} }
     return;
   }
@@ -40228,9 +40262,10 @@ function _nsHouseSvg(side){
 function _nsSide(d){ return _nsIsFolderOnly(d) ? '' : (d.dealType==='seller' ? 'seller' : (d.dealType==='both' ? 'both' : 'buyer')); }
 // The photo sits over the drawn house, so a photo that doesn't load just shows the house.
 function _nsPic(d){
-  if (!d.photoUrl) return _nsHouseSvg(_nsSide(d));
+  var src=_dealCardPhoto(d);
+  if (!src) return _nsHouseSvg(_nsSide(d));
   return '<div style="position:relative;width:100%;height:100%;">'+_nsHouseSvg(_nsSide(d))
-    + '<img src="'+partnerEsc(d.photoUrl)+'" alt="" onerror="this.remove()" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block;"/></div>';
+    + '<img src="'+partnerEsc(src)+'" alt="" onerror="this.remove()" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block;"/></div>';
 }
 function _nsDocsOf(d){ return (_sg.lists.__ns||[]).filter(function(x){ return x.dealId===d.id && !x.archived; }); }
 // A deal card in the grid: picture on top, name, client and counts, Buyer/Seller and stage tags.
@@ -40254,7 +40289,10 @@ function _nsPanelHtml(d){
       + (shut ? '' : '<div style="padding-top:6px;">'+body+'</div>')+'</div>'; };
   var ppl=(typeof _dealAgentRows==='function' ? _dealAgentRows(d).length : 0)+(cl?1:0)+(d.parties||[]).length;
   return '<div class="ns-panel" id="ns-panel">'
-    + '<div class="ns-phead"><div class="ns-ph-hide" style="width:56px;height:56px;border-radius:10px;overflow:hidden;flex-shrink:0;">'+_nsPic(d)+'</div>'
+    // Tap the picture to add or change the photo: it fills the deal, and the Offer Manager listing and landing page if they have none.
+    + '<div class="ns-phead"><label title="'+(d.photoUrl?'Change photo':'Add a photo')+'" style="position:relative;width:56px;height:56px;border-radius:10px;overflow:hidden;flex-shrink:0;cursor:pointer;display:block;">'+_nsPic(d)
+    + '<span style="position:absolute;right:3px;bottom:3px;background:rgba(0,0,0,.6);color:#fff;border-radius:6px;font-size:10px;font-weight:700;padding:1px 5px;">'+(d.photoUrl?'Edit':'+ Photo')+'</span>'
+    + '<input type="file" accept="image/*" style="display:none;" onchange="dealPhotoUpload(event,\''+d.id+'\')"/></label>'
     + '<div class="ns-ph-name" style="flex:1;min-width:0;"><div class="ns-ph-hide" style="font-size:17px;font-weight:600;">'+partnerEsc(_nsFolderName(d))+'</div><div class="ns-meta"><span class="s">'+(fo?'No client yet':partnerEsc(d.clientName||''))+' \u00b7 '+partnerEsc(_nsStage(d))+'</span></div></div>'
     + '<button onclick="nsCloseDeal()" title="Close" style="background:none;border:none;font-size:20px;color:var(--text3);cursor:pointer;padding:4px 6px;">\u2715</button></div>'
     + (fo ? '<div class="ns-jr" style="margin:10px 0 0;"><span>Add the client to start their journey</span><button onclick="nsAddClient(\''+d.id+'\')">Add client</button></div>'
