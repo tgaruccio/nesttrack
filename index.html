@@ -2859,6 +2859,8 @@ setTimeout(function(){
 #soc-cap{width:100%;min-height:130px;font-size:14px;line-height:1.5;font-family:inherit;border:1.5px solid var(--border);border-radius:12px;padding:12px;resize:vertical;background:var(--surface);color:var(--text);box-sizing:border-box;}
 #soc-cap:focus{outline:none;border-color:var(--green);}
 .soc-cnt{font-size:10.5px;color:var(--text3);text-align:right;margin:3px 2px 12px;}
+.soc-dropping .soc-media{outline:2px dashed var(--green);outline-offset:4px;border-radius:10px;}
+.soc-dropping{box-shadow:0 0 0 3px var(--green) inset;}
 .soc-media{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:6px;}
 .soc-mt{width:84px;height:84px;border-radius:10px;overflow:hidden;position:relative;background:var(--surface2);display:flex;align-items:center;justify-content:center;font-size:22px;color:var(--text3);}
 .soc-mt img,.soc-mt video{width:100%;height:100%;object-fit:cover;display:block;}
@@ -47095,7 +47097,7 @@ function _socCtHtml(){
     +'<button class="soc-draft" onclick="socCtLoad()"'+(_socCt.loading?' disabled':'')+'>'+(_socCt.loading?'Refreshing…':'Refresh')+'</button></div>';
   if(_socCt.err) head+='<div class="soc-err" style="margin-bottom:10px;">'+partnerEsc(_socCt.err)+'</div>';
   if(!list.length) return head+'<div class="soc-empty"><h3>No social contacts yet</h3><p>Turn on 🤖 Auto-DM for an Instagram or Facebook post on the Live tab. Everyone who comments shows up here.</p></div>';
-  var st={ asked:['Asked for email','var(--surface2)','var(--text2)'], dm:['DM sent','var(--surface2)','var(--text2)'], replied:['Replied','#DBEAFE','#1E40AF'], crm:['✓ In your CRM','#DDF3E7','#0F5A3C'] };
+  var st={ asked:['Asked for email','var(--surface2)','var(--text2)'], dm:['DM sent','var(--surface2)','var(--text2)'], replied:['Replied','#DBEAFE','#1E40AF'], crm:['✓ In your CRM','#DDF3E7','#0F5A3C'], done:['Auto-DM off · yours to answer','var(--surface2)','var(--text2)'] };
   return head+list.map(function(c){
     var s=st[c.status]||st.dm, isFb=c.src==='facebook', h=isFb?String(c.username||'').trim():String(c.username||'').replace(/^@/,'');
     var open=c.lastInAt && (Date.now()-c.lastInAt) < 24*3600000;
@@ -47112,9 +47114,22 @@ function _socCtHtml(){
         +'<div style="font-size:12px;color:var(--text2);margin-top:3px;">Commented “'+partnerEsc(String(c.comment||'').slice(0,80))+'” · '+_socCmWhen(new Date(c.createdAt).toISOString())+' ago</div>'
         +(c.email||c.phone?'<div style="font-size:12px;margin-top:2px;">'+partnerEsc(c.email||c.phone)+'</div>':'')
         +(c.lastText?'<div style="font-size:12px;color:var(--text3);font-style:italic;margin-top:2px;">“'+partnerEsc(String(c.lastText).slice(0,120))+'”</div>':'')
-      +'</div></div>';
+      +'</div>'
+      // Still in the auto-DM questions: stop them for this person (you're talking to them yourself).
+      +((c.status==='asked'||c.status==='replied') ? '<button class="soc-draft" style="flex-shrink:0;" onclick="socCtStop('+_socCt.list.indexOf(c)+',this)">Stop auto-DM</button>' : '')
+      +'</div>';
   }).join('');
 }
+async function socCtStop(i, btn){
+  var c=(_socCt.list||[])[i]; if(!c) return;
+  if(btn){ btn.disabled=true; btn.textContent='Stopping…'; }
+  try {
+    await _socialApi('/api/v1/social/contacts','POST',{ id:c.id||'', stop:true });
+    c.status='done'; if(typeof showToast==='function') showToast('Auto-DM stopped for '+(c.username||'them')+'. The conversation is yours.');
+    var el=document.getElementById('soc-ct-root'); if(el) el.innerHTML=_socCtHtml();
+  } catch(e){ if(btn){ btn.disabled=false; btn.textContent='Stop auto-DM'; } alert(e.message||'Could not stop it.'); }
+}
+window.socCtStop=socCtStop;
 window.socCtLoad=socCtLoad;
 window.socCmToggle=socCmToggle; window.socCmLoad=socCmLoad; window.socCmReply=socCmReply; window.socCmAct=socCmAct; window.socCmAi=socCmAi; window.socCmAiAll=socCmAiAll; window.socNeedsReply=socNeedsReply;
 function socInsAi(){
@@ -47255,7 +47270,7 @@ function socCompose(post, slotMs, seed){
     +   '<div class="soc-lab">Post to</div><div class="soc-pick" id="soc-pick"></div><div id="soc-web"></div>'
     +   '<textarea id="soc-cap" maxlength="2200" placeholder="What do you want to say?" oninput="socCapInput()"></textarea>'
     +   '<div class="soc-cnt" id="soc-cnt">0 / 2200</div>'
-    +   '<div class="soc-lab">Photos or video</div><div class="soc-media" id="soc-media"></div>'
+    +   '<div class="soc-lab">Photos or video <span style="font-weight:400;text-transform:none;letter-spacing:0;color:var(--text3);">· drag files here or tap +</span></div><div class="soc-media" id="soc-media"></div>'
     +   '<input type="file" id="soc-file" multiple accept="image/*,video/mp4,video/quicktime,.mp4,.mov" style="display:none;" onchange="socFilesPicked(this)"/>'
     +   '<div class="soc-hint" id="soc-hint"></div>'
     +   '<div id="soc-tt"></div><div id="soc-yt"></div><div id="soc-gb"></div><div id="soc-ad"></div>'
@@ -47270,6 +47285,16 @@ function socCompose(post, slotMs, seed){
     + '<div class="soc-mf"><div class="soc-say" id="soc-say"></div>'
     +   '<button class="soc-draft" id="soc-save" onclick="socSubmit(true)">Save draft</button>'
     +   '<button class="soc-new" id="soc-go" onclick="socSubmit(false)">Post now</button></div>';
+  // Drag photos or videos anywhere onto the new-post window instead of clicking to choose them.
+  var _socDz=0;
+  var _socHasFiles=function(e){ var t=e.dataTransfer&&e.dataTransfer.types; return !!t && Array.prototype.indexOf.call(t,'Files')!==-1; };
+  modal.ondragenter=function(e){ if(!_socHasFiles(e)) return; e.preventDefault(); _socDz++; modal.classList.add('soc-dropping'); };
+  modal.ondragover=function(e){ if(!_socHasFiles(e)) return; e.preventDefault(); e.dataTransfer.dropEffect='copy'; };
+  modal.ondragleave=function(e){ if(!_socHasFiles(e)) return; _socDz=Math.max(0,_socDz-1); if(!_socDz) modal.classList.remove('soc-dropping'); };
+  modal.ondrop=function(e){
+    if(!_socHasFiles(e)) return; e.preventDefault(); _socDz=0; modal.classList.remove('soc-dropping');
+    var files=Array.prototype.slice.call(e.dataTransfer.files||[]); if(files.length) _socAddFiles(files);
+  };
   document.getElementById('soc-cap').value=c.caption;
   document.getElementById('soc-at').value=_socLocalInput(c.at);
   box.classList.add('on');
