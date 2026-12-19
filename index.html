@@ -2771,6 +2771,22 @@ setTimeout(function(){
 .soc-add button{flex:1;min-width:120px;display:flex;align-items:center;justify-content:center;gap:6px;background:var(--surface);border:1px dashed var(--border2,var(--border));border-radius:10px;padding:9px 10px;font-size:12px;font-weight:600;color:var(--text2);cursor:pointer;font-family:inherit;}
 .soc-add button:hover{border-style:solid;color:var(--text);background:var(--surface2);}
 .soc-msg{font-size:11.5px;color:var(--text3);line-height:1.5;margin-top:8px;padding:0 2px;}
+.ns-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:12px;flex-wrap:wrap;}
+.ns-t{font-family:'Fraunces',serif;font-size:22px;font-weight:300;outline:none;border-radius:6px;padding:0 4px;margin-left:-4px;}
+.ns-t[contenteditable]:focus{background:var(--surface2);}
+.ns-sub{font-size:12px;color:var(--text3);}
+.ns-back{font-size:12.5px;color:var(--text2);text-decoration:none;}
+.ns-box{background:var(--surface);border:1px solid var(--border);border-radius:var(--r);padding:14px;margin-bottom:12px;}
+.ns-lbl{font-size:11.5px;font-weight:600;color:var(--text2);text-transform:uppercase;letter-spacing:.6px;margin-bottom:8px;}
+.ns-drop{display:block;border:1.5px dashed var(--green-md);background:var(--green-lt);border-radius:var(--r);padding:22px;text-align:center;color:var(--text2);font-size:13px;cursor:pointer;}
+.ns-drop.on{border-color:var(--green);}
+.ns-drop b{color:var(--green-dk);}
+.ns-card.on{outline:2px solid var(--green);}
+.ns-num{position:absolute;top:8px;right:8px;width:20px;height:20px;border-radius:50%;background:rgba(0,0,0,.55);color:#fff;font-size:11px;display:flex;align-items:center;justify-content:center;}
+.ns-mv{display:flex;gap:4px;margin-top:6px;}
+.ns-mv button{border:0.5px solid var(--border2);background:var(--surface);border-radius:6px;font-size:10px;padding:2px 7px;cursor:pointer;color:var(--text2);}
+.ns-tr{font-size:14px;line-height:1.8;color:var(--text2);max-height:260px;overflow:auto;}
+.ns-stat{margin-top:10px;font-size:12px;color:var(--green-dk);background:var(--green-lt);border-radius:8px;padding:6px 10px;display:inline-block;}
 .soc-tabs{display:flex;gap:4px;border-bottom:1px solid var(--border);margin-bottom:14px;}
 .soc-tab{background:none;border:none;border-bottom:2px solid transparent;padding:9px 14px;font-size:13px;font-weight:600;color:var(--text3);cursor:pointer;font-family:inherit;margin-bottom:-1px;}
 .soc-tab.on{color:var(--text);border-bottom-color:var(--green);}
@@ -44471,10 +44487,11 @@ function socDraw(){
     + '</div><div class="soc-add">'+addBtns+'</div><div class="soc-msg" id="soc-conn-msg"></div></div>';
 
   var mine = _soc.posts.filter(function(p){ return !_soc.filter || (p.channels||[]).some(function(c){ return c.id===_soc.filter; }); });
-  if(_soc.tab!=='planner' && _soc.tab!=='queue' && _soc.tab!=='sent' && _soc.tab!=='contacts') _soc.tab = _soc.tab==='drafts' ? 'queue' : 'sent';
+  if(_soc.tab==='studio' && !_nsOn()) _soc.tab='planner';
+  if(_soc.tab!=='planner' && _soc.tab!=='queue' && _soc.tab!=='sent' && _soc.tab!=='contacts' && _soc.tab!=='studio') _soc.tab = _soc.tab==='drafts' ? 'queue' : 'sent';
   var counts = { queue:0, sent:_socOpenTotal() };
   mine.forEach(function(p){ if(_socTabOf(p)==='queue') counts.queue++; });
-  var tabs = '<div class="soc-tabs">' + [['planner','Planner'],['queue','Queue'],['sent','Live'],['contacts','Contacts']].map(function(t){
+  var tabs = '<div class="soc-tabs">' + [['planner','Planner'],['queue','Queue'],['sent','Live'],['contacts','Contacts']].concat(_nsOn()?[['studio','🎬 Nest Studio']]:[]).map(function(t){
     var n=counts[t[0]];
     return '<button class="soc-tab'+(_soc.tab===t[0]?' on':'')+'" onclick="socTab(\''+t[0]+'\')"'+(t[0]==='sent'&&n?' title="Comments waiting on a reply"':'')+'>'+t[1]+(n?'<em'+(t[0]==='sent'?' style="background:#DC2626;color:#fff;"':'')+'>'+n+'</em>':'')+'</button>';
   }).join('') + '</div>';
@@ -44490,6 +44507,12 @@ function socDraw(){
     return;
   }
 
+  if(_soc.tab==='studio'){
+    if(_soc.timer){ clearInterval(_soc.timer); _soc.timer=null; }
+    root.innerHTML = '<div class="soc-shell">'+rail+'<div style="min-width:0;">'+tabs+'<div id="ns-root">'+_nsHtml()+'</div></div></div>';
+    if(_ns.open){ if(!_ns.pr) nsRefresh(); } else if(!_ns.list && !_ns.loading) nsLoad();
+    return;
+  }
   if(_soc.tab==='contacts'){
     root.innerHTML = '<div class="soc-shell">'+rail+'<div style="min-width:0;">'+tabs+'<div id="soc-ct-root">'+_socCtHtml()+'</div></div></div>';
     if(!_socCt.list && !_socCt.loading) socCtLoad();
@@ -47550,6 +47573,156 @@ function socInsAi(){
   aiOpenChat('Look at how my recent social posts did in NestTrack (use the get_social_insights tool). Tell me in a few lines what my best posts have in common, then suggest three new post ideas built on what works, and offer to turn my best one into an Instagram carousel.', { app: aiAppFor('social') });
 }
 window.socInsAi=socInsAi;
+// ===== Nest Studio (Phase 1: projects, uploads, transcription; Tom only while testing) =====
+var NS_URL = 'https://nesttrack-studio.tom-b52.workers.dev';
+var _ns = { list:null, loading:false, open:null, pr:null, usage:null, err:'', sel:'', words:{}, ups:{}, timer:null, drag:'' };
+function _nsOn(){ return !!(userProfile && userProfile.agentId==='tom' && !window._manageAsId); }
+async function _nsApi(path, method, body){
+  var tok = currentUser ? await currentUser.getIdToken() : '';
+  var opt = { method: method||'GET', headers: { 'Authorization': 'Bearer '+tok } };
+  if(body!==undefined){ opt.headers['Content-Type']='application/json'; opt.body=JSON.stringify(body); }
+  var r = await fetch(NS_URL+path, opt), j=null;
+  try { j = await r.json(); } catch(e){}
+  if(!j || j.ok===false){ var er=new Error((j&&j.error)||'Nest Studio did not answer. Try again in a minute.'); er.data=j; throw er; }
+  return j;
+}
+function _nsMin(s){ s=Math.round(s||0); return Math.floor(s/60)+':'+String(s%60).padStart(2,'0'); }
+function _nsRedraw(){ var el=document.getElementById('ns-root'); if(el) el.innerHTML=_nsHtml(); }
+function _nsHtml(){
+  if(_ns.err) return '<div class="soc-empty"><h3>Nest Studio</h3><p>'+partnerEsc(_ns.err)+'</p><button class="btn" onclick="_ns.err=\'\';_ns.list=null;nsLoad()">Try again</button></div>';
+  if(!_ns.open){
+    if(!_ns.list) return '<div class="soc-msg">Loading Nest Studio…</div>';
+    return '<div class="ns-head"><div><div class="ns-t">Nest Studio</div><div class="ns-sub">Upload your videos and photos. Testing on your account only.</div></div>'
+      + '<button class="btn btn-primary" onclick="nsNew()">+ New video</button></div>'
+      + (_ns.list.length ? '<div class="adx-grid">'+_ns.list.map(function(p){
+          return '<div class="adx-card" onclick="nsOpen(\''+p.id+'\')"><div class="adx-pic">'+(p.thumb?'<img src="'+p.thumb+'" style="width:100%;height:100%;object-fit:cover;">':'')+'<span class="adx-tag">'+p.count+' item'+(p.count===1?'':'s')+'</span></div>'
+            + '<div class="adx-body"><div class="adx-nm">'+partnerEsc(p.title)+'</div><div class="adx-sub">'+new Date(p.updatedAt).toLocaleDateString()+'</div></div></div>';
+        }).join('')+'</div>' : '<div class="soc-empty"><h3>No videos yet</h3><p>Start one and drop your clips and photos in.</p></div>');
+  }
+  var pr=_ns.pr; if(!pr) return '<div class="soc-msg">Opening…</div>';
+  var u=_ns.usage||{seconds:0,jobs:0,cost:0};
+  var items=pr.order.map(function(id){ return pr.media[id]; }).filter(Boolean);
+  var cards=items.map(function(m,i){
+    var up=_ns.ups[m.id], st=m.status;
+    var tag = m.kind==='photo' ? '🖼 Photo' : ('▶ '+(m.duration?_nsMin(m.duration):'video'));
+    var line = up ? 'Uploading '+up.pct+'%' : (st==='uploading'?'Upload stopped — remove and add again':(st==='queued'?'Waiting to transcribe':(st==='transcribing'?'Transcribing…':(st==='error'?'⚠ '+partnerEsc(m.error||'Failed'):(m.kind==='photo'?'Photo · '+(m.photoSecs||3)+' sec':(m.words||0)+' words')))));
+    return '<div class="adx-card ns-card'+(_ns.sel===m.id?' on':'')+'" draggable="true" data-id="'+m.id+'" ondragstart="nsDragStart(event)" ondragover="event.preventDefault()" ondrop="nsDrop(event)" onclick="nsSel(\''+m.id+'\')">'
+      + '<div class="adx-pic">'+(m.thumb?'<img src="'+m.thumb+'" style="width:100%;height:100%;object-fit:cover;">':'')+'<span class="adx-tag">'+tag+'</span><span class="ns-num">'+(i+1)+'</span></div>'
+      + '<div class="adx-body"><div class="adx-nm">'+partnerEsc(m.name||'Untitled')+'</div><div class="adx-sub"'+(st==='error'?' style="color:#B91C1C;"':'')+'>'+line+'</div>'
+      + '<div class="ns-mv"><button title="Move earlier" onclick="event.stopPropagation();nsMove(\''+m.id+'\',-1)">◀</button><button title="Move later" onclick="event.stopPropagation();nsMove(\''+m.id+'\',1)">▶</button><button title="Remove" onclick="event.stopPropagation();nsRemove(\''+m.id+'\')">✕</button></div></div></div>';
+  }).join('');
+  var sel=pr.media[_ns.sel], tr='';
+  if(sel && sel.kind==='video'){
+    var w=_ns.words[sel.id];
+    tr = '<div class="ns-box"><div class="ns-lbl">Transcript · '+partnerEsc(sel.name||'')+'</div>'
+      + (sel.status!=='ready' ? '<div class="adx-sub">'+(sel.status==='error'?'Transcription failed.':'Shows here once it has transcribed.')+'</div>'
+        : (w ? '<div class="ns-tr">'+w.map(function(x){ return '<span title="'+x[1]+'s">'+partnerEsc(x[0])+'</span>'; }).join(' ')+'</div>' : '<div class="adx-sub">Loading…</div>'))
+      + (sel.stats ? '<div class="ns-stat">'+_nsMin(sel.duration)+' of footage · transcribed in '+_nsMin(sel.stats.wall)+' · '+Math.round(sel.stats.cpu)+' CPU-sec · about '+(sel.stats.cost*100).toFixed(2)+'¢</div>' : '')
+      + '</div>';
+  }
+  return '<div class="ns-head"><div><a href="#" class="ns-back" onclick="nsClose();return false">← All videos</a>'
+    + '<div class="ns-t" contenteditable="true" onblur="nsRename(this.textContent)">'+partnerEsc(pr.title)+'</div></div>'
+    + '<div class="ns-sub" style="text-align:right;">This month: '+_nsMin(u.seconds)+' of footage · '+u.jobs+' job'+(u.jobs===1?'':'s')+' · about '+((u.cost||0)*100).toFixed(2)+'¢<br><a href="#" onclick="nsDelete();return false" style="color:var(--text3);">Delete this video</a></div></div>'
+    + '<div class="ns-box"><div class="ns-lbl">Add your videos and photos</div>'
+    + '<label class="ns-drop" ondragover="event.preventDefault();this.classList.add(\'on\')" ondragleave="this.classList.remove(\'on\')" ondrop="nsFileDrop(event)">'
+    + '<input type="file" multiple accept="video/*,image/*" style="display:none;" onchange="nsFiles(this.files);this.value=\'\'">'
+    + '<b>Drop videos or photos here</b> or tap to choose · drag the cards to set the order</label>'
+    + (cards ? '<div class="adx-grid" style="margin-top:12px;">'+cards+'</div>' : '') + '</div>' + tr;
+}
+async function nsLoad(){
+  if(_ns.loading) return; _ns.loading=true;
+  try { var j=await _nsApi('/v1/projects'); _ns.list=j.projects||[]; _ns.err=''; }
+  catch(e){ _ns.err=e.message; }
+  _ns.loading=false; _nsRedraw();
+}
+async function nsNew(){
+  try { var j=await _nsApi('/v1/projects','POST',{ title:'New video' }); _ns.list=null; nsOpen(j.project.id); }
+  catch(e){ _socToast(e.message); }
+}
+async function nsOpen(id){ _ns.open=id; _ns.pr=null; _ns.sel=''; _nsRedraw(); await nsRefresh(); }
+function nsClose(){ _ns.open=null; _ns.pr=null; if(_ns.timer){ clearTimeout(_ns.timer); _ns.timer=null; } nsLoad(); }
+async function nsRefresh(){
+  if(!_ns.open) return;
+  if(_ns.timer){ clearTimeout(_ns.timer); _ns.timer=null; }
+  try { var j=await _nsApi('/v1/projects/'+_ns.open); _ns.pr=j.project; _ns.usage=j.usage; }
+  catch(e){ _socToast(e.message); }
+  var pr=_ns.pr; if(!pr) return;
+  if(!_ns.sel || !pr.media[_ns.sel]){ var fv=pr.order.map(function(i){ return pr.media[i]; }).filter(function(m){ return m && m.kind==='video'; })[0]; _ns.sel=fv?fv.id:''; }
+  var s=pr.media[_ns.sel];
+  if(s && s.status==='ready' && !_ns.words[s.id]){ try { var t=await _nsApi('/v1/projects/'+pr.id+'/media/'+s.id+'/transcript'); _ns.words[s.id]=t.words||[]; } catch(e){} }
+  var a=document.activeElement; if(!(a && a.classList && a.classList.contains('ns-t'))) _nsRedraw();
+  var busy=pr.order.some(function(i){ var m=pr.media[i]; return m && (m.status==='queued'||m.status==='transcribing'); });
+  if(busy && _ns.open) _ns.timer=setTimeout(nsRefresh, 4000);
+}
+function nsSel(id){ _ns.sel=id; nsRefresh(); }
+async function nsRename(t){ t=String(t||'').trim(); if(!_ns.pr || !t || t===_ns.pr.title) return; try { var j=await _nsApi('/v1/projects/'+_ns.pr.id,'POST',{ title:t }); _ns.pr=j.project; } catch(e){ _socToast(e.message); } }
+async function nsDelete(){
+  if(!_ns.pr || !confirm('Delete "'+_ns.pr.title+'" and its uploads?')) return;
+  try { await _nsApi('/v1/projects/'+_ns.pr.id,'DELETE',{}); nsClose(); } catch(e){ _socToast(e.message); }
+}
+async function nsRemove(mid){
+  try { var j=await _nsApi('/v1/projects/'+_ns.pr.id+'/media/'+mid,'DELETE',{}); _ns.pr=j.project; if(_ns.sel===mid) _ns.sel=''; nsRefresh(); } catch(e){ _socToast(e.message); }
+}
+async function _nsSaveOrder(order){ _ns.pr.order=order; _nsRedraw(); try { await _nsApi('/v1/projects/'+_ns.pr.id+'/order','POST',{ order:order }); } catch(e){ _socToast(e.message); } }
+function nsMove(mid, d){ var o=_ns.pr.order.slice(), i=o.indexOf(mid), j=i+d; if(i<0||j<0||j>=o.length) return; o.splice(i,1); o.splice(j,0,mid); _nsSaveOrder(o); }
+function nsDragStart(e){ _ns.drag=e.currentTarget.getAttribute('data-id'); try { e.dataTransfer.setData('text/plain', _ns.drag); } catch(x){} }
+function nsDrop(e){
+  e.preventDefault(); e.stopPropagation();
+  var to=e.currentTarget.getAttribute('data-id'), from=_ns.drag; _ns.drag='';
+  if(!from || from===to) return;
+  var o=_ns.pr.order.slice(); o.splice(o.indexOf(from),1); o.splice(o.indexOf(to),0,from); _nsSaveOrder(o);
+}
+function nsFileDrop(e){ e.preventDefault(); e.currentTarget.classList.remove('on'); if(e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) nsFiles(e.dataTransfer.files); }
+// Small picture and length, made on the phone or computer before upload.
+function _nsPrep(file){
+  return new Promise(function(res){
+    var isV=/^video\//.test(file.type), url=URL.createObjectURL(file), done=false;
+    function fin(thumb, dur){ if(done) return; done=true; URL.revokeObjectURL(url); res({ thumb:thumb||'', duration:dur||0 }); }
+    function grab(el, w, h){ try { var c=document.createElement('canvas'), s=Math.min(1, 320/Math.max(w,h)); c.width=Math.round(w*s); c.height=Math.round(h*s); c.getContext('2d').drawImage(el,0,0,c.width,c.height); return c.toDataURL('image/jpeg',0.7); } catch(e){ return ''; } }
+    setTimeout(function(){ fin('',0); }, 15000);
+    if(isV){
+      var v=document.createElement('video'); v.muted=true; v.playsInline=true; v.preload='metadata'; v.src=url;
+      v.onloadedmetadata=function(){ var d=v.duration; v.currentTime=Math.min(1, (d||2)/2); v.onseeked=function(){ fin(grab(v, v.videoWidth, v.videoHeight), d); }; };
+      v.onerror=function(){ fin('',0); };
+    } else { var im=new Image(); im.onload=function(){ fin(grab(im, im.naturalWidth, im.naturalHeight), 0); }; im.onerror=function(){ fin('',0); }; im.src=url; }
+  });
+}
+async function nsFiles(list){
+  var files=Array.prototype.slice.call(list||[]).filter(function(f){ return /^(video|image)\//.test(f.type); });
+  if(!files.length){ _socToast('Choose videos or photos.'); return; }
+  for(var i=0;i<files.length;i++) await _nsUpload(files[i]);
+}
+async function _nsUpload(file){
+  var pr=_ns.pr; if(!pr) return;
+  var prep=await _nsPrep(file), j;
+  try { j=await _nsApi('/v1/projects/'+pr.id+'/media','POST',{ name:file.name, type:file.type, size:file.size, kind:/^image\//.test(file.type)?'photo':'video', thumb:prep.thumb, duration:prep.duration }); }
+  catch(e){ _socToast(e.message); return; }
+  var mid=j.media.id, size=j.partSize||10485760, n=Math.max(1, Math.ceil(file.size/size)), parts=[], sent=0, next=1;
+  _ns.ups[mid]={ pct:0 }; await nsRefresh();
+  var tok=await currentUser.getIdToken();
+  async function worker(){
+    while(next<=n){
+      var k=next++, blob=file.slice((k-1)*size, Math.min(file.size, k*size)), tries=0, r=null;
+      while(tries<3){
+        try {
+          r=await fetch(NS_URL+'/v1/projects/'+pr.id+'/media/'+mid+'/part?n='+k+'&uploadId='+encodeURIComponent(j.uploadId), { method:'PUT', headers:{ 'Authorization':'Bearer '+tok }, body:blob });
+          var jj=await r.json(); if(jj && jj.ok){ parts.push(jj.part); break; }
+        } catch(e){}
+        tries++; if(tries>=3) throw new Error('Upload stopped on part '+k+'. Check your connection and add it again.');
+      }
+      sent+=blob.size; _ns.ups[mid].pct=Math.round(sent/file.size*100);
+      var el=document.querySelector('.ns-card[data-id="'+mid+'"] .adx-sub'); if(el) el.textContent='Uploading '+_ns.ups[mid].pct+'%';
+    }
+  }
+  try {
+    await Promise.all([worker(), worker(), worker()]);
+    parts.sort(function(a,b){ return a.partNumber-b.partNumber; });
+    await _nsApi('/v1/projects/'+pr.id+'/media/'+mid+'/complete','POST',{ uploadId:j.uploadId, parts:parts });
+  } catch(e){ _socToast(e.message); }
+  delete _ns.ups[mid];
+  await nsRefresh();
+}
+
 function socTab(t){ _soc.tab=t; socDraw(); }
 function socFilter(id){ _soc.filter=id; socDraw(); }
 window.socTab=socTab; window.socFilter=socFilter;
