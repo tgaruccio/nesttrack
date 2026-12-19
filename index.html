@@ -29635,7 +29635,6 @@ async function sgGoUnderContract(docId, dealId){
   try { await fb.updateDoc(fb.doc(fb.db,'offer_listings',o.listingId,'offers',o.offerId), { status:'Accepted' }); } catch(e){ console.log('accept offer:', e.message); }
   try { await _sgApi('save', { id:docId, offerDone:true, by:_sgMe() }); d.offerDone=true; _sgDrawList(dealId); } catch(_){}
   await acceptOfferStartTransaction(o.listingId, o.offerId);
-  _sgFillPartiesFromSigned(docId, dealId);
 }
 window.sgGoUnderContract = sgGoUnderContract;
 async function _sgFillPartiesFromSigned(docId, dealId){
@@ -38486,17 +38485,25 @@ window.toggleDealPartyShow = toggleDealPartyShow;
 // even if it can't be read), then read. What was read is shown for checking; nothing goes on the
 // deal until the agent presses Save.
 function _dealContractBox(deal) {
-  var read = !!deal.contractRead;
-  var inp = '<input type="file" accept="application/pdf,.pdf" id="dc-file-'+deal.id+'" onchange="dealContractPick(\''+deal.id+'\',this)" style="display:none;"/>';
-  if (read) return '<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;font-size:11.5px;color:var(--text3);">Contract read and saved to the Documents tab.'
-    + '<label style="color:var(--green-dk);font-weight:600;cursor:pointer;">Read an updated contract'+inp+'</label></div>'
-    + '<div id="dc-status-'+deal.id+'" style="font-size:11.5px;color:var(--text3);margin:-4px 0 8px;"></div>';
-  return '<label style="display:block;border:1.5px dashed var(--green-md,#86C5AE);background:var(--green-lt);border-radius:var(--r);padding:12px 14px;margin-bottom:10px;cursor:pointer;">'
-    + '<div style="font-size:13px;font-weight:700;color:var(--green-dk);">Start with the signed contract</div>'
-    + '<div style="font-size:11.5px;color:var(--text2);margin-top:3px;line-height:1.45;">Choose the purchase agreement PDF. It’s saved to the Documents tab, then read for the parties and dates. You check everything before it’s filled in.</div>'
-    + inp + '</label>'
-    + '<div id="dc-status-'+deal.id+'" style="font-size:11.5px;color:var(--text3);margin:-4px 0 8px;"></div>';
+  return '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;border:1.5px dashed var(--green-md);background:var(--green-lt);border-radius:var(--r);padding:10px 14px;margin-bottom:10px;">'
+    + '<div style="flex:1;min-width:200px;"><div style="font-size:13px;font-weight:700;color:var(--green-dk);">Fill from the signed contract</div>'
+    + '<div style="font-size:11.5px;color:var(--text2);margin-top:3px;line-height:1.45;">Your AI reads the purchase agreement and fills in anyone missing here, plus the contract dates. It shows you what it found before it saves.</div></div>'
+    + '<button class="btn btn-sm" onclick="dealContractAI(\''+deal.id+'\')" data-ai="\u2728 Fill with {AI}" style="background:#D97757;color:#fff;border-color:#D97757;flex-shrink:0;">\u2728 Fill with AI</button></div>';
 }
+function dealContractAI(dealId){
+  var deal=(_deals||[]).find(function(d){ return d.id===dealId; }); if (!deal) return;
+  var side=(typeof _ptClientSide==='function' ? _ptClientSide(deal) : '') || '';
+  var have=(deal.parties||[]).map(function(p){ return '- '+(p.role||'')+': '+(p.name||'')+(p.email?' ('+p.email+')':''); }).join('\n');
+  var msg='I\u2019m attaching the signed purchase agreement for my deal at '+(deal.address||'this property')+(deal.clientName?' (my client: '+deal.clientName+(side?', the '+side.toLowerCase():'')+')':'')+'. NestTrack deal id: '+dealId+'.\n\n'
+    + 'Read it and fill in my NestTrack deal:\n'
+    + '1. Parties not already on the deal, using update_deal_parties: the other side\u2019s agent with their contact info, the other side\u2019s names, the title company and the lender, with any contact info the contract shows.\n'
+    + '2. The contract dates, using update_deal: acceptance (contract) date, inspection deadline, financing or appraisal deadline, and closing date.\n\n'
+    + 'Already on the deal:\n'+(have||'- (nobody yet)')+'\n\n'
+    + 'Show me what you found before you save anything, and don\u2019t change anything already filled in unless I say so. If I haven\u2019t attached the contract yet, ask me to attach it.';
+  aiOpenChat(msg, { app: aiAppFor('deals') });
+  try { if (typeof showToast==='function') showToast('Attach the signed contract in your AI and send.'); } catch(e){}
+}
+window.dealContractAI=dealContractAI;
 async function dealContractPick(dealId, elArg) {
   var deal = (_deals||[]).find(function(d){ return d.id===dealId; });
   var el = elArg || document.getElementById('dc-file-'+dealId);
