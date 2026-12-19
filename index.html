@@ -2149,6 +2149,7 @@ setTimeout(function(){
 <div class="page" id="page-doc-templates">
   <div style="max-width:1100px;width:100%;margin:0 auto;">
     <div class="ns-head"></div>
+    <div style="display:flex;justify-content:flex-end;margin:0 0 10px;"><button class="btn btn-sm" onclick="dtShareHub()" style="background:var(--surface);border:1px solid var(--border);color:var(--text);">&#8599; Share with an agent</button></div>
     <!-- Packages, folders and templates: three sections you can fold up. -->
     <div class="dts" data-sec="pk">
       <div class="dts-h"><button class="dts-t" onclick="dtSec('pk')"><span class="dts-c">▾</span> Packages <span class="dts-n" id="dts-n-pk"></span></button>
@@ -6971,7 +6972,9 @@ function dtShareMany(ids){
     if (!em) { err.textContent='Type their email.'; return; }
     b.disabled=true; var name='';
     try {
-      for (var i=0;i<list.length;i++){ b.textContent=(i+1)+' of '+list.length+'\u2026'; var j=await dtShareOp({ op:'share', kind:'tpl', id:list[i].id, email:em }); if (j&&j.to) name=j.to.name; }
+      var _to=null;
+      for (var i=0;i<list.length;i++){ b.textContent=(i+1)+' of '+list.length+'\u2026'; var j=await dtShareOp({ op:'share', kind:'tpl', id:list[i].id, email:em }); if (j&&j.to) { name=j.to.name; _to=j.to; } }
+      if (_to) _dtShareNotice(_to, list.length+' templates');
       m.remove(); _dtSel={}; if (typeof showToast==='function') showToast(list.length+' templates shared with '+(name||em)); dtLoadLibrary();
     } catch(e){ err.textContent=e.message; b.disabled=false; b.textContent='Share'; }
   };
@@ -7050,6 +7053,7 @@ function dtShareModal(kind, id){
   var run=async function(op, btn){
     var old=btn.textContent; btn.disabled=true; btn.textContent=op.op==='share'?'Sharing\u2026':'Removing\u2026';
     try { var j=await dtShareOp(Object.assign({ kind:kind, id:id, name:fname }, op));
+      if (op.op==='share' && j && j.to) _dtShareNotice(j.to, (kind==='folder'?'the folder \u201c':kind==='pkg'?'the package \u201c':'the template \u201c')+name+'\u201d');
       if (typeof showToast==='function') showToast(op.op==='share' ? 'Shared with '+((j&&j.to&&j.to.name)||op.email) : 'Removed');
       m.remove(); await dtLoadLibrary(); dtShareModal(kind, id);
     } catch(e){ document.getElementById('dts-err').textContent=e.message; btn.disabled=false; btn.textContent=old; }
@@ -7058,6 +7062,102 @@ function dtShareModal(kind, id){
   document.getElementById('dts-email').onkeydown=function(e){ if (e.key==='Enter') document.getElementById('dts-go').click(); };
   m.querySelectorAll('.dts-rm').forEach(function(b){ b.onclick=function(){ run({ op:'unshare', team:b.dataset.team }, b); }; });
 }
+// ── One notice per share: a push and a short email, so they know to look. Shares to the same person
+// a few minutes apart don't send a second notice. Later edits update quietly.
+async function _dtShareNotice(to, what){
+  if (!to || !to.email) return;
+  var key='nt_shnote_'+String(to.email).toLowerCase();
+  try { var last=Number(localStorage.getItem(key)||0); if (Date.now()-last < 5*60*1000) return; localStorage.setItem(key, String(Date.now())); } catch(e){}
+  var me=((userProfile&&userProfile.firstName)||'')+' '+((userProfile&&userProfile.lastName)||''); me=me.trim()||(userProfile&&userProfile.name)||'An agent';
+  var line=me+' shared '+what+' with you. It\u2019s in NestSign \u2192 Templates.';
+  try { if (typeof sendPushToAgentByShortId==='function') sendPushToAgentByShortId(to.agent||to.team, 'Templates shared with you', line, 'nestsign'); } catch(e){}
+  try {
+    var subj=me+' shared templates with you';
+    var body='<p style="font-size:16px;font-weight:300;margin:0 0 10px;">Hi '+partnerEsc(String(to.name||'').split(' ')[0]||'there')+',</p>'
+      + '<p style="font-size:15px;line-height:1.6;margin:0 0 12px;">'+partnerEsc(line)+'</p>'
+      + '<p style="font-size:15px;line-height:1.6;margin:0 0 12px;">They update automatically when '+partnerEsc(me.split(' ')[0])+' makes a change. To change one yourself, tap \u201cMake a copy\u201d on it.</p>'
+      + '<p style="margin:16px 0;"><a href="https://app.nesttrack.io/" style="background:#3E8A71;color:#fff;text-decoration:none;padding:10px 18px;border-radius:8px;font-weight:600;font-size:14px;">Open NestTrack</a></p>';
+    fetch(PROXY_URL, { method:'POST', headers:{'Content-Type':'application/json','X-Action':'email'}, body: JSON.stringify({ to: to.email, subject: subj, html: nsEmailWrap(me, subj, body, userProfile), from: agentFromField(), reply_to: agentReplyTo() }) }).catch(function(){});
+  } catch(e){}
+}
+// ── Share with an agent: pick a person once, tick what they get, one tap. Also shows who has what.
+function _dtMine(){
+  var all=window._dtTemplates||[], own=all.filter(function(t){ return !t.shared && !t._team; });
+  var folders=_dtFolders().filter(function(f){ return f.mine; }).map(function(f){ return { id:f.id, name:f.name, n:own.filter(function(t){ return _dtIn(t, f.id); }).length }; }).filter(function(f){ return f.n; });
+  var myF={}; folders.forEach(function(f){ myF[f.id]=1; });
+  var pkgs=(window._dtPackages||[]).filter(function(p){ return !p.shared && !p._team; });
+  var loose=own.filter(function(t){ return !_dtFoldersOf(t).some(function(fid){ return myF[fid]; }); });
+  return { own:own, folders:folders, pkgs:pkgs, loose:loose };
+}
+function _dtPeople(){
+  var m=_dtMine(), ppl={};
+  var add=function(e){ if (!e || !e.team) return null; var k=e.team; if (!ppl[k]) ppl[k]={ team:k, name:e.name||e.email||'Agent', email:e.email||'', folders:{}, pkgs:{}, tpls:{} }; return ppl[k]; };
+  m.own.forEach(function(t){ (t.sharedWith||[]).forEach(function(e){ var v=e.via||[]; if (!v.length) return; var p=add(e); if (!p) return;
+    v.forEach(function(x){ if (x==='tpl') p.tpls[t.id]=t.name||'Untitled'; else if (x.indexOf('folder:')===0) p.folders[x.slice(7)]=1; }); }); });
+  m.pkgs.forEach(function(pk){ (pk.sharedWith||[]).forEach(function(e){ var p=add(e); if (p) p.pkgs[pk.id]=pk.name||'Package'; }); });
+  return Object.keys(ppl).map(function(k){ return ppl[k]; });
+}
+function dtShareHub(){
+  try { _sgCloseMenu(); } catch(e){}
+  var m=_dtMine(), ppl=_dtPeople(), fn={}; _dtFolders().forEach(function(f){ fn[f.id]=f.name; });
+  var hd=function(t){ return '<div style="font-size:11px;font-weight:700;text-transform:uppercase;color:var(--text3);margin:10px 0 2px;">'+t+'</div>'; };
+  var row=function(kind, id, label, sub){ return '<label style="display:flex;align-items:center;gap:10px;padding:7px 2px;border-bottom:1px solid var(--border);cursor:pointer;font-size:13px;"><input type="checkbox" class="dth-ck" data-kind="'+kind+'" data-id="'+escapeHtml(id)+'" data-name="'+escapeHtml(label)+'" style="width:16px;height:16px;margin:0;"><span style="flex:1;min-width:0;">'+escapeHtml(label)+'</span><span style="font-size:11px;color:var(--text3);">'+sub+'</span></label>'; };
+  var list='';
+  if (m.folders.length) list+=hd('Folders')+m.folders.map(function(f){ return row('folder', f.id, f.name, f.n+' template'+(f.n===1?'':'s')); }).join('');
+  if (m.pkgs.length) list+=hd('Packages')+m.pkgs.map(function(p){ var n=(p.templateIds||[]).length; return row('pkg', p.id, p.name||'Package', n+' form'+(n===1?'':'s')); }).join('');
+  if (m.loose.length) list+=hd('Not in a folder')+row('loose', 'loose', 'Templates not in a folder', m.loose.length+' template'+(m.loose.length===1?'':'s'));
+  var people=ppl.map(function(p){
+    var bits=[]; Object.keys(p.folders).forEach(function(f){ bits.push('\ud83d\udcc1 '+(fn[f]||'Folder')); }); Object.keys(p.pkgs).forEach(function(k){ bits.push('\ud83d\udce6 '+p.pkgs[k]); });
+    var nt=Object.keys(p.tpls).length; if (nt) bits.push(nt+' template'+(nt===1?'':'s'));
+    return '<div style="display:flex;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--border);"><div style="flex:1;min-width:0;font-size:13px;"><b>'+escapeHtml(p.name)+'</b><div style="font-size:11px;color:var(--text3);">'+escapeHtml(p.email)+(bits.length?' \u00b7 '+escapeHtml(bits.join(', ')):'')+'</div></div>'
+      + '<button class="btn btn-sm dth-pick" data-email="'+escapeHtml(p.email)+'" style="background:var(--surface2);">Share more</button><button class="btn btn-sm dth-rm" data-team="'+escapeHtml(p.team)+'" style="background:#FEF2F2;color:#B91C1C;">Remove all</button></div>'; }).join('');
+  var md=_sgModal('dt-sharehub', '\u2197 Share with an agent',
+    '<div style="font-size:12px;color:var(--text3);margin-bottom:10px;">For an agent on another team (your own team already sees your templates). What you share goes into their library and updates automatically when you change it. They get one notice.</div>'
+    + '<input id="dth-email" type="email" placeholder="Their NestTrack email" list="dth-ppl" style="width:100%;box-sizing:border-box;padding:9px 11px;border:1px solid var(--border);border-radius:8px;font-size:14px;">'
+    + '<datalist id="dth-ppl">'+ppl.map(function(p){ return '<option value="'+escapeHtml(p.email)+'">'+escapeHtml(p.name)+'</option>'; }).join('')+'</datalist>'
+    + (list ? '<label style="display:flex;align-items:center;gap:10px;padding:10px 2px 6px;font-size:13px;font-weight:700;cursor:pointer;"><input type="checkbox" id="dth-all" style="width:16px;height:16px;margin:0;"> Everything</label>'+list
+            : '<div style="font-size:12.5px;color:var(--text3);padding:10px 0;">You don\u2019t have any templates of your own to share yet.</div>')
+    + '<div id="dth-err" style="color:#DC2626;font-size:12px;margin-top:8px;"></div>'
+    + '<button class="btn btn-g" id="dth-go" style="width:100%;margin-top:10px;"'+(list?'':' disabled')+'>Share</button>'
+    + (people ? hd('Who I share with')+people : ''));
+  var cks=function(){ return Array.prototype.slice.call(md.querySelectorAll('.dth-ck')); };
+  var all=document.getElementById('dth-all'); if (all) all.onchange=function(){ var on=this.checked; cks().forEach(function(c){ c.checked=on; }); };
+  cks().forEach(function(c){ c.onchange=function(){ if (all) all.checked=cks().every(function(x){ return x.checked; }); }; });
+  md.querySelectorAll('.dth-pick').forEach(function(b){ b.onclick=function(){ var e=document.getElementById('dth-email'); e.value=b.dataset.email; e.focus(); e.scrollIntoView({block:'center'}); }; });
+  md.querySelectorAll('.dth-rm').forEach(function(b){ b.onclick=async function(){
+    var p=ppl.find(function(x){ return x.team===b.dataset.team; }); if (!p) return;
+    if (!confirm('Stop sharing everything with '+p.name+'? It comes out of their library. Copies they made stay theirs.')) return;
+    b.disabled=true; b.textContent='Removing\u2026';
+    try {
+      for (var f in p.folders) await dtShareOp({ op:'unshare', kind:'folder', id:f, team:p.team, name:fn[f]||'' });
+      for (var k in p.pkgs) await dtShareOp({ op:'unshare', kind:'pkg', id:k, team:p.team });
+      for (var t in p.tpls) await dtShareOp({ op:'unshare', kind:'tpl', id:t, team:p.team });
+      md.remove(); await dtLoadLibrary(); dtShareHub(); if (typeof showToast==='function') showToast('Stopped sharing with '+p.name);
+    } catch(e){ document.getElementById('dth-err').textContent=e.message; b.disabled=false; b.textContent='Remove all'; }
+  }; });
+  var go=document.getElementById('dth-go'); if (!go) return;
+  go.onclick=async function(){
+    var em=document.getElementById('dth-email').value.trim(), err=document.getElementById('dth-err'), b=this;
+    var picked=cks().filter(function(c){ return c.checked; });
+    if (!em) { err.textContent='Type their NestTrack email.'; return; }
+    if (!picked.length) { err.textContent='Tick what to share, or Everything.'; return; }
+    var jobs=[], nF=0, nP=0, nT=0;
+    picked.forEach(function(c){
+      if (c.dataset.kind==='folder') { jobs.push({ op:'share', kind:'folder', id:c.dataset.id, name:c.dataset.name, email:em }); nF++; }
+      else if (c.dataset.kind==='pkg') { jobs.push({ op:'share', kind:'pkg', id:c.dataset.id, email:em }); nP++; }
+      else m.loose.forEach(function(t){ jobs.push({ op:'share', kind:'tpl', id:t.id, email:em }); nT++; });
+    });
+    b.disabled=true; err.textContent=''; var to=null;
+    try {
+      for (var i=0;i<jobs.length;i++){ b.textContent='Sharing '+(i+1)+' of '+jobs.length+'\u2026'; var j=await dtShareOp(jobs[i]); if (j&&j.to) to=j.to; }
+      var parts=[]; if (nF) parts.push(nF+' folder'+(nF===1?'':'s')); if (nP) parts.push(nP+' package'+(nP===1?'':'s')); if (nT) parts.push(nT+' template'+(nT===1?'':'s'));
+      var what=parts.length>2 ? parts.slice(0,-1).join(', ')+' and '+parts[parts.length-1] : parts.join(' and ');
+      if (to) _dtShareNotice(to, what);
+      md.remove(); await dtLoadLibrary(); if (typeof showToast==='function') showToast('Shared with '+((to&&to.name)||em));
+    } catch(e){ err.textContent=e.message; b.disabled=false; b.textContent='Share'; }
+  };
+}
+window.dtShareHub=dtShareHub;
 window.dtSec=dtSec; window.dtOpenFolder=dtOpenFolder; window.dtTplMenu=dtTplMenu; window.dtFolderMenu=dtFolderMenu; window.dtFolderNew=dtFolderNew; window.dtFolderRename=dtFolderRename;
 window.dtFolderDelete=dtFolderDelete; window.dtMoveFolderModal=dtMoveFolderModal; window.dtAddToPkgModal=dtAddToPkgModal; window.dtOwnCopy=dtOwnCopy; window.dtShareModal=dtShareModal; window.dtShareOp=dtShareOp;
 
@@ -40787,12 +40887,13 @@ function nsStartDoc(){
     var b=document.getElementById('nssd-b'); if (!b) return;
     if (st.step===1) {
       var q=st.q.toLowerCase(), list=openDeals().filter(function(d){ return !q || (_nsFolderName(d)+' '+(d.clientName||'')+' '+(d.address||'')).toLowerCase().indexOf(q)!==-1; }).slice(0, q?8:5);
-      b.innerHTML='<div class="flabel">Add to a deal</div>'
+      // One-off and new deal first; adding to an existing deal is usually done from the deal itself.
+      b.innerHTML='<div style="display:flex;flex-direction:column;gap:8px;margin-bottom:14px;padding-bottom:12px;border-bottom:1px solid var(--border);">'
+        + '<button class="btn btn-g" id="nssd-one">No deal (one-off)</button>'
+        + '<button class="btn" id="nssd-new">+ Create a new deal</button></div>'
+        + '<div class="flabel">Or add to a deal</div>'
         + '<input id="nssd-q" placeholder="Search your deals" value="'+partnerEsc(st.q)+'" style="width:100%;box-sizing:border-box;padding:9px 10px;border:1px solid var(--border);border-radius:8px;font-size:14px;"/>'
-        + (list.length ? list.map(row).join('') : '<div style="font-size:12.5px;color:var(--text3);margin-top:8px;">No deals match.</div>')
-        + '<div style="display:flex;flex-direction:column;gap:8px;margin-top:14px;padding-top:12px;border-top:1px solid var(--border);">'
-        + '<button class="btn btn-g" id="nssd-new">+ Create a new deal</button>'
-        + '<button class="btn" id="nssd-one">No deal (one-off)</button></div>';
+        + (list.length ? list.map(row).join('') : '<div style="font-size:12.5px;color:var(--text3);margin-top:8px;">No deals match.</div>');
       var qi=document.getElementById('nssd-q'); qi.oninput=function(){ st.q=qi.value; draw(); var n=document.getElementById('nssd-q'); n.focus(); n.setSelectionRange(n.value.length,n.value.length); };
       b.querySelectorAll('.ns-opt[data-d]').forEach(function(el){ el.onclick=function(){ st.dealId=el.dataset.d; st.step=2; draw(); }; });
       document.getElementById('nssd-new').onclick=function(){ document.getElementById('ns-sd').remove(); nsNewFolder(function(d){ nsStartDocFor(d.id); }); };
