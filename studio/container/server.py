@@ -153,6 +153,9 @@ def _drop(jid):
     if j and j.get("file"):
         try: os.remove(j["file"])
         except OSError: pass
+    if j and j.get("dir"):
+        import shutil
+        shutil.rmtree(j["dir"], ignore_errors=True)
 
 
 async def _run(jid, fn, *args):
@@ -194,6 +197,168 @@ async def handle_job_transcribe(req):
     jid = _new_job("transcribe")
     asyncio.get_running_loop().create_task(_run(jid, _do_transcribe, path, mid))
     return web.json_response({"ok": True, "job": jid})
+
+
+# ---- The full editor (same engine as Tom's Claude editor: engine/compiler.js + engine/render.js) ----
+ENGINE_DIR = os.environ.get("ENGINE_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "engine"))
+WORK = os.environ.get("WORK_DIR", os.path.join(os.path.dirname(MEDIA), "edits"))
+
+
+def _display_size(path):
+    out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_streams", "-of", "json", path],
+                         capture_output=True, text=True).stdout
+    try:
+        st = (json.loads(out).get("streams") or [{}])[0]
+    except ValueError:
+        return 0, 0
+    w, h, rot = int(st.get("width") or 0), int(st.get("height") or 0), 0
+    for sd in st.get("side_data_list") or []:
+        if "rotation" in sd:
+            rot = int(sd.get("rotation") or 0)
+    rot = rot or int((st.get("tags") or {}).get("rotate", 0) or 0)
+    return (h, w) if abs(rot) == 90 else (w, h)
+
+
+def _photo_jpg(mid):
+    """Photos go to the editor as a plain JPEG (it reads .jpg by name; also turns PNG/WebP into JPEG)."""
+    src = os.path.join(MEDIA, mid)
+    jpg = src + ".jpg"
+    if not os.path.exists(jpg):
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", src, "-frames:v", "1", "-vf",
+                        "scale='min(2400,iw)':-2", "-q:v", "3", jpg + ".part.jpg"], check=True)
+        os.replace(jpg + ".part.jpg", jpg)
+    return jpg
+
+
+def _do_edit(payload, out_dir):
+    """payload = { edit: nesttrack.edit/1 (sources filled in by Nest Studio), media: { mid: { kind, duration, words } },
+    final: bool }. Writes the editor's working folder and runs the same renderer Tom's Claude editor uses."""
+    os.makedirs(os.path.join(out_dir, "media"), exist_ok=True)
+    for mid, info in (payload.get("media") or {}).items():
+        mid = _mid(mid)
+        if not mid:
+            raise RuntimeError("bad media id")
+        if not os.path.exists(os.path.join(MEDIA, mid)):
+            raise RuntimeError("missing media " + mid)
+        if info.get("kind") == "photo":
+            path, w, h, dur = _photo_jpg(mid), 0, 0, 3600000
+            w, h = _display_size(path)
+        else:
+            R.ensure_proxy(mid)
+            path = R.media_path(mid)
+            w, h = _display_size(path)
+            dur = round(float(info.get("duration") or probe_duration(path)) * 1000)
+        words = [{"i": k + 1, "text": t, "startMs": round(a * 1000), "endMs": round(b * 1000)}
+                 for k, (t, a, b) in enumerate(info.get("words") or [])]
+        with open(os.path.join(out_dir, "media", mid + ".json"), "w") as f:
+            json.dump({"mediaId": mid, "path": path, "durationMs": dur, "width": w, "height": h,
+                       "hasVideo": True, "words": words}, f)
+    edit = payload["edit"]
+    edit.setdefault("audio", {})["sfxDir"] = os.path.join(ENGINE_DIR, "sfx")
+    ep = os.path.join(out_dir, "edit.json")
+    with open(ep, "w") as f:
+        json.dump(edit, f)
+    args = ["node", os.path.join(ENGINE_DIR, "render.js"), ep, os.path.join(out_dir, "out"), "--all"]
+    if not payload.get("final"):
+        args.append("--draft")
+    r = subprocess.run(args, capture_output=True, text=True, cwd=out_dir)
+    if r.returncode != 0:
+        msg = [l for l in (r.stderr or r.stdout or "").strip().splitlines() if l.strip() and not l.strip().startswith("at ")]
+        err = [l for l in msg if "Error" in l]
+        raise RuntimeError(("The editor stopped: " + ((err or msg or ["unknown error"])[-1]).strip())[:300])
+    info = {}
+    for line in reversed((r.stdout or "").strip().splitlines()):
+        try:
+            info = json.loads(line); break
+        except ValueError:
+            continue
+    out = os.path.join(out_dir, "out", "render.mp4")
+    if not os.path.exists(out):
+        raise RuntimeError("The editor finished without a video.")
+    res = {"duration": round((info.get("durationMs") or 0) / 1000, 2), "findings": info.get("findings") or [],
+           "sfx": info.get("sfx", 0), "bytes": os.path.getsize(out)}
+    srt = os.path.join(out_dir, "out", "captions.srt")
+    if os.path.exists(srt):
+        res["srt"] = open(srt).read()[:200000]
+    return res
+
+
+async def handle_job_edit(req):
+    payload = await req.json()
+    if not isinstance(payload.get("edit"), dict):
+        return web.json_response({"ok": False, "error": "no edit"}, status=400)
+    jid = _new_job("edit")
+    d = os.path.join(WORK, jid)
+    JOBS[jid]["file"] = os.path.join(d, "out", "render.mp4")
+    JOBS[jid]["dir"] = d
+    asyncio.get_running_loop().create_task(_run(jid, _do_edit, payload, d))
+    return web.json_response({"ok": True, "job": jid})
+
+
+LABEL_FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+
+
+def _frames(mid, times, kind):
+    """Stills as one JPEG (up to 12, 4 across), each labeled with its time, for the AI to look at."""
+    import shutil, tempfile
+    if kind == "photo":
+        src = _photo_jpg(mid)
+        times = [0]
+    elif kind == "render":
+        src = os.path.join(MEDIA, mid)
+    else:
+        R.ensure_proxy(mid)
+        src = R.media_path(mid)
+    if not os.path.exists(src):
+        raise RuntimeError("missing media")
+    w, h = _display_size(src)
+    cw = 480 if w > h else 360
+    d = tempfile.mkdtemp(dir=os.path.dirname(MEDIA))
+    try:
+        n = 0
+        for t in times[:12]:
+            label = "drawtext=fontfile=%s:text='%.1fs':x=10:y=10:fontsize=30:fontcolor=yellow:box=1:boxcolor=black@0.6:boxborderw=6" % (LABEL_FONT, t)
+            out = os.path.join(d, "f%02d.jpg" % n)
+            seek = [] if kind == "photo" else ["-ss", "%.3f" % max(0, t)]   # a seek on a still image gives nothing
+            subprocess.run(["ffmpeg", "-v", "error", "-y"] + seek + ["-i", src, "-frames:v", "1",
+                            "-vf", "scale=%d:-2,%s" % (cw, label if kind != "photo" else "null"), "-q:v", "4", out])
+            if os.path.exists(out):
+                n += 1
+        if not n:
+            raise RuntimeError("no frames at those times")
+        cols = min(4, n)
+        rows = (n + cols - 1) // cols
+        sheet = os.path.join(d, "sheet.jpg")
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-framerate", "1", "-i", os.path.join(d, "f%02d.jpg"),
+                        "-vf", "tile=%dx%d:padding=6:color=white" % (cols, rows), "-frames:v", "1", "-q:v", "4", sheet], check=True)
+        return open(sheet, "rb").read()
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+async def handle_frames(req):
+    b = await req.json()
+    mid = _mid(b.get("mid"))
+    if not mid:
+        return web.json_response({"ok": False, "error": "bad id"}, status=400)
+    times = [float(t) for t in (b.get("at") or [])][:12] or [0]
+    try:
+        # light work (a few single frames): no need to wait for a render or transcription to finish
+        data = await asyncio.get_running_loop().run_in_executor(None, _frames, mid, times, b.get("kind") or "clip")
+    except Exception as e:
+        return web.json_response({"ok": False, "error": str(e)[:200]}, status=400)
+    return web.Response(body=data, content_type="image/jpeg")
+
+
+async def handle_job_keep(req):
+    """Keep a finished render on this server (as media <mid>) so the AI can look at its frames."""
+    j = JOBS.get(req.match_info["jid"])
+    mid = _mid(req.query.get("mid"))
+    if not j or not mid or not j.get("file") or not os.path.exists(j["file"]):
+        return web.json_response({"ok": False, "error": "no file"}, status=404)
+    import shutil
+    shutil.copyfile(j["file"], os.path.join(MEDIA, mid))
+    return web.json_response({"ok": True})
 
 
 async def handle_job_render(req):
@@ -248,6 +413,9 @@ def main():
     app.router.add_get("/health", handle_health)
     app.router.add_post("/jobs/transcribe", handle_job_transcribe)
     app.router.add_post("/jobs/render", handle_job_render)
+    app.router.add_post("/jobs/edit", handle_job_edit)
+    app.router.add_post("/jobs/{jid}/keep", handle_job_keep)
+    app.router.add_post("/frames", handle_frames)
     app.router.add_get("/jobs/{jid}", handle_job_get)
     app.router.add_get("/jobs/{jid}/file", handle_job_file)
     app.router.add_delete("/jobs/{jid}", handle_job_delete)

@@ -68,3 +68,103 @@ export function buildSpec(project, edit, transcripts) {
 export function outputSeconds(spec) {
   return spec.items.filter(i => i.kind === 'video').reduce((a, i) => a + i.keep.reduce((x, k) => x + (k[1] - k[0]), 0), 0);
 }
+
+// ---------------------------------------------------------------------------------------------
+// The full editor. Nest Studio renders with the same engine as Tom's Claude editor: an edit is a
+// nesttrack.edit/1 document (segments by word number, overlays, transitions, audio). The agent's AI
+// writes it (save_studio_edit with edit: {...}); without one, the simple page settings are turned into one.
+import compilerPkg from './compiler.cjs';
+const { compile } = compilerPkg;
+
+const DOC_KEYS = ['segments', 'overlays', 'pauses', 'reframe', 'grade', 'captions', 'chapters', 'chapterCards', 'audio'];
+const SRC_KEYS = ['cropX', 'cropY', 'role'];
+
+// Transcript words [text, start s, end s] → the editor's { i, text, startMs, endMs } (i counts from 1).
+export function engineWords(words) {
+  return (words || []).map((w, k) => ({ i: k + 1, text: String(w[0]), startMs: Math.round(w[1] * 1000), endMs: Math.round(w[2] * 1000) }));
+}
+
+function strip(o) {                       // nothing in an AI edit may point at files on the server
+  if (Array.isArray(o)) return o.map(strip);
+  if (!o || typeof o !== 'object') return o;
+  const r = {};
+  for (const k of Object.keys(o)) {
+    if (['file', 'lut', 'matte', 'image', 'sfxDir', 'path'].indexOf(k) >= 0) continue;
+    r[k] = strip(o[k]);
+  }
+  return r;
+}
+
+// project + edit settings + transcripts → { doc, media, compiled } ready for the editing server.
+export function buildDoc(project, edit, transcripts, override) {
+  const horiz = edit.aspect === '16:9';
+  const sources = [], media = {}, mediaForCompile = {};
+  const aiDoc = override || edit.doc || null;
+  const aiSrc = {};
+  ((aiDoc && aiDoc.sources) || []).forEach(s => { if (s && s.id) aiSrc[s.id] = s; });
+  for (const mid of project.order) {
+    const m = project.media[mid]; if (!m || m.status !== 'ready') continue;
+    const so = { id: mid, mediaId: mid, role: m.kind === 'photo' ? 'broll' : 'presenter' };
+    const a = aiSrc[mid] || {};
+    SRC_KEYS.forEach(k => { if (a[k] != null) so[k] = a[k]; });
+    sources.push(so);
+    const t = transcripts[mid] || { words: [], duration: m.duration || 0 };
+    media[mid] = { kind: m.kind, duration: m.kind === 'photo' ? 3600 : (t.duration || m.duration || 0), words: m.kind === 'photo' ? [] : (t.words || []) };
+    mediaForCompile[mid] = { mediaId: mid, durationMs: Math.round(media[mid].duration * 1000), hasVideo: true, words: engineWords(media[mid].words) };
+  }
+  const doc = {
+    schema: 'nesttrack.edit/1', rev: 1,
+    format: horiz ? { profile: 'horizontal', width: 1920, height: 1080, fps: 30 } : { profile: 'vertical', width: 1080, height: 1920, fps: 30 },
+    sources,
+    pauses: { maxGapMs: horiz ? 450 : 350 },
+    reframe: { mode: 'center', punchIn: 1.12, focusX: 0.5, focusY: 0.3 },
+    grade: { look: 'film', intensity: 0.3 },
+    captions: { enabled: edit.captions !== false, mode: 'phrase', maxWords: horiz ? 6 : 5, yPct: horiz ? 0.9 : 0.72, highlight: '#9FF0CF', uppercase: false },
+    overlays: [],
+    audio: { dialogueLufs: horiz ? -14 : -16, clean: 'standard', autoSfx: true },
+    segments: [],
+  };
+  const vids = sources.filter(s => project.media[s.id].kind === 'video' && !(((edit.perVideo || {})[s.id] || {}).skip));
+  if (aiDoc) {
+    const d = strip(aiDoc);
+    DOC_KEYS.forEach(k => {
+      if (d[k] == null) return;
+      doc[k] = (k === 'captions' || k === 'audio' || k === 'pauses' || k === 'reframe' || k === 'grade') && typeof d[k] === 'object' && !Array.isArray(d[k]) ? Object.assign({}, doc[k], d[k]) : d[k];
+    });
+    if (doc.audio && doc.audio.music) delete doc.audio.music;       // music files: not yet
+    doc.segments = (doc.segments || []).map((s, k) => Object.assign({ id: 'seg_' + (k + 1) }, s));
+    doc.overlays = (doc.overlays || []).map((o, k) => Object.assign({ id: 'ov_' + (k + 1) }, o));
+  } else {
+    // The simple settings: each video's keep ranges (or NestTrack's own clean-up) become word segments.
+    let n = 0;
+    for (const s of vids) {
+      const pv = (edit.perVideo || {})[s.id] || {};
+      const words = media[s.id].words;
+      const keep = Array.isArray(pv.keep) && pv.keep.length ? pv.keep : autoKeep(words, media[s.id].duration, edit.cutUms !== false);
+      for (const [a, b] of keep) {
+        let first = 0, last = 0;
+        words.forEach((w, k) => { if (w[1] >= a - 0.05 && w[2] <= b + 0.05) { if (!first) first = k + 1; last = k + 1; } });
+        if (first) doc.segments.push({ id: 'seg_' + (++n), src: s.id, startWord: first, endWord: last });
+      }
+    }
+  }
+  const head = String(edit.headline || '').trim();
+  if (head && !doc.overlays.some(o => o.kind === 'headline'))
+    doc.overlays.unshift({ id: 'headline', kind: 'headline', atMs: 0, durMs: 5000, props: { text: head.slice(0, 120) } });
+  if (!doc.segments.length) throw new Error('Nothing to keep yet: no words were found in the videos.');
+  for (const s of doc.segments) if (!media[s.src]) throw new Error('Segment ' + s.id + ' uses ' + s.src + ', which is not a ready clip in this video.');
+  let compiled = compile(doc, mediaForCompile);
+  // Simple settings: photos go over the talking at their saved time, else spread through the video.
+  if (!aiDoc && edit.photosOver !== false) {
+    const photos = sources.filter(s => project.media[s.id].kind === 'photo' && !(((edit.perVideo || {})[s.id] || {}).skip));
+    const D = compiled.durationMs, start = head ? 5500 : 1500;
+    photos.forEach((p, k) => {
+      const pv = (edit.perVideo || {})[p.id] || {};
+      const at = typeof pv.at === 'number' ? pv.at * 1000 : start + (D - start - 3000) * (photos.length > 1 ? k / (photos.length - 1) : 0.4);
+      doc.overlays.push({ id: 'ph_' + (k + 1), kind: 'broll', atMs: Math.max(0, Math.min(D - 1000, Math.round(at))), durMs: Math.round((pv.dur || project.media[p.id].photoSecs || 3) * 1000), broll: { src: p.id, inMs: 0 } });
+    });
+    compiled = compile(doc, mediaForCompile);
+  }
+  for (const o of doc.overlays) if (o.kind === 'broll' && (!o.broll || !media[o.broll.src])) throw new Error('B-roll ' + o.id + ' needs broll: { src: a clip_id or photo_id }.');
+  return { doc, media, compiled };
+}

@@ -1,8 +1,8 @@
-# Nest Studio editing engine: FFmpeg + faster-whisper (small.en, int8).
+# Nest Studio editing engine: FFmpeg + faster-whisper (small.en, int8) + the full editor (Node).
 FROM python:3.12-slim
 
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ffmpeg ca-certificates fonts-dejavu-core fonts-liberation2 \
+ && apt-get install -y --no-install-recommends ffmpeg ca-certificates fonts-dejavu-core fonts-liberation2 fonts-inter nodejs git \
  && rm -rf /var/lib/apt/lists/*
 
 RUN pip install --no-cache-dir faster-whisper==1.1.1 aiohttp==3.10.11 requests==2.32.3
@@ -16,6 +16,9 @@ RUN for i in 1 2 3 4 5 6; do \
 
 WORKDIR /app
 COPY server.py render.py /app/
+# The full editor, the same engine as Tom's Claude editor, and its sound-effect pack (CC0 + synthesized).
+COPY engine/ /app/engine/
+RUN HOME=/build bash /app/engine/sfx.sh && mv /build/vs/sfx /app/engine/sfx && rm -rf /build && ls /app/engine/sfx
 ENV MODEL_DIR=/models PYTHONUNBUFFERED=1
 EXPOSE 8080
 CMD ["python", "/app/server.py"]

@@ -2,7 +2,8 @@
 // The app signs in with Firebase; every request carries the Firebase ID token.
 import { Container } from '@cloudflare/containers';
 import { DurableObject } from 'cloudflare:workers';
-import { autoKeep, buildSpec, defaultEdit, outputSeconds, LOOKS } from './edit.js';
+import { autoKeep, buildDoc, defaultEdit, LOOKS } from './edit.js';
+import { GUIDE } from './guide.js';
 
 // Cloudflare Containers rates (standard-3: 2 vCPU, 8 GiB, 16 GB disk), used to show what each job cost.
 const RATE = { cpu: 0.00002, memGiB: 8, mem: 0.0000025, diskGB: 16, disk: 0.00000007 };
@@ -153,19 +154,47 @@ export class AgentStudio extends DurableObject {
         e.perVideo[mid] = Object.assign(e.perVideo[mid] || {}, o);
       }
     }
-    if (P.resetCuts === true) e.perVideo = {};
+    if (P.resetCuts === true) { e.perVideo = {}; delete e.doc; }
+    if (P.clearDoc === true) delete e.doc;
+    // The full edit from the agent's AI (nesttrack.edit/1): checked with the editor's own compiler before it is kept,
+    // so the AI hears about a bad word number or a missing clip now, not when the render fails.
+    let check = null;
+    if (P.doc && typeof P.doc === 'object' && !Array.isArray(P.doc)) {
+      if (JSON.stringify(P.doc).length > 300000) return { error: 'That edit is too large.' };
+      try {
+        const { compiled } = buildDoc(pr, e, await this._transcripts(pr), P.doc);
+        const f = compiled.findings.filter(x => x.type !== 'silence_removed');
+        check = { seconds: Math.round(compiled.durationMs / 100) / 10, captionPages: compiled.captions.length, overlays: compiled.overlays.length,
+                  soundEffects: (compiled.sfx || []).length, blockers: f.filter(x => x.blocker), warnings: f.filter(x => !x.blocker) };
+      } catch (err) { return { error: 'The edit was not saved: ' + String(err.message || err).slice(0, 300) }; }
+      e.doc = P.doc;
+    }
     e.savedAt = Date.now(); e.savedBy = P.by === 'ai' ? 'ai' : 'you';
-    pr.edit = e; await this._put(pr); return pr;
+    pr.edit = e; await this._put(pr);
+    return check ? Object.assign({}, pr, { _check: check }) : pr;
   }
 
-  async startRender(pid) {
+  async _transcripts(pr) {
+    const uid = await this.ctx.storage.get('uid'), tr = {};
+    for (const mid of pr.order) {
+      const m = pr.media[mid];
+      if (!m || m.kind !== 'video' || m.status !== 'ready') continue;
+      const o = await this.env.STUDIO.get(transcriptKey(uid, pr.id, mid));
+      tr[mid] = o ? await o.json() : { words: [], duration: m.duration };
+    }
+    return tr;
+  }
+
+  async startRender(pid, final) {
     const pr = await this._p(pid); if (!pr) return { error: 'Video not found.' };
     const vids = pr.order.map(i => pr.media[i]).filter(m => m && m.kind === 'video');
     if (!vids.length) return { error: 'Add at least one video first.' };
     if (vids.some(m => m.status !== 'ready')) return { error: 'Wait for every video to finish transcribing.' };
+    try { buildDoc(pr, Object.assign(defaultEdit(pr), pr.edit || {}), await this._transcripts(pr)); }
+    catch (err) { return { error: String(err.message || err).slice(0, 300) }; }
     pr.render = Object.assign({}, pr.render || {}, { status: 'queued', queuedAt: Date.now(), error: '' });
     await this._put(pr);
-    await this._enqueue({ type: 'render', pid });
+    await this._enqueue({ type: 'render', pid, final: !!final });
     return { project: pr };
   }
 
@@ -208,6 +237,33 @@ export class AgentStudio extends DurableObject {
 
   // ---- Jobs: each step is short. Heavy work runs on the editing server in the background, and the
   // alarm checks on it every few seconds, so nothing waits inside one long request.
+  // Stills for the agent's AI: a clip or photo before cutting, or the last render to check it.
+  async frames(pid, kind, id, at) {
+    const pr = await this._p(pid); if (!pr) return { error: 'Video not found.' };
+    const uid = await this.ctx.storage.get('uid'), eng = engine(this.env, uid);
+    let mid, k;
+    if (kind === 'render') {
+      if (!pr.render || pr.render.status !== 'ready') return { error: 'There is no finished render yet.' };
+      mid = 'r_' + pid; k = 'render';
+      const h = await eng.fetch(new Request('http://engine/media/' + mid, { method: 'HEAD' }));
+      if (h.status !== 200) {
+        const obj = await this.env.STUDIO.get(renderKey(uid, pid)); if (!obj) return { error: 'The render file is missing.' };
+        const up = await eng.fetch(new Request('http://engine/media/' + mid, { method: 'POST', body: obj.body }));
+        if (!up.ok) return { error: 'Could not load the render (' + up.status + ').' };
+      }
+    } else {
+      const m = pr.media[id]; if (!m) return { error: 'Give id: a clip_id or photo_id from get_studio_video.' };
+      if (m.status !== 'ready' && m.kind !== 'photo') return { error: 'That clip is not ready yet.' };
+      mid = id; k = m.kind === 'photo' ? 'photo' : 'clip';
+      await this._ensureFiles(eng, uid, pid, [mid]);
+    }
+    const r = await eng.fetch(new Request('http://engine/frames', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mid, kind: k, at }) }));
+    if (!r.ok) { const j = await r.json().catch(() => ({})); return { error: j.error || ('Could not make the stills (' + r.status + ').') }; }
+    const buf = new Uint8Array(await r.arrayBuffer());
+    let bin = ''; for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
+    return { image: btoa(bin), at };
+  }
+
   async _ensureFiles(eng, uid, pid, mids) {
     for (const mid of mids) {
       const h = await eng.fetch(new Request('http://engine/media/' + mid, { method: 'HEAD' }));
@@ -242,18 +298,12 @@ export class AgentStudio extends DurableObject {
   async _startRender(uid, job) {
     const pr = await this._p(job.pid); if (!pr) return null;
     const edit = Object.assign(defaultEdit(pr), pr.edit || {});
-    const tr = {};
-    for (const mid of pr.order) {
-      if (!pr.media[mid] || pr.media[mid].kind !== 'video') continue;
-      const o = await this.env.STUDIO.get(transcriptKey(uid, pr.id, mid));
-      tr[mid] = o ? await o.json() : { words: [], duration: pr.media[mid].duration };
-    }
-    const spec = buildSpec(pr, edit, tr);
-    const est = outputSeconds(spec);
-    await this._markRender(pr.id, { status: 'rendering', startedAt: Date.now(), est, aspect: spec.aspect, look: spec.look });
+    const { doc, media, compiled } = buildDoc(pr, edit, await this._transcripts(pr));
+    const est = Math.round(compiled.durationMs / 1000);
+    await this._markRender(pr.id, { status: 'rendering', startedAt: Date.now(), est, aspect: edit.aspect, look: edit.look, findings: compiled.findings.filter(x => x.type !== 'silence_removed').slice(0, 20) });
     const eng = engine(this.env, uid);
-    await this._ensureFiles(eng, uid, pr.id, spec.items.map(i => i.mid));
-    const r = await eng.fetch(new Request('http://engine/jobs/render', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(spec) }));
+    await this._ensureFiles(eng, uid, pr.id, Object.keys(media));
+    const r = await eng.fetch(new Request('http://engine/jobs/edit', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ edit: doc, media, final: !!job.final }) }));
     const j = await r.json().catch(() => ({}));
     if (!j.ok) throw new Error(j.error || ('The editing server did not start the video (' + r.status + ').'));
     return j.job;
@@ -274,6 +324,7 @@ export class AgentStudio extends DurableObject {
     } else {
       await this.env.STUDIO.put(key, await r.arrayBuffer(), { httpMetadata: { contentType: 'video/mp4' } });
     }
+    await eng.fetch(new Request('http://engine/jobs/' + jid + '/keep?mid=r_' + pr.id, { method: 'POST' })).catch(() => {});   // for get_studio_frames
     await eng.fetch(new Request('http://engine/jobs/' + jid, { method: 'DELETE' })).catch(() => {});
     const cost = jobCost(res);
     const v = ((pr.render && pr.render.v) || 0) + 1;
@@ -412,6 +463,7 @@ export default {
       ? await req.json().catch(() => ({})) : {};
     try {
       if (seg[0] === 'usage') return out({ ok: true, usage: await ag.usage() });
+      if (seg[0] === 'guide') return out({ ok: true, guide: GUIDE });
       if (seg[0] !== 'projects') return out({ ok: false, error: 'Not found.' }, 404);
       if (seg.length === 1 && req.method === 'GET') return out({ ok: true, projects: await ag.list() });
       if (seg.length === 1 && req.method === 'POST') return out({ ok: true, project: await ag.create(body.title, body.cardId) });
@@ -429,10 +481,19 @@ export default {
       }
       if (seg[2] === 'order' && req.method === 'POST') return out({ ok: true, project: await ag.setOrder(pid, body.order) });
       if (seg[2] === 'edit' && req.method === 'POST') {
-        const pr = await ag.saveEdit(pid, body); return pr ? out({ ok: true, project: pr }) : out({ ok: false, error: 'Video not found.' }, 404);
+        const pr = await ag.saveEdit(pid, body);
+        if (!pr) return out({ ok: false, error: 'Video not found.' }, 404);
+        if (pr.error) return out({ ok: false, error: pr.error }, 400);
+        const check = pr._check; delete pr._check;
+        return out(check ? { ok: true, project: pr, check } : { ok: true, project: pr });
       }
       if (seg[2] === 'render' && seg.length === 3 && req.method === 'POST') {
-        const r = await ag.startRender(pid); return r.error ? out({ ok: false, error: r.error }, 400) : out({ ok: true, project: r.project });
+        const r = await ag.startRender(pid, body.final === true); return r.error ? out({ ok: false, error: r.error }, 400) : out({ ok: true, project: r.project });
+      }
+      if (seg[2] === 'frames' && req.method === 'GET') {
+        const at = String(u.searchParams.get('at') || '').split(',').map(Number).filter(x => isFinite(x) && x >= 0).slice(0, 12);
+        const fr = await ag.frames(pid, u.searchParams.get('kind') === 'render' ? 'render' : 'clip', String(u.searchParams.get('id') || ''), at.length ? at : [0]);
+        return fr.error ? out({ ok: false, error: fr.error }, 400) : out({ ok: true, image: fr.image, at: fr.at });
       }
       if (seg[2] === 'render' && seg[3] === 'file' && req.method === 'GET') {
         const o = await env.STUDIO.get(renderKey(uid, pid));
