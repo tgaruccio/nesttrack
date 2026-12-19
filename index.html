@@ -54018,6 +54018,8 @@ async function lsRate(id, key) {
     } else {
       await fb.updateDoc(fb.doc(fb.db,'users',_uid,'listings',id),
         { rating: l.rating, ratedAt: fb.serverTimestamp(), lastActivityAt: fb.serverTimestamp() });
+      var _ft = String((userProfile && userProfile.mlsFeedToken) || '').toLowerCase();
+      if (l.rating === 'love' && _ft) fetch(PROXY_URL + '/api/v1/mls-view?c=' + encodeURIComponent(_ft), { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ mls: id, rating: 'love' }) }).catch(function(){});
     }
   } catch(e) {
     l.rating = prev; renderListings();
@@ -54363,9 +54365,33 @@ function mlsFeedRowHtml(b) {
       + '<button onclick="mlsFeedCopy(\''+addr+'\',this)" style="flex-shrink:0;font-size:11px;font-weight:600;padding:5px 10px;border:1px solid var(--border);border-radius:6px;background:var(--surface);color:var(--text);cursor:pointer;">Copy</button>'
     + '</div>'
     + '<div style="font-size:10.5px;color:var(--text3);margin-top:4px;line-height:1.5;">Paste this into your MLS auto-email <strong style=\"color:var(--text2);\">instead of the client&rsquo;s address</strong>. Their listings land in the app where they can rate, save and add to a tour \u2014 and you see what they react to.</div>'
-    + '<div id="mls-feed-row-' + b.uid + '">' + mlsFeedStatusHtml(b.uid) + '</div>';
+    + '<div id="mls-feed-row-' + b.uid + '">' + mlsFeedStatusHtml(b.uid) + '</div>'
+    + '<div id="mls-email-' + b.uid + '">' + _mlsEmailLine(b) + '</div>'
+    + (function(){ setTimeout(function(){ _mlsEmailCheck(b); }, 0); return ''; })();
 }
 window.mlsFeedRowHtml = mlsFeedRowHtml;
+
+// How the last listing email to this client went: delivered, opened, bounced, or why it didn't send.
+var _mlsEmailEv = {};
+function _mlsEmailLine(b){
+  if (!b) return '';
+  var at = _feedTsMs(b.mlsLastEmailAt), err = String(b.mlsLastEmailErr || ''), ev = _mlsEmailEv[b.uid] || '';
+  if (!at) return '';
+  var when = _feedAgo(at);
+  if (err) return '<div style="font-size:10.5px;margin-top:4px;color:#B91C1C;">Last listing email didn\u2019t send (' + when + '): ' + partnerEsc(err) + '</div>';
+  var map = { delivered:['delivered','var(--text3)'], opened:['opened \u2713','#0F7A52'], clicked:['opened and clicked \u2713','#0F7A52'],
+    bounced:['bounced \u2014 check their email address','#B91C1C'], complained:['marked as spam','#B91C1C'], delivery_delayed:['delayed by their email provider','#8A5A08'], sent:['sent, waiting for delivery','var(--text3)'] };
+  var m = map[ev] || (ev ? [ev, 'var(--text3)'] : ['sent', 'var(--text3)']);
+  return '<div style="font-size:10.5px;margin-top:4px;color:' + m[1] + ';">Last listing email ' + when + ' \u00b7 ' + m[0] + '</div>';
+}
+async function _mlsEmailCheck(b){
+  if (!b || !b.mlsFeedToken || !b.mlsLastEmailAt || b.mlsLastEmailErr) return;
+  try {
+    var r = await fetch(PROXY_URL + '/api/v1/mls-view?status=1&c=' + encodeURIComponent(String(b.mlsFeedToken).toLowerCase()));
+    var j = await r.json();
+    if (j && j.ok) { _mlsEmailEv[b.uid] = j.event || ''; var el = document.getElementById('mls-email-' + b.uid); if (el) el.innerHTML = _mlsEmailLine(b); }
+  } catch(e){}
+}
 
 // Short, unambiguous, no lookalike characters — this gets typed by hand sometimes.
 function _mlsToken() {
