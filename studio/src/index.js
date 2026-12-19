@@ -54,7 +54,26 @@ export class AgentStudio extends DurableObject {
     return pr;
   }
 
-  async getProject(pid) { const pr = await this._p(pid); if (pr && !pr.edit) pr.edit = defaultEdit(pr); return pr; }
+  async getProject(pid) {
+    const pr = await this._p(pid); if (!pr) return null;
+    if (!pr.edit) pr.edit = defaultEdit(pr);
+    // A job that is neither running nor waiting (cut off by a server update) is shown as stopped, so it can be tried again.
+    const r = pr.render;
+    if (r && (r.status === 'rendering' || r.status === 'queued') && Date.now() - (r.startedAt || r.queuedAt || 0) > 120000) {
+      const run = await this._get('running', null), q = await this._get('queue', []);
+      const live = (run && run.job.pid === pid && run.job.type === 'render') || q.some(j => j.pid === pid && j.type === 'render');
+      if (!live) { pr.render = Object.assign({}, r, { status: 'error', error: 'It was stopped part way' }); await this._put(pr); }
+    }
+    for (const mid of pr.order) {
+      const m = pr.media[mid];
+      if (m && m.kind === 'video' && (m.status === 'transcribing' || m.status === 'queued') && Date.now() - (m.startedAt || m.addedAt || 0) > 120000) {
+        const run = await this._get('running', null), q = await this._get('queue', []);
+        const live = (run && run.job.mid === mid) || q.some(j => j.mid === mid);
+        if (!live) { m.status = 'error'; m.error = 'Transcription was stopped part way. Remove it and add it again.'; await this._put(pr); }
+      }
+    }
+    return pr;
+  }
 
   async rename(pid, title) {
     const pr = await this._p(pid); if (!pr) return null;
@@ -176,24 +195,40 @@ export class AgentStudio extends DurableObject {
     pr.render = Object.assign({}, pr.render || {}, patch); await this._put(pr); return true;
   }
 
-  async _transcribe(uid, job) {
-    if (!(await this._mark(job.pid, job.mid, { status: 'transcribing', startedAt: Date.now() }))) return;
-    const obj = await this.env.STUDIO.get(mediaKey(uid, job.pid, job.mid));
-    if (!obj) throw new Error('The upload was not found.');
-    const eng = engine(this.env, uid);
-    const r = await eng.fetch(new Request('http://engine/transcribe?mid=' + job.mid, { method: 'POST', body: obj.body }));
-    const j = await r.json().catch(() => ({ ok: false, error: 'The editing server did not answer.' }));
-    if (!j.ok) throw new Error(j.error || 'Transcription failed.');
-    await this.env.STUDIO.put(transcriptKey(uid, job.pid, job.mid), JSON.stringify({ words: j.words, duration: j.duration }),
-      { httpMetadata: { contentType: 'application/json' } });
-    const cost = jobCost(j);
-    await this._mark(job.pid, job.mid, { status: 'ready', duration: j.duration || 0, words: (j.words || []).length,
-      stats: { cpu: j.cpu, wall: j.wall, cost }, error: '' });
-    await this._addCost(j.duration || 0, cost);
+  // ---- Jobs: each step is short. Heavy work runs on the editing server in the background, and the
+  // alarm checks on it every few seconds, so nothing waits inside one long request.
+  async _ensureFiles(eng, uid, pid, mids) {
+    for (const mid of mids) {
+      const h = await eng.fetch(new Request('http://engine/media/' + mid, { method: 'HEAD' }));
+      if (h.status === 200) continue;
+      const obj = await this.env.STUDIO.get(mediaKey(uid, pid, mid));
+      if (!obj) throw new Error('A file is missing. Remove it and add it again.');
+      const up = await eng.fetch(new Request('http://engine/media/' + mid, { method: 'POST', body: obj.body }));
+      if (!up.ok) throw new Error('Could not hand a file to the editing server (' + up.status + ').');
+    }
   }
 
-  async _render(uid, job) {
-    const pr = await this._p(job.pid); if (!pr) return;
+  async _startTranscribe(uid, job) {
+    if (!(await this._mark(job.pid, job.mid, { status: 'transcribing', startedAt: Date.now() }))) return null;
+    const obj = await this.env.STUDIO.get(mediaKey(uid, job.pid, job.mid));
+    if (!obj) throw new Error('The upload was not found.');
+    const r = await engine(this.env, uid).fetch(new Request('http://engine/jobs/transcribe?mid=' + job.mid, { method: 'POST', body: obj.body }));
+    const j = await r.json().catch(() => ({}));
+    if (!j.ok) throw new Error(j.error || ('The editing server did not take the clip (' + r.status + ').'));
+    return j.job;
+  }
+
+  async _finishTranscribe(uid, job, res) {
+    await this.env.STUDIO.put(transcriptKey(uid, job.pid, job.mid), JSON.stringify({ words: res.words, duration: res.duration }),
+      { httpMetadata: { contentType: 'application/json' } });
+    const cost = jobCost(res);
+    await this._mark(job.pid, job.mid, { status: 'ready', duration: res.duration || 0, words: (res.words || []).length,
+      stats: { cpu: res.cpu, wall: res.wall, cost }, error: '' });
+    await this._addCost(res.duration || 0, cost);
+  }
+
+  async _startRender(uid, job) {
+    const pr = await this._p(job.pid); if (!pr) return null;
     const edit = Object.assign(defaultEdit(pr), pr.edit || {});
     const tr = {};
     for (const mid of pr.order) {
@@ -203,23 +238,21 @@ export class AgentStudio extends DurableObject {
     }
     const spec = buildSpec(pr, edit, tr);
     const est = outputSeconds(spec);
-    await this._markRender(pr.id, { status: 'rendering', startedAt: Date.now(), est });
+    await this._markRender(pr.id, { status: 'rendering', startedAt: Date.now(), est, aspect: spec.aspect, look: spec.look });
     const eng = engine(this.env, uid);
-    for (const it of spec.items) {                 // make sure the engine has every file
-      const h = await eng.fetch(new Request('http://engine/media/' + it.mid, { method: 'HEAD' }));
-      if (h.status === 200) continue;
-      const obj = await this.env.STUDIO.get(mediaKey(uid, pr.id, it.mid));
-      if (!obj) throw new Error('A file is missing. Remove it and add it again.');
-      const up = await eng.fetch(new Request('http://engine/media/' + it.mid, { method: 'POST', body: obj.body }));
-      if (!up.ok) throw new Error('Could not hand a file to the editing server.');
-    }
-    const r = await eng.fetch(new Request('http://engine/render', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(spec) }));
-    if ((r.headers.get('Content-Type') || '').indexOf('video/mp4') < 0) {
-      const j = await r.json().catch(() => ({})); throw new Error(j.error || 'The video did not render.');
-    }
+    await this._ensureFiles(eng, uid, pr.id, spec.items.map(i => i.mid));
+    const r = await eng.fetch(new Request('http://engine/jobs/render', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(spec) }));
+    const j = await r.json().catch(() => ({}));
+    if (!j.ok) throw new Error(j.error || ('The editing server did not start the video (' + r.status + ').'));
+    return j.job;
+  }
+
+  async _finishRender(uid, job, res, jid) {
+    const pr = await this._p(job.pid); if (!pr) return;
+    const eng = engine(this.env, uid);
+    const r = await eng.fetch(new Request('http://engine/jobs/' + jid + '/file'));
+    if (!r.ok) throw new Error('The finished video could not be collected.');
     const len = parseInt(r.headers.get('Content-Length') || '0', 10);
-    const stats = JSON.parse(r.headers.get('X-Stats') || '{}');
-    const v = ((pr.render && pr.render.v) || 0) + 1;
     const key = renderKey(uid, pr.id);
     if (len > 0) {
       const { readable, writable } = new FixedLengthStream(len);
@@ -229,36 +262,64 @@ export class AgentStudio extends DurableObject {
     } else {
       await this.env.STUDIO.put(key, await r.arrayBuffer(), { httpMetadata: { contentType: 'video/mp4' } });
     }
-    const cost = jobCost(stats);
-    await this._markRender(pr.id, { status: 'ready', doneAt: Date.now(), v, duration: stats.duration || est,
-      bytes: stats.bytes || len, aspect: spec.aspect, look: spec.look, stats: { cpu: stats.cpu, wall: stats.wall, cost }, error: '' });
+    await eng.fetch(new Request('http://engine/jobs/' + jid, { method: 'DELETE' })).catch(() => {});
+    const cost = jobCost(res);
+    const v = ((pr.render && pr.render.v) || 0) + 1;
+    await this._markRender(pr.id, { status: 'ready', doneAt: Date.now(), v, duration: res.duration, bytes: res.bytes || len,
+      stats: { cpu: res.cpu, wall: res.wall, cost }, error: '' });
     const u = await this.usage(); u.cost = Math.round((u.cost + cost) * 100000) / 100000; u.renders = (u.renders || 0) + 1;
     await this.ctx.storage.put('usage', u);
   }
 
-  // Works through the queue one job at a time.
+  async _fail(job, msg) {
+    if (job.type === 'render') await this._markRender(job.pid, { status: 'error', error: msg });
+    else await this._mark(job.pid, job.mid, { status: 'error', error: msg });
+  }
+
+  async _retryOrFail(job, msg) {
+    job.tries = (job.tries || 0) + 1;
+    if (job.tries < 3) {
+      if (job.type === 'render') await this._markRender(job.pid, { status: 'queued' }); else await this._mark(job.pid, job.mid, { status: 'queued' });
+      const q = await this._get('queue', []); q.push(job); await this.ctx.storage.put('queue', q);
+    } else await this._fail(job, msg);
+  }
+
   async alarm() {
+    const uid = await this.ctx.storage.get('uid');
+    let run = await this._get('running', null);
+    if (run) {                                     // check on the job in progress
+      let st = null;
+      try {
+        const r = await engine(this.env, uid).fetch(new Request('http://engine/jobs/' + run.jid));
+        st = r.status === 404 ? { gone: true } : await r.json();
+      } catch (e) { st = { wait: true }; }         // engine busy starting: look again shortly
+      const age = Date.now() - run.at;
+      try {
+        if (st.gone) { await this.ctx.storage.delete('running'); await this._retryOrFail(run.job, 'The editing server restarted. Tap Make my video to try again.'); }
+        else if (st.status === 'done') {
+          if (run.job.type === 'render') await this._finishRender(uid, run.job, st.result || {}, run.jid);
+          else await this._finishTranscribe(uid, run.job, st.result || {});
+          await this.ctx.storage.delete('running');
+        } else if (st.status === 'error') { await this.ctx.storage.delete('running'); await this._fail(run.job, st.error || 'It did not finish.'); }
+        else if (age > 90 * 60 * 1000) { await this.ctx.storage.delete('running'); await this._fail(run.job, 'This took too long and was stopped.'); }
+      } catch (e) { await this.ctx.storage.delete('running'); await this._retryOrFail(run.job, String(e.message || e).slice(0, 200)); }
+      run = await this._get('running', null);
+      if (run) { await this.ctx.storage.setAlarm(Date.now() + 8000); return; }
+    }
+    // nothing in progress: start the next job
     const q = await this._get('queue', []);
     const job = q.shift(); await this.ctx.storage.put('queue', q);
     if (job) {
-      const uid = await this.ctx.storage.get('uid');
-      const type = job.type || 'transcribe';
       try {
-        if (type === 'render') await this._render(uid, job); else await this._transcribe(uid, job);
-      } catch (e) {
-        job.tries = (job.tries || 0) + 1;
-        const msg = String(e.message || e).slice(0, 200);
-        if (job.tries < 2) {
-          if (type === 'render') await this._markRender(job.pid, { status: 'queued' }); else await this._mark(job.pid, job.mid, { status: 'queued' });
-          const q2 = await this._get('queue', []); q2.push(job); await this.ctx.storage.put('queue', q2);
-        } else if (type === 'render') await this._markRender(job.pid, { status: 'error', error: msg });
-        else await this._mark(job.pid, job.mid, { status: 'error', error: msg });
-      }
+        const jid = job.type === 'render' ? await this._startRender(uid, job) : await this._startTranscribe(uid, job);
+        if (jid) await this.ctx.storage.put('running', { job, jid, at: Date.now() });
+      } catch (e) { await this._retryOrFail(job, String(e.message || e).slice(0, 200)); }
     }
-    const left = await this._get('queue', []);
-    if (left.length) await this.ctx.storage.setAlarm(Date.now() + 100);
+    const busy = (await this._get('running', null)) || (await this._get('queue', [])).length;
+    if (busy) await this.ctx.storage.setAlarm(Date.now() + ((await this._get('running', null)) ? 8000 : 200));
   }
 }
+
 
 // The editing server for this agent. ENGINE_URL is only ever set when testing on a computer.
 function engine(env, uid) {

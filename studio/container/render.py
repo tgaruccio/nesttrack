@@ -44,7 +44,38 @@ def has_audio(path):
 
 
 def media_path(mid):
-    return os.path.join(MEDIA_DIR, mid)
+    """The working copy of a clip (see ensure_proxy), else the upload itself."""
+    px = os.path.join(MEDIA_DIR, mid + ".proxy.mp4")
+    return px if os.path.exists(px) else os.path.join(MEDIA_DIR, mid)
+
+
+def probe_video(path):
+    out = run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+               "stream=width,height,codec_name,r_frame_rate,color_transfer:stream_side_data=rotation", "-of", "json", path])
+    st = (json.loads(out).get("streams") or [{}])[0]
+    num, _, den = str(st.get("r_frame_rate", "30/1")).partition("/")
+    try: fps = float(num) / float(den or 1)
+    except (ValueError, ZeroDivisionError): fps = 30.0
+    return {"w": int(st.get("width") or 0), "h": int(st.get("height") or 0), "codec": st.get("codec_name", ""),
+            "fps": fps, "hdr": st.get("color_transfer") in ("arib-std-b67", "smpte2084")}
+
+
+def ensure_proxy(mid):
+    """Phones film 4K, HEVC, 60 fps and HDR. Make one light 1080p H.264 copy (HDR toned down to normal
+    colour) the first time, so every render and re-render after that is quick."""
+    src = os.path.join(MEDIA_DIR, mid)
+    px = src + ".proxy.mp4"
+    if os.path.exists(px) or not os.path.exists(src):
+        return
+    v = probe_video(src)
+    if v["codec"] == "h264" and max(v["w"], v["h"]) <= 1920 and v["fps"] <= 31 and not v["hdr"]:
+        return                                  # already light enough: renders read the upload
+    tone = "zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv," if v["hdr"] else ""
+    vf = tone + "scale='if(gte(iw,ih),min(1920,iw),-2)':'if(gte(iw,ih),-2,min(1920,ih))',fps=30,format=yuv420p"
+    tmp = px + ".part.mp4"
+    run(["ffmpeg", "-v", "error", "-y", "-i", src, "-vf", vf, "-c:v", "libx264", "-preset", "veryfast", "-crf", "19",
+         "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-movflags", "+faststart", tmp])
+    os.replace(tmp, px)
 
 
 def ass_time(t):
@@ -109,6 +140,7 @@ def render(spec, out_path):
     if not videos:
         raise RuntimeError("Add at least one video.")
     for n, it in enumerate(videos):
+        ensure_proxy(it["mid"])
         src = media_path(it["mid"])
         if not os.path.exists(src):
             raise RuntimeError("missing media " + it["mid"])
