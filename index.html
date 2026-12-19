@@ -4040,18 +4040,27 @@ textarea.pln-in.short{min-height:140px;}
         <div style="display:flex;gap:8px;margin:6px 0 12px;">
           <button type="button" id="ap-sig-mode-simple" class="btn btn-sm" onclick="setSigMode('simple')">Simple</button>
           <button type="button" id="ap-sig-mode-html" class="btn btn-sm" onclick="setSigMode('html')">Paste HTML</button>
+          <button type="button" class="btn btn-sm" onclick="sigCreateAI()" data-ai="✨ Create with {AI}" style="margin-left:auto;background:#D97757;color:#fff;border-color:#D97757;">✨ Create with AI</button>
         </div>
+        <div id="ap-sig-ai-ready" style="display:none;"></div>
         <input type="hidden" id="ap-sig-mode" value="simple"/>
         <div id="ap-sig-simple-wrap">
           <textarea id="ap-signature" placeholder="Your name, title, brokerage, phone, license #…" style="height:90px;resize:vertical;"></textarea>
           <div style="display:flex;align-items:center;gap:12px;margin-top:10px;">
             <img id="ap-sig-photo-preview" src="" style="width:56px;height:56px;border-radius:8px;object-fit:cover;background:var(--surface2);border:1px solid var(--border);display:none;"/>
-            <label class="btn btn-sm" style="cursor:pointer;white-space:nowrap;">&#128247; Add signature photo<input type="file" accept="image/*" onchange="uploadSignaturePhoto(event)" style="display:none;"/></label>
-            <button type="button" class="btn btn-sm" id="ap-sig-photo-remove" onclick="removeSignaturePhoto()" style="display:none;color:#E24B4A;">Remove</button>
+            <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;"><input type="checkbox" id="ap-sig-useprof" onchange="sigUseProfileToggle()" style="width:auto;margin:0;"/> Include my profile photo</label>
+            <button type="button" class="btn btn-sm" id="ap-sig-photo-remove" onclick="removeSignaturePhoto()" style="display:none;color:#E24B4A;">Remove photo</button>
           </div>
           <input type="hidden" id="ap-sig-photo"/>
-          <div style="font-size:11px;color:var(--text3);margin-top:6px;">A headshot or logo &mdash; shows next to your signature in emails.</div>
+          <div style="font-size:11px;color:var(--text3);margin-top:6px;">Shows next to your signature in emails. Change it with your profile photo at the top of Profile.</div>
         </div>
+        <div style="display:flex;align-items:center;gap:12px;margin-top:12px;">
+          <img id="ap-sig-logo-preview" src="" style="max-width:120px;max-height:48px;object-fit:contain;background:#fff;border:1px solid var(--border);border-radius:6px;padding:4px;display:none;"/>
+          <label class="btn btn-sm" style="cursor:pointer;white-space:nowrap;"><span id="ap-sig-logo-lbl">+ Add logo</span><input type="file" accept="image/png,image/jpeg,image/webp" onchange="sigLogoUpload(event)" style="display:none;"/></label>
+          <button type="button" class="btn btn-sm" id="ap-sig-logo-remove" onclick="sigLogoRemove()" style="display:none;color:#E24B4A;">Remove</button>
+          <input type="hidden" id="ap-sig-logo"/>
+        </div>
+        <div style="font-size:11px;color:var(--text3);margin-top:6px;">Your brokerage or team logo. Used when your AI creates your signature.</div>
         <div id="ap-sig-html-wrap" style="display:none;">
           <textarea id="ap-sig-html" placeholder="Paste the HTML from HiHello (or any signature generator)…" oninput="updateSigHtmlPreview()" style="height:120px;resize:vertical;font-family:ui-monospace,Menlo,monospace;font-size:12px;"></textarea>
           <div style="font-size:11px;color:var(--text3);margin:6px 0 0;">Paste the HTML your signature tool gives you (e.g. HiHello &rarr; Email Signature &rarr; copy HTML). It&rsquo;s used exactly as-is on every email.</div>
@@ -8818,6 +8827,11 @@ function renderAgentProfileEditor() {
       var sgp=document.getElementById('ap-sig-photo');
       if(sgp) sgp.value=d.emailSignaturePhoto||'';
       if(typeof updateSigPhotoPreview==='function') updateSigPhotoPreview();
+      var _sup=document.getElementById('ap-sig-useprof'); if(_sup) _sup.checked=!!d.emailSigUseProfilePhoto;
+      var _slg=document.getElementById('ap-sig-logo'); if(_slg) _slg.value=d.emailSignatureLogo||'';
+      if(typeof _sigLogoDraw==='function') _sigLogoDraw();
+      if(!d.emailSignatureLogo && typeof _sigLogoFromSite==='function') _sigLogoFromSite();
+      if(typeof _sigAiCheck==='function') _sigAiCheck();
       var shtml=document.getElementById('ap-sig-html');
       if(shtml) shtml.value=d.emailSignatureHtmlRaw||'';
       if(typeof setSigMode==='function') setSigMode(d.emailSignatureMode||'simple');
@@ -8889,6 +8903,144 @@ function updateSigPhotoPreview(){
 }
 window.updateSigPhotoPreview = updateSigPhotoPreview;
 
+// ── Signature photo = the profile photo. Email programs can't show a photo stored inside the
+// profile itself, so a hosted copy is made and kept in step whenever the profile photo changes.
+function _sigProfSrc(){ return String((document.getElementById('ap-photo')||{}).value || (userProfile && userProfile.photoUrl) || '').trim(); }
+function _sigSrcKey(src){ return src ? (src.length + ':' + src.slice(0,40) + src.slice(-40)) : ''; }
+async function _sigHostedProfilePhoto(){
+  var src = _sigProfSrc(); if (!src) return '';
+  if (/^https?:\/\//i.test(src)) return src;
+  var key = _sigSrcKey(src);
+  if (userProfile && userProfile.emailSigPhotoFrom === key && userProfile.emailSignaturePhoto) return userProfile.emailSignaturePhoto;
+  var url = await _siteStoreImage(await (await fetch(src)).blob());
+  if (userProfile) { userProfile.emailSigPhotoFrom = key; userProfile.emailSignaturePhoto = url; }
+  return url;
+}
+async function _sigSyncProfilePhoto(){
+  var cb = document.getElementById('ap-sig-useprof'), h = document.getElementById('ap-sig-photo');
+  if (!cb || !h || !cb.checked) return;
+  h.value = await _sigHostedProfilePhoto();
+  updateSigPhotoPreview();
+}
+async function sigUseProfileToggle(){
+  var cb = document.getElementById('ap-sig-useprof'), h = document.getElementById('ap-sig-photo'); if (!cb || !h) return;
+  if (cb.checked) {
+    if (!_sigProfSrc()) { cb.checked = false; alert('Add your profile photo at the top of Profile first.'); return; }
+    try { await _sigSyncProfilePhoto(); } catch(e) { cb.checked = false; alert('Could not use your photo: ' + ((e && e.message) || 'try again')); return; }
+  } else { h.value = ''; updateSigPhotoPreview(); }
+  var st = document.getElementById('ap-status'); if (st) { st.style.display = 'block'; st.style.color = 'var(--text3)'; st.textContent = 'Click Save to keep this.'; }
+}
+window.sigUseProfileToggle = sigUseProfileToggle;
+
+// ── Logo for the signature (used by Create with AI).
+function _sigLogoDraw(){
+  var v = (document.getElementById('ap-sig-logo')||{}).value || '';
+  var im = document.getElementById('ap-sig-logo-preview'), rm = document.getElementById('ap-sig-logo-remove'), lb = document.getElementById('ap-sig-logo-lbl');
+  if (im) { im.src = v || ''; im.style.display = v ? 'block' : 'none'; }
+  if (rm) rm.style.display = v ? 'inline-block' : 'none';
+  if (lb) lb.textContent = v ? 'Change logo' : '+ Add logo';
+}
+async function sigLogoUpload(ev){
+  var f = ev && ev.target && ev.target.files && ev.target.files[0]; if (ev && ev.target) ev.target.value = ''; if (!f) return;
+  var st = document.getElementById('ap-status'); if (st) { st.style.display = 'block'; st.style.color = 'var(--text3)'; st.textContent = 'Uploading logo…'; }
+  try { var url = await _siteStoreImage(f, 600); document.getElementById('ap-sig-logo').value = url; _sigLogoDraw(); if (st) { st.style.color = 'var(--green-dk)'; st.textContent = 'Logo ready. Click Save to keep it.'; } }
+  catch(e) { if (st) { st.style.color = 'var(--red-dk)'; st.textContent = 'Logo upload failed: ' + ((e && e.message) || ''); } }
+}
+function sigLogoRemove(){ var h = document.getElementById('ap-sig-logo'); if (h) h.value = ''; _sigLogoDraw(); var st = document.getElementById('ap-status'); if (st) { st.style.display = 'block'; st.style.color = 'var(--text3)'; st.textContent = 'Click Save to keep this.'; } }
+// If they already put a logo on their NestTrack website, offer that one here.
+async function _sigLogoFromSite(){
+  try {
+    var j = await _socialApi('/api/v1/site');
+    var lg = j && j.config && j.config.agent && j.config.agent.logo;
+    var h = document.getElementById('ap-sig-logo');
+    if (lg && /^https?:\/\//.test(lg) && h && !h.value) { h.value = lg; _sigLogoDraw(); }
+  } catch(e) {}
+}
+window.sigLogoUpload = sigLogoUpload; window.sigLogoRemove = sigLogoRemove;
+
+// ── Create with AI: the agent's own AI asks a few questions, writes the signature, and saves it
+// back here with save_website_draft. Nothing is saved to the profile until they press Save.
+function _sigFacts(){
+  var u = userProfile || {}, g = function(id){ var e = document.getElementById(id); return e ? String(e.value || '').trim() : ''; };
+  var name = ((u.firstName || '') + ' ' + (u.lastName || '')).trim() || u.name || '';
+  var rows = [['Name', name], ['Title', u.title || ''], ['Phone', u.phone || ''], ['Email', u.email || ''], ['Brokerage', g('ap-brokerage') || u.brokerage || ''],
+    ['License number', g('ap-license') || u.licenseNumber || ''], ['Tagline', g('ap-tagline') || u.emailTagline || ''], ['Website', u.website || ''],
+    ['Facebook', u.facebook || u.facebookUrl || ''], ['Instagram', u.instagram || u.instagramUrl || ''], ['LinkedIn', u.linkedin || u.linkedinUrl || ''], ['YouTube', u.youtube || u.youtubeUrl || '']];
+  return rows.filter(function(r){ return r[1]; }).map(function(r){ return '- ' + r[0] + ': ' + r[1]; }).join('\n');
+}
+async function sigCreateAI(){
+  var w = null; try { w = window.open('about:blank', '_blank'); } catch(e){}
+  var photo = ''; try { photo = await _sigHostedProfilePhoto(); } catch(e){}
+  var logo = (document.getElementById('ap-sig-logo')||{}).value || '';
+  await aiStatus();
+  var slot = '';
+  if (aiAppFor('website')) { try { slot = (await _socialApi('/api/v1/ai/draft/start', 'POST', { kind: 'signature' })).id || ''; } catch(e){ slot = ''; } }
+  var facts = _sigFacts();
+  var p = 'Help me make my email signature for my real estate emails. Ask me these one at a time, short and friendly, then make it:\n'
+    + '1. Here is what I have on file:\n' + (facts || '(nothing yet)') + '\nShow me this list and ask which ones I want in my signature, and if I want to add anything (like a short tagline).\n'
+    + (photo ? '2. Ask: "Do you want to include your profile photo?" My photo: ' + photo + '\n' : '2. I have no profile photo yet, so leave a photo out.\n')
+    + (logo ? '3. Ask: "Do you want your logo in it?" My logo: ' + logo + '\n' : '3. I have no logo uploaded, so leave a logo out.\n')
+    + '4. Ask what look I want: clean and simple, modern with a colored bar, or classic with the photo on the left. Or I can describe my own.\n'
+    + '5. Ask about colors: any brand colors, or you pick ones that fit the look.\n\n'
+    + 'Then write it as email-safe HTML: one <table> with inline styles only (no <style>, no classes, no scripts), at most 600px wide, fonts like Arial or Helvetica, phone as a tel: link, email as a mailto: link. Use only the photo and logo links above, never other images. Do not make up anything I did not give you.';
+  if (slot) p += '\n\nWhen I say it looks good, save it straight into my NestTrack signature: use the NestTrack tool save_website_draft with draft_id "' + slot + '" and content set to only the HTML, nothing before or after it. Then tell me to go back to NestTrack, check it and press Save.';
+  else p += '\n\nWhen it is ready, give me the HTML in one code block so I can paste it into NestTrack (Profile > Signature > Paste HTML).';
+  var app = await aiOpenChat(p, { win: w, app: aiAppFor('website') });
+  if (!app) return;
+  var nm = aiName(app);
+  if (slot) {
+    if (userProfile) userProfile.sigAiDraft = { id: slot, app: app, at: Date.now() };
+    try { fb.updateDoc(fb.doc(fb.db,'users',_profileUid()), { sigAiDraft: userProfile.sigAiDraft }).catch(function(){}); } catch(e){}
+    _sigAiWait(slot, nm);
+    if (typeof showToast === 'function') showToast(nm + ' opened in a new tab. Answer its questions; your signature fills in here when it’s done.');
+  } else if (typeof showToast === 'function') showToast(nm + ' opened in a new tab. When it gives you the HTML, paste it under Paste HTML.');
+}
+window.sigCreateAI = sigCreateAI;
+var _sigWait = null;
+function _sigAiWait(slot, nm){
+  if (_sigWait) clearInterval(_sigWait);
+  var until = Date.now() + 60 * 60 * 1000, busy = false;
+  _sigWait = setInterval(async function(){
+    if (Date.now() > until) { clearInterval(_sigWait); _sigWait = null; return; }
+    if (busy) return; busy = true;
+    try { var r = await _socialApi('/api/v1/ai/draft?id=' + encodeURIComponent(slot), 'GET');
+      if (r && r.filledAt && r.content) { clearInterval(_sigWait); _sigWait = null; _sigAiShow(r.content, nm); } } catch(e){}
+    busy = false;
+  }, 4000);
+}
+function _sigClean(v){ v = String(v || '').trim(); var m = v.match(/```(?:html)?\s*([\s\S]*?)```/i); return (m ? m[1] : v).trim(); }
+function _sigAiApply(v){
+  setSigMode('html');
+  var t = document.getElementById('ap-sig-html'); if (t) t.value = _sigClean(v);
+  updateSigHtmlPreview();
+  var st = document.getElementById('ap-status'); if (st) { st.style.display = 'block'; st.style.color = 'var(--green-dk)'; st.textContent = 'Your new signature is in. Check the preview, then click Save.'; }
+}
+var _sigReady = '';
+function _sigAiShow(content, nm){
+  var onScreen = !!document.getElementById('ap-sig-html') && document.getElementById('ap-sig-html').offsetParent !== null;
+  if (onScreen) { _sigAiApply(content); _sigAiDone(); if (typeof showToast === 'function') showToast('✓ ' + (nm || 'Your AI') + ' made your signature. Check it, then Save.'); return; }
+  _sigReady = content; _sigAiBar(nm);
+}
+function _sigAiBar(nm){
+  var b = document.getElementById('ap-sig-ai-ready'); if (!b) return;
+  if (!_sigReady) { b.style.display = 'none'; b.innerHTML = ''; return; }
+  b.style.display = 'flex';
+  b.innerHTML = '<div style="display:flex;align-items:center;gap:10px;justify-content:space-between;flex-wrap:wrap;width:100%;background:#EAF6EF;border:1px solid #BFE3CE;border-radius:10px;padding:10px 12px;font-size:13px;margin-bottom:10px;"><div>✨ ' + partnerEsc(nm || 'Your AI') + ' finished your signature.</div><div style="display:flex;gap:6px;"><button type="button" class="btn btn-sm" onclick="sigAiUse()">Use it</button><button type="button" class="btn btn-sm" style="background:none;" onclick="sigAiDismiss()">Dismiss</button></div></div>';
+}
+function sigAiUse(){ if (!_sigReady) return; _sigAiApply(_sigReady); _sigReady = ''; _sigAiBar(); _sigAiDone(); }
+function sigAiDismiss(){ _sigReady = ''; _sigAiBar(); _sigAiDone(); }
+window.sigAiUse = sigAiUse; window.sigAiDismiss = sigAiDismiss;
+function _sigAiDone(){ if (userProfile) userProfile.sigAiDraft = null; try { fb.updateDoc(fb.doc(fb.db,'users',_profileUid()), { sigAiDraft: null }).catch(function(){}); } catch(e){} }
+// On opening Profile: a signature the AI finished after they left shows as a bar to use.
+async function _sigAiCheck(){
+  var d = userProfile && userProfile.sigAiDraft; if (!d || !d.id) return;
+  if (Date.now() - Number(d.at || 0) > 7 * 864e5) { _sigAiDone(); return; }
+  try { var r = await _socialApi('/api/v1/ai/draft?id=' + encodeURIComponent(d.id), 'GET');
+    if (r && r.filledAt && r.content) { _sigReady = r.content; _sigAiBar(aiName(d.app)); }
+    else if (!_sigWait) _sigAiWait(d.id, aiName(d.app));
+  } catch(e) { if (/not found/i.test((e && e.message) || '')) _sigAiDone(); }
+}
+
 function setSigMode(mode){
   mode = (mode==='html')?'html':'simple';
   var h=document.getElementById('ap-sig-mode'); if(h) h.value=mode;
@@ -8910,6 +9062,7 @@ window.updateSigHtmlPreview = updateSigHtmlPreview;
 
 function removeSignaturePhoto(){
   var h=document.getElementById('ap-sig-photo'); if(h) h.value='';
+  var cb=document.getElementById('ap-sig-useprof'); if(cb) cb.checked=false;
   updateSigPhotoPreview();
   var status=document.getElementById('ap-status');
   if(status){ status.style.display='block'; status.style.color='var(--text3)'; status.textContent='Photo removed. Click Save Profile to apply.'; }
@@ -8959,6 +9112,7 @@ function resizeImageToDataUrl(file, maxSize, quality) {
 
 async function saveAgentProfile() {
   if (!isAgent && !isLender) return;
+  try { await _sigSyncProfilePhoto(); } catch(e) {}
   const data = {
     role: 'agent',
     agentId: userProfile.agentId || currentAgent().id || '',
@@ -8983,6 +9137,9 @@ async function saveAgentProfile() {
     emailSignaturePhoto: document.getElementById('ap-sig-photo') ? document.getElementById('ap-sig-photo').value : '',
     emailSignatureMode: document.getElementById('ap-sig-mode') ? (document.getElementById('ap-sig-mode').value||'simple') : 'simple',
     emailSignatureHtmlRaw: document.getElementById('ap-sig-html') ? document.getElementById('ap-sig-html').value : '',
+    emailSigUseProfilePhoto: !!(document.getElementById('ap-sig-useprof') && document.getElementById('ap-sig-useprof').checked),
+    emailSignatureLogo: document.getElementById('ap-sig-logo') ? document.getElementById('ap-sig-logo').value : '',
+    emailSigPhotoFrom: (userProfile && userProfile.emailSigPhotoFrom) || '',
     tcDigestOff: document.getElementById('ap-digest') ? !document.getElementById('ap-digest').checked : false,
     replyToEmail: document.getElementById('ap-replyto') ? document.getElementById('ap-replyto').value.trim() : (userProfile.replyToEmail||''),
     updatedAt: fb.serverTimestamp()
