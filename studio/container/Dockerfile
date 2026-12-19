@@ -8,7 +8,11 @@ RUN apt-get update \
 RUN pip install --no-cache-dir faster-whisper==1.1.1 aiohttp==3.10.11 requests==2.32.3
 
 # Bake the speech model into the image so a cold start never downloads it.
-RUN python -c "from faster_whisper import WhisperModel; WhisperModel('small.en', device='cpu', compute_type='int8', download_root='/models')"
+# The model host sometimes answers "too many requests" to build servers, so try a few times, waiting longer each time.
+RUN for i in 1 2 3 4 5 6; do \
+      python -c "from faster_whisper import WhisperModel; WhisperModel('small.en', device='cpu', compute_type='int8', download_root='/models')" && exit 0; \
+      echo "model download failed, retry $i"; sleep $((i * 20)); \
+    done; exit 1
 
 WORKDIR /app
 COPY server.py render.py /app/
