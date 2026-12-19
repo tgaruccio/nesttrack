@@ -4085,6 +4085,10 @@ textarea.pln-in.short{min-height:140px;}
           </div>
         </div>
       </div>
+      <div id="ap-theme-row" style="display:none;padding-bottom:14px;margin-bottom:14px;border-bottom:1px solid var(--border);">
+        <div style="font-size:13px;font-weight:600;color:var(--text2);margin-bottom:8px;">Theme <span style="font-weight:400;color:var(--text3);font-size:11px;">(testing: only you see this)</span></div>
+        <div id="ap-theme-opts" style="display:flex;gap:8px;flex-wrap:wrap;"></div>
+      </div>
       <div style="padding-bottom:14px;margin-bottom:14px;border-bottom:1px solid var(--border);">
         <label style="display:flex;align-items:center;gap:10px;cursor:pointer;">
           <input type="checkbox" id="ap-digest" checked style="width:18px;height:18px;cursor:pointer;flex-shrink:0;"/>
@@ -8782,6 +8786,7 @@ window.profNudgeFix = profNudgeFix;
 
 function renderAgentProfileEditor() {
   window._apLoaded = false;
+  try { ntThemeDraw(); } catch(e){}
   if (isAgent) {
     loadCustomEmailTemplates().then(function(){ return loadMaintSchedule(); }).then(renderEmailEditorList);
   }
@@ -12579,7 +12584,89 @@ function renderYourTitleCo() {
 window.renderYourTitleCo = renderYourTitleCo;
 
 
+// ── Color themes. Original is the app exactly as built. Another theme swaps the brand greens for
+// its colors on screen only: the shared color variables, the app's stylesheets, and any inline
+// colors as screens draw. Nothing that is sent (emails, texts, pages) is built from the screen,
+// so those keep their colors. Status greens (done, sent, paid) stay green in every theme.
+var NT_THEMES = {
+  original: { name:'Original', swatch:['#3E8A71','#E5F0EB'] },
+  blue: { name:'Soft blue', swatch:['#4F78C0','#EAF0FA'],
+    vars: { '--green':'#4F78C0', '--green-lt':'#EAF0FA', '--green-md':'#C9DAF3', '--green-dk':'#3F67AE', '--bg':'#F5F7FA', '--surface2':'#EEF1F6' },
+    map: { '3E8A71':'4F78C0', '2F6B57':'3F67AE', 'E5F0EB':'EAF0FA', 'B9D8CB':'C9DAF3', 'EEF5F1':'EEF3FB', 'EAF6EF':'EEF3FB', 'BFE3CE':'C9DAF3', '0E3B2E':'22324F', '1B2A24':'22324F', 'F6F5F1':'F5F7FA', 'F1F0EC':'EEF1F6' } }
+};
+var _ntTheme = { key:'original', re:null, to:null, obs:null };
+function _ntHexRgb(h){ return parseInt(h.slice(0,2),16)+', '+parseInt(h.slice(2,4),16)+', '+parseInt(h.slice(4,6),16); }
+function _ntThemeSwap(str){
+  if (!str || !_ntTheme.re) return str;
+  return str.replace(_ntTheme.re, function(m){ var k = m.replace(/\s/g,'').toUpperCase(); return _ntTheme.to[k] || m; });
+}
+function _ntThemeEl(el){
+  if (!el || el.nodeType !== 1 || el.closest('[contenteditable="true"],iframe')) return;
+  ['style','fill','stroke','stop-color','bgcolor','color'].forEach(function(a){
+    var v = el.getAttribute && el.getAttribute(a); if (!v) return;
+    var n = _ntThemeSwap(v); if (n !== v) el.setAttribute(a, n);
+  });
+}
+function _ntThemeTree(root){
+  if (!root || root.nodeType !== 1) return;
+  if (root.nodeName === 'STYLE' || (root.querySelector && root.querySelector('style'))) _ntThemeSheets();
+  _ntThemeEl(root);
+  var all = root.querySelectorAll('[style],[fill],[stroke],[bgcolor]');
+  for (var i = 0; i < all.length; i++) _ntThemeEl(all[i]);
+}
+function _ntThemeSheets(){
+  for (var i = 0; i < document.styleSheets.length; i++) {
+    var sh = document.styleSheets[i], rules; try { rules = sh.cssRules; } catch(e) { continue; }
+    (function walk(rs){ for (var j = 0; j < rs.length; j++) { var r = rs[j];
+      if (r.cssRules && r.cssRules.length && !r.style) { walk(r.cssRules); continue; }
+      if (!r.style || r.selectorText === ':root') continue;
+      for (var k = 0; k < r.style.length; k++) { var pn = r.style[k], pv = r.style.getPropertyValue(pn), nv = _ntThemeSwap(pv);
+        if (nv !== pv) r.style.setProperty(pn, nv, r.style.getPropertyPriority(pn)); }
+    } })(rules);
+  }
+}
+function ntApplyTheme(key){
+  key = NT_THEMES[key] ? key : 'original';
+  if (_ntTheme.key === key) return;
+  if (_ntTheme.key !== 'original') { try { localStorage.setItem('nt_theme', key); } catch(e){} location.reload(); return; }   // going back: reload gives the untouched app
+  var t = NT_THEMES[key]; _ntTheme.key = key;
+  try { localStorage.setItem('nt_theme', key); } catch(e){}
+  if (key === 'original') return;
+  var root = document.documentElement; Object.keys(t.vars).forEach(function(k){ root.style.setProperty(k, t.vars[k]); });
+  _ntTheme.to = {}; var parts = [];
+  Object.keys(t.map).forEach(function(h){ var to = t.map[h];
+    _ntTheme.to['#'+h] = '#'+to; parts.push('#'+h+'(?![0-9a-fA-F])');
+    var rgb = _ntHexRgb(h); _ntTheme.to['RGB('+rgb.replace(/\s/g,'')+')'] = 'rgb('+_ntHexRgb(to)+')'; parts.push('rgb\\(\\s*'+rgb.replace(/, /g,'\\s*,\\s*')+'\\s*\\)');
+  });
+  _ntTheme.re = new RegExp(parts.join('|'), 'gi');
+  _ntThemeSheets(); _ntThemeTree(document.body);
+  _ntTheme.obs = new MutationObserver(function(ms){ ms.forEach(function(m){
+    if (m.type === 'attributes') _ntThemeEl(m.target);
+    else m.addedNodes.forEach(function(n){ if (n.nodeName === 'STYLE' || n.nodeName === 'LINK') { _ntThemeSheets(); setTimeout(_ntThemeSheets, 300); } else _ntThemeTree(n); });
+  }); });
+  _ntTheme.obs.observe(document.body, { childList:true, subtree:true, attributes:true, attributeFilter:['style','fill','stroke'] });
+  _ntTheme.obs.observe(document.head, { childList:true });
+}
+window.ntApplyTheme = ntApplyTheme;
+function ntThemeAllowed(){ return !!(userProfile && userProfile.agentId === 'tom' && !window._manageAsId); }
+function ntThemeDraw(){
+  var row = document.getElementById('ap-theme-row'), box = document.getElementById('ap-theme-opts'); if (!row || !box) return;
+  row.style.display = ntThemeAllowed() ? 'block' : 'none'; if (!ntThemeAllowed()) return;
+  var cur = (userProfile && userProfile.theme) || 'original';
+  box.innerHTML = Object.keys(NT_THEMES).map(function(k){ var t = NT_THEMES[k], on = k === cur;
+    return '<button type="button" onclick="ntPickTheme(\''+k+'\')" style="display:flex;align-items:center;gap:8px;padding:8px 12px;border-radius:10px;cursor:pointer;font-family:inherit;font-size:13px;background:var(--surface);border:2px solid '+(on?'var(--text)':'var(--border)')+';"><span style="width:18px;height:18px;border-radius:50%;background:'+t.swatch[0]+';box-shadow:6px 0 0 '+t.swatch[1]+';margin-right:6px;"></span>'+t.name+'</button>';
+  }).join('');
+}
+async function ntPickTheme(k){
+  if (!ntThemeAllowed()) return;
+  userProfile.theme = k;
+  try { await fb.updateDoc(fb.doc(fb.db,'users',_profileUid()), { theme: k }); } catch(e){}
+  ntThemeDraw(); ntApplyTheme(k);
+}
+window.ntPickTheme = ntPickTheme;
+
 async function showApp() {
+  try { if (ntThemeAllowed() && userProfile.theme && userProfile.theme !== 'original') ntApplyTheme(userProfile.theme); } catch(e){ console.log('theme:', e && e.message); }
   var _sp = document.getElementById('auth-splash'); if (_sp) _sp.style.display = 'none';
   document.getElementById('login-screen').style.display = 'none';
   document.getElementById('app').classList.add('active');
