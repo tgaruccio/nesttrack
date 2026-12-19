@@ -1507,6 +1507,7 @@ setTimeout(function(){
       <div class="sb-pane" data-p="pages">
         <style>.sb-ptabs{display:flex;gap:4px;background:var(--surface2,#f1f3f5);padding:4px;border-radius:10px}.sb-ptabs button{flex:1;border:0;background:transparent;padding:9px 10px;border-radius:8px;font:600 13px inherit;color:var(--text2,#555);cursor:pointer}.sb-ptabs button.on{background:#fff;color:var(--text,#111);box-shadow:0 1px 3px rgba(0,0,0,.12)}.sb-ptabs span{font-weight:500;color:var(--text3,#888)}</style>
         <div id="site-pagelist" style="display:flex;flex-direction:column;gap:10px;">
+          <div id="site-aiwait"></div>
           <div class="sb-ptabs" role="tablist"><button type="button" id="sb-pt-area" onclick="sitePageTab('area')">Area pages <span id="sb-pt-area-n"></span></button><button type="button" id="sb-pt-post" onclick="sitePageTab('post')">Blog posts <span id="sb-pt-post-n"></span></button></div>
           <div id="sb-pp-area" style="display:flex;flex-direction:column;gap:10px;">
             <div class="sb-help">One guide per town you sell in.</div>
@@ -51354,6 +51355,7 @@ async function siteOpen(){
   } catch(e) { if (c) c.textContent = (e && e.message) || 'Your website could not be loaded.'; return; }
   _siteFillForm(); _siteBindForm();
   _siteDrawConn(); _siteDrawPosts(); _siteDrawCats(); _siteDrawBar();
+  _siteAiCheck();
   var t = 'connect'; try { t = localStorage.getItem('ntSiteTab') || ''; } catch(e){}
   siteTab(_site.data.connected ? (t && t !== 'connect' ? t : 'you') : 'connect');
   sitePreviewSoon(true);
@@ -52524,6 +52526,7 @@ async function siteClaude(kind){
   var app = await aiOpenChat(prompt, { win: w, app: aiAppFor('website') });
   if (!app) return;
   var nm = aiName(app);
+  if (slot && (kind === 'post' || kind === 'area')) _siteAiRemember({ id: slot, kind: kind, postId: (_site.editing && _site.editing.id) || '', title: _siteEl('se-title').value.trim(), app: app, at: Date.now() });
   if (slot) { _siteWaitDraft(slot, ctx, nm); _siteToast(nm + ' opened in a new tab. ' + (/\[[A-Z]/.test(prompt) ? 'Answer its question, then it' : 'Press send if it hasn’t started — it') + ' fills this in here when it’s done. Keep this page open.'); return; }
   _siteToast(kind === 'area' ? nm + ' opened in a new tab. When it finishes, copy its whole answer and paste it in the box, then press Fill the page.' : kind === 'restyle' ? nm + ' opened in a new tab. Tell it the look you want, then copy its code into the Restyle box.' : nm + ' opened in a new tab. When it finishes, copy its answer and paste it into the box here.');
 }
@@ -52539,7 +52542,7 @@ function _siteWaitDraft(slot, ctx, nm){
     busy = true;
     try {
       var r = await _socialApi('/api/v1/ai/draft?id=' + encodeURIComponent(slot), 'GET');
-      if (r && r.filledAt && r.content) { clearInterval(w.t); if (_siteAiWait === w) _siteAiWait = null; _siteApplyDraft(ctx, r.content, nm); }
+      if (r && r.filledAt && r.content) { clearInterval(w.t); if (_siteAiWait === w) _siteAiWait = null; if (_siteApplyDraft(ctx, r.content, nm)) _siteAiForget(slot); else _siteAiCheck(); }
     } catch(e){}
     busy = false;
   };
@@ -52580,7 +52583,57 @@ function _siteApplyDraft(ctx, content, nm){
     }
   }
   _siteToast('✓ Filled in by ' + nm + '. Check it over, then save or publish when you’re happy.');
+  return true;
 }
+
+// Blog and area drafts the AI finished while this page was closed or on something else.
+// Remembered on the agent's profile, so they show on any device until opened.
+function _siteAiList(){ var l = (typeof userProfile !== 'undefined' && userProfile && Array.isArray(userProfile.siteAiDrafts)) ? userProfile.siteAiDrafts : []; return l.filter(function(d){ return d && d.id && (Date.now() - Number(d.at || 0)) < 7 * 864e5; }); }
+function _siteAiSave(l){
+  if (typeof userProfile === 'undefined' || !userProfile) return;
+  userProfile.siteAiDrafts = l.slice(-10);
+  try { fb.updateDoc(fb.doc(fb.db,'users',currentUser.uid), { siteAiDrafts: userProfile.siteAiDrafts }).catch(function(){}); } catch(e){}
+}
+function _siteAiRemember(d){ _siteAiSave(_siteAiList().filter(function(x){ return x.id !== d.id; }).concat([d])); }
+function _siteAiForget(id){ _siteAiSave(_siteAiList().filter(function(x){ return x.id !== id; })); _siteAiDraw(); }
+var _siteAiReady = {};
+async function _siteAiCheck(){
+  var l = _siteAiList(), keep = [];
+  for (var i = 0; i < l.length; i++) {
+    var d = l[i];
+    try {
+      var r = await _socialApi('/api/v1/ai/draft?id=' + encodeURIComponent(d.id), 'GET');
+      if (r && r.filledAt && r.content) _siteAiReady[d.id] = r.content;
+      keep.push(d);
+    } catch(e) { if (!/sign in|network|fetch/i.test((e && e.message) || '')) continue; keep.push(d); }   // gone: drop it
+  }
+  if (keep.length !== l.length) _siteAiSave(keep);
+  _siteAiDraw();
+}
+function _siteAiDraw(){
+  var b = _siteEl('site-aiwait'); if (!b) return;
+  var ready = _siteAiList().filter(function(d){ return _siteAiReady[d.id]; });
+  b.innerHTML = ready.map(function(d){
+    return '<div style="display:flex;align-items:center;gap:10px;justify-content:space-between;flex-wrap:wrap;background:#EAF6EF;border:1px solid #BFE3CE;border-radius:10px;padding:10px 12px;font-size:13px;">'
+      + '<div style="min-width:0;">✨ ' + _siteE(aiName(d.app)) + ' finished your ' + (d.kind === 'area' ? 'area page' : 'blog post') + (d.title ? ': <b>' + _siteE(d.title) + '</b>' : '') + '</div>'
+      + '<div style="display:flex;gap:6px;"><button class="btn btn-sm" onclick="siteAiOpen(\'' + _siteE(d.id) + '\')">Open it</button>'
+      + '<button class="btn btn-sm" style="background:none;" onclick="if(confirm(\'Throw away this draft?\')) _siteAiForget(\'' + _siteE(d.id) + '\')">Dismiss</button></div></div>';
+  }).join('');
+  b.style.display = ready.length ? 'flex' : 'none'; b.style.flexDirection = 'column'; b.style.gap = '8px';
+}
+async function siteAiOpen(id){
+  var d = _siteAiList().find(function(x){ return x.id === id; }), v = _siteAiReady[id];
+  if (!d || !v) return;
+  if (_siteAiWait && _siteAiWait.slot === id) { clearInterval(_siteAiWait.t); _siteAiWait = null; }
+  siteTab('pages'); sitePageTab(d.kind === 'area' ? 'area' : 'post');
+  // Its post, if it was saved before; otherwise a new one with the title it was written for.
+  var have = d.postId && ((_site.data && _site.data.posts) || []).some(function(p){ return p.id === d.postId; });
+  await siteEditPost(have ? d.postId : '', d.kind);
+  if (!_site.editing) return;
+  if (!have && d.title) { _siteEl('se-title').value = d.title; siteSlugAuto(); }
+  if (_siteApplyDraft({ kind: d.kind, post: _site.editing }, v, aiName(d.app))) { delete _siteAiReady[id]; _siteAiForget(id); sitePostChanged(); }
+}
+window.siteAiOpen = siteAiOpen; window._siteAiForget = _siteAiForget;
 
 // ── Live preview: every page of the site, clickable like the real thing ──
 function sitePreviewSoon(now){
