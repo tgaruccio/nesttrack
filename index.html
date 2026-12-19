@@ -47627,7 +47627,19 @@ async function _nstApi(path, method, body){
   return j;
 }
 function _nstMin(s){ s=Math.round(s||0); return Math.floor(s/60)+':'+String(s%60).padStart(2,'0'); }
-function _nstRedraw(){ var el=document.getElementById('nst-root'); if(el){ el.innerHTML=_nstHtml(); if(typeof aiRelabel==='function') try { aiRelabel(); } catch(e){} } }
+// Redraws keep what the agent is typing (and where the cursor is) in the headline and instructions boxes.
+function _nstRedraw(){
+  var el=document.getElementById('nst-root'); if(!el) return;
+  var keep={}, a=document.activeElement, fid=null, ss=null, se=null;
+  ['nst-ins','nst-head'].forEach(function(id){ var f=document.getElementById(id); if(f && f.value!==f.defaultValue) keep[id]=f.value; });
+  if(a && el.contains(a) && (a.id==='nst-ins' || a.id==='nst-head')){ fid=a.id; try { ss=a.selectionStart; se=a.selectionEnd; } catch(e){} }
+  el.innerHTML=_nstHtml();
+  Object.keys(keep).forEach(function(id){ var f=document.getElementById(id); if(f) f.value=keep[id]; });
+  if(fid){ var f=document.getElementById(fid); if(f){ f.focus(); try { if(ss!=null) f.setSelectionRange(ss,se); } catch(e){} } }
+  if(typeof aiRelabel==='function') try { aiRelabel(); } catch(e){}
+}
+// True while the agent is typing or dictating in a Nest Studio box: the page then holds still.
+function _nstTyping(){ var a=document.activeElement, r=document.getElementById('nst-root'); return !!(a && r && r.contains(a) && (a.tagName==='TEXTAREA' || a.tagName==='INPUT' || a.isContentEditable)); }
 function _nstHtml(){
   if(_nst.err) return '<div class="soc-empty"><h3>Nest Studio</h3><p>'+partnerEsc(_nst.err)+'</p><button class="btn" onclick="_nst.err=\'\';_nst.list=null;nstLoad()">Try again</button></div>';
   if(!_nst.open){
@@ -47652,7 +47664,7 @@ function _nstHtml(){
     return '<div class="adx-card nst-card'+(_nst.sel===m.id?' on':'')+'" draggable="true" data-id="'+m.id+'" ondragstart="nstDragStart(event)" ondragover="event.preventDefault()" ondrop="nstDrop(event)" onclick="nstSel(\''+m.id+'\')">'
       + '<div class="adx-pic">'+(m.thumb?'<img src="'+m.thumb+'" style="width:100%;height:100%;object-fit:cover;">':'')+'<span class="adx-tag">'+tag+'</span><span class="nst-num">'+(i+1)+'</span></div>'
       + '<div class="adx-body"><div class="adx-nm">'+partnerEsc(m.name||'Untitled')+'</div><div class="adx-sub"'+(st==='error'?' style="color:#B91C1C;"':'')+'>'+line+'</div>'
-      + '<div class="nst-mv"><button title="Move earlier" onclick="event.stopPropagation();nstMove(\''+m.id+'\',-1)">◀</button><button title="Move later" onclick="event.stopPropagation();nstMove(\''+m.id+'\',1)">▶</button><button title="Remove" onclick="event.stopPropagation();nstRemove(\''+m.id+'\')">✕</button></div></div></div>';
+      + '<div class="nst-mv"><button title="Move earlier" onclick="event.stopPropagation();nstMove(\''+m.id+'\',-1)">◀</button><button title="Move later" onclick="event.stopPropagation();nstMove(\''+m.id+'\',1)">▶</button>'+(m.kind==='video' && !up && (st==='ready'||st==='error') ? '<button title="Transcribe again" onclick="event.stopPropagation();nstRetranscribe(\''+m.id+'\')">↻</button>' : '')+'<button title="Remove" onclick="event.stopPropagation();nstRemove(\''+m.id+'\')">✕</button></div></div></div>';
   }).join('');
   var sel=pr.media[_nst.sel], tr='';
   if(sel && sel.kind==='video'){
@@ -47851,11 +47863,13 @@ async function nstRefresh(){
   if(!_nst.sel || !pr.media[_nst.sel]){ var fv=pr.order.map(function(i){ return pr.media[i]; }).filter(function(m){ return m && m.kind==='video'; })[0]; _nst.sel=fv?fv.id:''; }
   var s=pr.media[_nst.sel];
   if(s && s.status==='ready' && !_nst.words[s.id]){ try { var t=await _nstApi('/v1/projects/'+pr.id+'/media/'+s.id+'/transcript'); _nst.words[s.id]=t.words||[]; } catch(e){} }
-  var a=document.activeElement; if(!(a && a.classList && a.classList.contains('nst-t'))) _nstRedraw();
+  var typing=_nstTyping();
+  if(typing){ var sb=document.querySelector('#nst-root .nst-status'); if(sb){ var its=pr.order.map(function(i){ return pr.media[i]; }).filter(Boolean); sb.outerHTML=_nstStatusBar(pr, its); } }
+  else _nstRedraw();
   var rs=(pr.render||{}).status;
   if(rs==='ready' && pr.render.v && _nst.vidFor!==pr.id+':'+pr.render.v) _nstLoadVideo(pr);
   var busy=Object.keys(_nst.ups).length || (_nst.aiWait && _nst.aiWait.pid===pr.id) || rs==='queued' || rs==='rendering' || pr.order.some(function(i){ var m=pr.media[i]; return m && (m.status==='queued'||m.status==='transcribing'); });
-  if(busy && _nst.open) _nst.timer=setTimeout(nstRefresh, 4000);
+  if((busy || typing) && _nst.open) _nst.timer=setTimeout(nstRefresh, 4000);
 }
 function nstSel(id){ _nst.sel=id; nstRefresh(); }
 async function nstRename(t){ t=String(t||'').trim(); if(!_nst.pr || !t || t===_nst.pr.title) return; try { var j=await _nstApi('/v1/projects/'+_nst.pr.id,'POST',{ title:t }); _nst.pr=j.project; } catch(e){ _socToast(e.message); } }
@@ -47865,6 +47879,10 @@ async function nstDelete(){
 }
 async function nstRemove(mid){
   try { var j=await _nstApi('/v1/projects/'+_nst.pr.id+'/media/'+mid,'DELETE',{}); _nst.pr=j.project; if(_nst.sel===mid) _nst.sel=''; nstRefresh(); } catch(e){ _socToast(e.message); }
+}
+// Transcribe a clip again with the latest settings. Its minutes are not counted twice.
+async function nstRetranscribe(mid){
+  try { var j=await _nstApi('/v1/projects/'+_nst.pr.id+'/media/'+mid+'/retranscribe','POST',{}); _nst.pr=j.project; delete _nst.words[mid]; _socToast('Transcribing again…'); nstRefresh(); } catch(e){ _socToast(e.message); }
 }
 async function _nstSaveOrder(order){ _nst.pr.order=order; _nstRedraw(); try { await _nstApi('/v1/projects/'+_nst.pr.id+'/order','POST',{ order:order }); } catch(e){ _socToast(e.message); } }
 function nstMove(mid, d){ var o=_nst.pr.order.slice(), i=o.indexOf(mid), j=i+d; if(i<0||j<0||j>=o.length) return; o.splice(i,1); o.splice(j,0,mid); _nstSaveOrder(o); }

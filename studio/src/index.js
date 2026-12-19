@@ -113,6 +113,17 @@ export class AgentStudio extends DurableObject {
     return m;
   }
 
+  // Transcribe a clip again (better settings, or a bad first try). Minutes are not counted twice.
+  async retranscribe(pid, mid) {
+    const pr = await this._p(pid); const m = pr && pr.media[mid]; if (!m) return { error: 'Not found.' };
+    if (m.kind !== 'video') return { error: 'Only videos have a transcript.' };
+    if (m.status === 'queued' || m.status === 'transcribing') return { error: 'It is already being transcribed.' };
+    if (m.status !== 'ready' && m.status !== 'error') return { error: 'Wait for the upload to finish.' };
+    m.status = 'queued'; m.error = ''; await this._put(pr);
+    await this._enqueue({ type: 'transcribe', pid, mid, retx: m.words != null });
+    return { project: pr };
+  }
+
   async setOrder(pid, order) {
     const pr = await this._p(pid); if (!pr) return null;
     const keep = (order || []).filter(id => pr.media[id]);
@@ -219,12 +230,13 @@ export class AgentStudio extends DurableObject {
   }
 
   async _finishTranscribe(uid, job, res) {
-    await this.env.STUDIO.put(transcriptKey(uid, job.pid, job.mid), JSON.stringify({ words: res.words, duration: res.duration }),
+    await this.env.STUDIO.put(transcriptKey(uid, job.pid, job.mid), JSON.stringify({ words: res.words, duration: res.duration, check: res.check || null }),
       { httpMetadata: { contentType: 'application/json' } });
     const cost = jobCost(res);
     await this._mark(job.pid, job.mid, { status: 'ready', duration: res.duration || 0, words: (res.words || []).length,
       stats: { cpu: res.cpu, wall: res.wall, cost }, error: '' });
-    await this._addCost(res.duration || 0, cost);
+    // a re-transcribe of a clip already counted does not use the agent's minutes again
+    await this._addCost(job.retx ? 0 : (res.duration || 0), cost);
   }
 
   async _startRender(uid, job) {
@@ -295,7 +307,7 @@ export class AgentStudio extends DurableObject {
       } catch (e) { st = { wait: true }; }         // engine busy starting: look again shortly
       const age = Date.now() - run.at;
       try {
-        if (st.gone) { await this.ctx.storage.delete('running'); await this._retryOrFail(run.job, 'The editing server restarted. Tap Make my video to try again.'); }
+        if (st.gone) { await this.ctx.storage.delete('running'); await this._retryOrFail(run.job, 'The editing server restarted. Please try again.'); }
         else if (st.status === 'done') {
           if (run.job.type === 'render') await this._finishRender(uid, run.job, st.result || {}, run.jid);
           else await this._finishTranscribe(uid, run.job, st.result || {});
@@ -459,6 +471,10 @@ export default {
         if (seg[4] === 'transcript' && req.method === 'GET') {
           const o = await env.STUDIO.get(transcriptKey(uid, pid, mid));
           return o ? new Response(o.body, { headers: { ...h, 'Content-Type': 'application/json' } }) : out({ ok: false, error: 'Not ready yet.' }, 404);
+        }
+        if (seg[4] === 'retranscribe' && req.method === 'POST') {
+          const rr = await ag.retranscribe(pid, mid);
+          return rr.error ? out({ ok: false, error: rr.error }, 400) : out({ ok: true, project: rr.project });
         }
         if (seg.length === 4 && req.method === 'DELETE') {
           const pr = await ag.removeMedia(pid, mid); if (!pr) return out({ ok: false, error: 'Not found.' }, 404);

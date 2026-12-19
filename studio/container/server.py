@@ -54,14 +54,63 @@ def transcribe_file(path):
                           "-ac", "1", "-ar", "16000", "-"], capture_output=True).stdout
     audio = np.frombuffer(raw, np.float32)
     if audio.size == 0:
-        return []                # no sound track
-    segs, _ = model().transcribe(audio, language="en", word_timestamps=True,
-                                 vad_filter=True, beam_size=5)
+        return [], {"flags": [], "verbatim": []}   # no sound track
+    # Same settings as Tom's Claude editor: no skipping quiet parts, and a prompt that makes Whisper
+    # write down the ums, uhs and restarts instead of tidying them away.
+    segs, _ = model().transcribe(audio, language="en", word_timestamps=True, vad_filter=False,
+                                 beam_size=5, initial_prompt=FILLER_PROMPT)
     words = []
     for s in segs:
         for w in (s.words or []):
-            words.append([w.word.strip(), round(w.start, 2), round(w.end, 2)])
-    return words
+            words.append([w.word.strip(), round(float(w.start), 2), round(float(w.end), 2)])
+    return words, stutter_check(audio, words)
+
+
+FILLER_PROMPT = "Um, uh, so, like, you know, I mean."
+VERBATIM_PROMPT = ("Verbatim with every false start, repeat and stutter: I, I, uh, seven, seventy, "
+                   "a difference of, a difference of.")
+SR, FR = 16000, 320
+
+
+def _silences(audio, a, b, floor=-38, min_s=0.2):
+    seg = audio[int(a * SR):int(b * SR)]
+    n = len(seg) // FR
+    if n < 2:
+        return []
+    db = 20 * np.log10(np.sqrt(np.mean(seg[:n * FR].reshape(n, FR) ** 2, axis=1)) + 1e-9)
+    out, start = [], None
+    for i, d in enumerate(db):
+        t = a + i * FR / SR
+        if d < floor and start is None:
+            start = t
+        elif d >= floor and start is not None:
+            if t - start >= min_s:
+                out.append([round(float(start), 2), round(float(t), 2)])
+            start = None
+    return out
+
+
+def stutter_check(audio, words):
+    """The stutter check from Tom's editor: words that are stretched or hide a silence (often a
+    false start Whisper swallowed), plus a second word-for-word pass in overlapping 14 s windows."""
+    flags = []
+    for i, (t, a, b) in enumerate(words):
+        sil = _silences(audio, a, b) if b - a > 0.35 else []
+        if b - a > 1.0 or sil:
+            flags.append([i, float(a), float(b), t, sil])
+    verbatim, end, a = [], len(audio) / SR, 0.0
+    while a < end:
+        b = min(end, a + 14)
+        segs, _ = model().transcribe(audio[int(a * SR):int(b * SR)], language="en", beam_size=5,
+                                     vad_filter=False, initial_prompt=VERBATIM_PROMPT,
+                                     condition_on_previous_text=False)
+        txt = "".join(g.text for g in segs).strip()
+        if txt:
+            verbatim.append([round(float(a), 1), round(float(b), 1), txt])
+        if b >= end:
+            break
+        a += 12
+    return {"flags": flags, "verbatim": verbatim}
 
 
 def _mid(v):
@@ -121,12 +170,12 @@ async def _run(jid, fn, *args):
 
 def _do_transcribe(path, mid):
     dur = probe_duration(path)
-    words = transcribe_file(path)
+    words, check = transcribe_file(path)
     try:
         R.ensure_proxy(mid)      # the light working copy, so the first render is quick too
     except Exception:
         pass
-    return {"duration": round(dur, 2), "words": words}
+    return {"duration": round(dur, 2), "words": words, "check": check}
 
 
 def _do_render(spec, out):
