@@ -1,6 +1,6 @@
 // The editing guide the agent's AI gets with get_studio_video: the same rules and edit format as Tom's
 // Claude editor (nesttrack-video-edit), without anything specific to one agent.
-export const GUIDE_VERSION = 1;
+export const GUIDE_VERSION = 2;
 export const GUIDE = `NEST STUDIO EDITOR GUIDE (v${GUIDE_VERSION})
 You are the editor. Nest Studio's render server is the studio: you write one edit (nesttrack.edit/1) with save_studio_edit({ video_id, edit: {...} }), it is checked at once (fix anything it reports), then render_studio_video. Make it feel produced, not busy, and do everything the agent asked that this guide supports. If they ask for something listed under NOT YET, say so plainly in your reply; never drop a request silently.
 
@@ -59,6 +59,20 @@ LOOK
 - grade.look: film | warm | cool | none at intensity 0.2–0.35.
 - captions: phrase captions, word-highlighted. Vertical: maxWords 5, yPct 0.72 (never lower than 0.78). Wide: maxWords 6, yPct 0.9. Spell local names right with captions.fixes ("" hides a word).
 
+ANIMATED SCENES (the editorial look: when the agent asks for animation, motion graphics or "the produced look")
+A calm, premium keynote feel: ivory canvas, charcoal section screens, bold sans type with ONE italic-serif accent word, the speaker's face gliding between layouts, captions built in. A scene covers a stretch of the finished video from one kept word to another; the speaker's voice and the sound effects keep playing. Add them in the edit as "scenes": [ ... ] (at most 8, 180 s in all, never overlapping):
+{ "src": "<clip_id>", "fromWord": 1, "toWord": 40, "accents": [12, 27], "focus": "50% 35%",
+  "beats": [
+    { "face": "full", "pieces": [ { "type": "headline", "text": "Why new builds sell in *a week*", "firstFrame": true } ] },
+    { "atWord": 9, "face": "bubble", "canvas": "light", "pieces": [ { "type": "kicker", "text": "01 · THE MARKET" }, { "type": "headline", "text": "Buyers want *move-in ready*" } ] },
+    { "atWord": 21, "face": "card", "canvas": "dark", "pieces": [ { "type": "stat", "value": 9, "suffix": " days", "label": "average time on market" }, { "type": "tag", "text": "Westlake", "atWord": 24 } ] },
+    { "atWord": 33, "face": "full", "pieces": [ { "type": "tag", "text": "New build", "atWord": 35 } ] } ] }
+- Beats start at a spoken word (atWord; the first beat starts with the scene). Face layouts: full (fills the frame, slow push), bubble (small circle bottom-right over a graphic), card (face card in one half, headline in the other), boxed (small on black: only for a "the usual way vs my way" contrast, with "plain": [[fromWord, toWord]] for plain captions). Canvas: face, light (home base), dark (section screens, big moments), black. Change layout with the idea, every 3-6 s in shorts; never one layout for more than ~15 s.
+- Pieces: headline (text; *one* accent word in stars, | breaks a line; firstFrame: true on the opening headline of a short, so it shows on frame 0), kicker ("01 · THE SYSTEM", numbered sections), tag (a white pill beside the head on full: the noun they're saying), stat (value, prefix, suffix, label: counts up; only numbers they say), docs (titles: up to 4 card names dropping onto a file, label: for systems, checklists, templates), bigwords (a section screen: a few big words on dark). A piece can have its own atWord; otherwise it enters just after its beat. bubble and card take a kicker + headline; full takes tag, stat and the opening headline.
+- accents: word numbers whose caption word gets the italic accent (one per caption line, the word that carries the meaning).
+- Inside a scene, skip overlays and the headline overlay: the scene has its own type and captions. A short can be animated end to end; long videos animate the intro and 2-4 key sections (20-60 s each).
+- Words on screen are the speaker's words; numbers only ones they say. Scenes take longer to render (about 6 s per second of scene). Check every beat with get_studio_frames after the render.
+
 HOOKS AND ENDINGS
 - The first 1–2 s decide the view: put the speaker's strongest complete line first (a number, a twist, a strong opinion) as its own segment, then transIn flash or whip into the start. Never a line that needs context.
 - End on the payoff line. Vertical videos: no outro. YouTube: endscreen + dip.
@@ -68,4 +82,4 @@ RULES
 - No name card by default. Licensed music only (music is NOT YET available here).
 - Keep the speaker's meaning: never cut words in a way that changes what they said.
 
-NOT YET (tell the agent these are coming and do everything else): animated scenes (the editorial / motion-graphics look), music beds, AI voiceovers, screen-recording zooms and click highlights, face-follow, background removal.`;
+NOT YET (tell the agent these are coming and do everything else): music beds, AI voiceovers, screen-recording zooms and click highlights, face-follow, background removal.`;

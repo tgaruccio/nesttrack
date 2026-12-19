@@ -95,6 +95,28 @@ function strip(o) {                       // nothing in an AI edit may point at 
   return r;
 }
 
+// Animated scenes (the editorial look) cover stretches of the finished video, from one spoken word to another.
+const SCENE_SECS_MAX = 180;
+function checkScenes(list, compiled, media) {
+  if (!Array.isArray(list) || !list.length) return [];
+  if (list.length > 8) throw new Error('At most 8 animated scenes per video.');
+  const out = []; let total = 0, lastEnd = -1;
+  const pos = (src, i, end) => { const ws = compiled.words.filter(w => w.src === src && w.text !== '' && (end ? w.i <= i : w.i >= i)); const w = end ? ws[ws.length - 1] : ws[0]; return w ? (end ? w.outEndMs : w.outStartMs) : null; };
+  list.forEach((sc, k) => {
+    if (!sc || !media[sc.src]) throw new Error('Scene ' + (k + 1) + ' needs src: a clip_id.');
+    const a = parseInt(sc.fromWord, 10), b = parseInt(sc.toWord, 10);
+    if (!(a > 0 && b >= a)) throw new Error('Scene ' + (k + 1) + ' needs fromWord and toWord (word numbers, from <= to).');
+    const s = pos(sc.src, a, false), e = pos(sc.src, b, true);
+    if (s == null || e == null || e <= s) throw new Error('Scene ' + (k + 1) + ': those words are not in the cut. Use kept words.');
+    if (s < lastEnd) throw new Error('Scene ' + (k + 1) + ' overlaps the scene before it.');
+    lastEnd = e; total += (e - s) / 1000;
+    if (!Array.isArray(sc.beats) || !sc.beats.length) throw new Error('Scene ' + (k + 1) + ' needs beats.');
+    out.push({ src: sc.src, fromWord: a, toWord: b, beats: sc.beats.slice(0, 40), accents: Array.isArray(sc.accents) ? sc.accents : [], plain: Array.isArray(sc.plain) ? sc.plain : [], focus: sc.focus });
+  });
+  if (total > SCENE_SECS_MAX) throw new Error('Animated scenes can cover at most ' + SCENE_SECS_MAX + ' seconds of a video.');
+  return out;
+}
+
 // project + edit settings + transcripts → { doc, media, compiled } ready for the editing server.
 export function buildDoc(project, edit, transcripts, override) {
   const horiz = edit.aspect === '16:9';
@@ -166,5 +188,23 @@ export function buildDoc(project, edit, transcripts, override) {
     compiled = compile(doc, mediaForCompile);
   }
   for (const o of doc.overlays) if (o.kind === 'broll' && (!o.broll || !media[o.broll.src])) throw new Error('B-roll ' + o.id + ' needs broll: { src: a clip_id or photo_id }.');
-  return { doc, media, compiled };
+  const scenes = checkScenes(aiDoc && aiDoc.scenes, compiled, media);
+  if (scenes.length) {
+    // the scene kit's sounds, under the voice: whoosh on a layout change, pop on tags and stat cards, tick on section kickers
+    doc.audio = Object.assign({}, doc.audio); doc.audio.sfx = (doc.audio.sfx || []).slice();
+    for (const sc of scenes) {
+      let prev = null;
+      (sc.beats || []).forEach((b, k) => {
+        const face = b.face || 'full', at = k === 0 ? sc.fromWord : b.atWord;
+        if (k > 0 && face !== prev) doc.audio.sfx.push({ name: 'whoosh', src: sc.src, atWord: at, offsetMs: -150, gainDb: -16 });
+        prev = face;
+        (b.pieces || []).forEach(p => {
+          const w = p.atWord || at, nm = p.type === 'kicker' ? 'tick' : (p.type === 'tag' || p.type === 'stat') ? 'pop' : null;
+          if (nm) doc.audio.sfx.push({ name: nm, src: sc.src, atWord: w, offsetMs: 350, gainDb: -16 });
+        });
+      });
+    }
+    compiled = compile(doc, mediaForCompile);
+  }
+  return { doc, media, compiled, scenes };
 }

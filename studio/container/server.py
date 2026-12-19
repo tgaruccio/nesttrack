@@ -230,6 +230,103 @@ def _photo_jpg(mid):
     return jpg
 
 
+REMO_DIR = os.environ.get("REMO_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "remo"))
+SCENE_FACES = ("full", "bubble", "card", "boxed")
+SCENE_CANVAS = ("face", "light", "dark", "black")
+SCENE_PIECES = ("kicker", "headline", "tag", "stat", "docs", "bigwords")
+
+
+def _scene_props(sc, comp, fps, W, H):
+    """An animated scene from the AI's beat sheet (anchored to word numbers) -> the scene kit's props
+    (frames, words relative to the scene). Only data: the kit's own code places every piece."""
+    src, a, b = str(sc.get("src") or ""), int(sc.get("fromWord") or 0), int(sc.get("toWord") or 0)
+    ws = [w for w in comp["words"] if w["src"] == src and a <= w["i"] <= b and w["text"] != ""]
+    if not ws:
+        raise RuntimeError("A scene has no kept words between word %d and %d." % (a, b))
+    fr = 1000.0 / fps
+    start = int(max(0, ws[0]["outStartMs"] - 120) // fr * fr)
+    end = min(comp["durationMs"], -(-(ws[-1]["outEndMs"] + 250) // fr) * fr)
+    words = [{"i": w["i"], "text": w["text"], "s": w["outStartMs"] - start, "e": w["outEndMs"] - start} for w in ws]
+    def frame_of(i):
+        for w in words:
+            if w["i"] >= i:
+                return int(round(w["s"] / fr))
+        return int(round(words[-1]["s"] / fr))
+    nfr = int(round((end - start) / fr))
+    beats = []
+    for bt in (sc.get("beats") or [])[:40]:
+        at = 0 if not beats else frame_of(int(bt.get("atWord") or a))
+        pieces = []
+        for pc in (bt.get("pieces") or [])[:6]:
+            t = pc.get("type")
+            if t not in SCENE_PIECES:
+                continue
+            q = {"type": t}
+            for k in ("text", "prefix", "suffix", "label"):
+                if pc.get(k) is not None:
+                    q[k] = str(pc[k])[:140]
+            if pc.get("value") is not None:
+                try: q["value"] = float(pc["value"])
+                except (TypeError, ValueError): continue
+            if isinstance(pc.get("titles"), list):
+                q["titles"] = [str(x)[:60] for x in pc["titles"][:4]]
+            if pc.get("atWord") is not None:
+                q["at"] = frame_of(int(pc["atWord"]))
+            if pc.get("firstFrame"):
+                q["firstFrame"] = True
+                q["at"] = at
+            pieces.append(q)
+        beats.append({"at": at, "face": bt.get("face") if bt.get("face") in SCENE_FACES else "full",
+                      "canvas": bt.get("canvas") if bt.get("canvas") in SCENE_CANVAS else None, "pieces": pieces})
+    if not beats:
+        beats = [{"at": 0, "face": "full", "pieces": []}]
+    plain = [[frame_of(int(x[0])), frame_of(int(x[1]))] for x in (sc.get("plain") or []) if isinstance(x, list) and len(x) == 2]
+    props = {"width": W, "height": H, "fps": fps, "durationInFrames": max(1, nfr), "words": words,
+             "accents": [int(x) for x in (sc.get("accents") or [])][:80], "plain": plain,
+             "focus": str(sc.get("focus") or "50% 35%")[:20], "beats": beats}
+    return props, start, end
+
+
+def _add_scenes(ep, out_dir, scenes, args):
+    """Animated scenes: render the edit once more without burned text (the footage the scene moves around),
+    build each scene with the kit, then lay the scenes over the finished video (its sound stays as it is)."""
+    clean = os.path.join(out_dir, "clean")
+    r = subprocess.run(["node", os.path.join(ENGINE_DIR, "render.js"), ep, clean, "--all", "--clean"] + (["--draft"] if "--draft" in args else []),
+                       capture_output=True, text=True, cwd=out_dir)
+    if r.returncode != 0 or not os.path.exists(os.path.join(clean, "render.mp4")):
+        raise RuntimeError("The clean pass for the animated scenes did not finish.")
+    comp = json.load(open(os.path.join(out_dir, "out", "compiled.json")))
+    F = comp["format"]
+    done = []
+    for k, sc in enumerate(scenes):
+        props, a, b = _scene_props(sc, comp, F["fps"], F["width"], F["height"])
+        jd = os.path.join(out_dir, "scene%d" % k)
+        os.makedirs(jd, exist_ok=True)
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", "%.4f" % (a / 1000.0), "-i", os.path.join(clean, "render.mp4"),
+                        "-t", "%.4f" % ((b - a) / 1000.0), "-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-an",
+                        os.path.join(jd, "src.mp4")], check=True)
+        with open(os.path.join(jd, "props.json"), "w") as f:
+            json.dump(props, f)
+        env = dict(os.environ, CHROME_PATH=os.environ.get("CHROME_PATH", "/usr/bin/chromium"))
+        rr = subprocess.run(["node", os.path.join(REMO_DIR, "scene.mjs"), jd], capture_output=True, text=True, env=env)
+        if rr.returncode != 0 or not os.path.exists(os.path.join(jd, "scene.mp4")):
+            tail = [l for l in (rr.stderr or rr.stdout or "").splitlines() if l.strip()][-1:] or ["unknown error"]
+            raise RuntimeError(("Animated scene %d did not render: %s" % (k + 1, tail[0]))[:300])
+        done.append((os.path.join(jd, "scene.mp4"), a / 1000.0, b / 1000.0))
+    # Overlay every scene at its place; the finished video's sound (voice, sound effects) is kept as it is.
+    out = os.path.join(out_dir, "out", "render.mp4")
+    ins, g, last = ["-i", out], "", "[0:v]"
+    for k, (f, a, b) in enumerate(done):
+        ins += ["-itsoffset", "%.4f" % a, "-i", f]
+        g += "%s[%d:v]overlay=enable='between(t,%.4f,%.4f)':eof_action=pass[v%d];" % (last, k + 1, a, b - 0.001, k)
+        last = "[v%d]" % k
+    tmp = out + ".scenes.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-y"] + ins + ["-filter_complex", g.rstrip(";"), "-map", last, "-map", "0:a",
+                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "18" if "--draft" not in args else "21", "-pix_fmt", "yuv420p",
+                    "-c:a", "copy", "-movflags", "+faststart", tmp], check=True)
+    os.replace(tmp, out)
+
+
 def _do_edit(payload, out_dir):
     """payload = { edit: nesttrack.edit/1 (sources filled in by Nest Studio), media: { mid: { kind, duration, words } },
     final: bool }. Writes the editor's working folder and runs the same renderer Tom's Claude editor uses."""
@@ -275,6 +372,9 @@ def _do_edit(payload, out_dir):
     out = os.path.join(out_dir, "out", "render.mp4")
     if not os.path.exists(out):
         raise RuntimeError("The editor finished without a video.")
+    scenes = [sc for sc in (payload.get("scenes") or []) if isinstance(sc, dict)][:8]
+    if scenes:
+        _add_scenes(ep, out_dir, scenes, args)
     res = {"duration": round((info.get("durationMs") or 0) / 1000, 2), "findings": info.get("findings") or [],
            "sfx": info.get("sfx", 0), "bytes": os.path.getsize(out)}
     srt = os.path.join(out_dir, "out", "captions.srt")

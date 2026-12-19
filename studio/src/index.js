@@ -162,10 +162,10 @@ export class AgentStudio extends DurableObject {
     if (P.doc && typeof P.doc === 'object' && !Array.isArray(P.doc)) {
       if (JSON.stringify(P.doc).length > 300000) return { error: 'That edit is too large.' };
       try {
-        const { compiled } = buildDoc(pr, e, await this._transcripts(pr), P.doc);
+        const { compiled, scenes } = buildDoc(pr, e, await this._transcripts(pr), P.doc);
         const f = compiled.findings.filter(x => x.type !== 'silence_removed');
         check = { seconds: Math.round(compiled.durationMs / 100) / 10, captionPages: compiled.captions.length, overlays: compiled.overlays.length,
-                  soundEffects: (compiled.sfx || []).length, blockers: f.filter(x => x.blocker), warnings: f.filter(x => !x.blocker) };
+                  soundEffects: (compiled.sfx || []).length, animatedScenes: scenes.length, blockers: f.filter(x => x.blocker), warnings: f.filter(x => !x.blocker) };
       } catch (err) { return { error: 'The edit was not saved: ' + String(err.message || err).slice(0, 300) }; }
       e.doc = P.doc;
     }
@@ -298,12 +298,12 @@ export class AgentStudio extends DurableObject {
   async _startRender(uid, job) {
     const pr = await this._p(job.pid); if (!pr) return null;
     const edit = Object.assign(defaultEdit(pr), pr.edit || {});
-    const { doc, media, compiled } = buildDoc(pr, edit, await this._transcripts(pr));
+    const { doc, media, compiled, scenes } = buildDoc(pr, edit, await this._transcripts(pr));
     const est = Math.round(compiled.durationMs / 1000);
     await this._markRender(pr.id, { status: 'rendering', startedAt: Date.now(), est, aspect: edit.aspect, look: edit.look, findings: compiled.findings.filter(x => x.type !== 'silence_removed').slice(0, 20) });
     const eng = engine(this.env, uid);
     await this._ensureFiles(eng, uid, pr.id, Object.keys(media));
-    const r = await eng.fetch(new Request('http://engine/jobs/edit', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ edit: doc, media, final: !!job.final }) }));
+    const r = await eng.fetch(new Request('http://engine/jobs/edit', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ edit: doc, media, scenes, final: !!job.final }) }));
     const j = await r.json().catch(() => ({}));
     if (!j.ok) throw new Error(j.error || ('The editing server did not start the video (' + r.status + ').'));
     return j.job;
