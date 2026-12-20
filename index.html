@@ -21573,59 +21573,46 @@ async function sendNewsletter() {
   if (btn) btn.disabled = true;
   if (status) { status.style.display = 'block'; status.textContent = 'Sending...'; }
 
-  // ── Per-tenant send cap: ask the worker how many we're allowed to send right now ──
-  var _capAgent = (userProfile && userProfile.agentId) || '';
-  if (_capAgent) {
-    try {
-      var _gr = await fetch(PROXY_URL, { method:'POST', headers:{'Content-Type':'application/json','X-Action':'bulk-email-gate'}, body: JSON.stringify({ agentId:_capAgent, requested: recipients.length }) });
-      var _gate = await _gr.json();
-      if (_gate && typeof _gate.allowed === 'number' && _gate.allowed < recipients.length) {
-        if (_gate.allowed <= 0) {
-          if (status) status.textContent = '';
-          if (btn) btn.disabled = false;
-          alert('You\'ve hit your sending limit (' + (_gate.dailyCap||'?') + '/day, ' + (_gate.monthlyCap||'?') + '/month). Try again later.');
-          return;
-        }
-        if (!confirm('You can send ' + _gate.allowed + ' of ' + recipients.length + ' right now (sending limit reached). Send the first ' + _gate.allowed + '?')) {
-          if (status) status.textContent = '';
-          if (btn) btn.disabled = false;
-          return;
-        }
-        recipients = recipients.slice(0, _gate.allowed);
-      }
-    } catch(_e) { /* gate unavailable -> fail open so a worker hiccup never blocks a legit send */ }
-  }
-
+  // Sent from the server: the newsletter goes out a few hundred a minute even if this page closes.
+  // The server adds the unsubscribe link and header, skips anyone who unsubscribed, bounced or
+  // marked spam, counts the monthly cap, and pauses a send that starts bouncing.
   var agentName = ((userProfile && userProfile.firstName)||'') + ' ' + ((userProfile && userProfile.lastName)||'');
   agentName = agentName.trim() || (userProfile && userProfile.name) || 'Your Agent';
-  var sent = 0, failed = 0;
-
-  for (var i = 0; i < recipients.length; i++) {
-    var client = recipients[i];
-    if (!client.email) { failed++; continue; }
-    var first = client.firstName || 'there';
-    // Tokens anywhere in the body or subject. Escaped, because a name is user data and
-    // ends up inside HTML.
-    var personalBody = '<p style="font-size:16px;font-weight:300;margin:0 0 10px;">Hi ' + partnerEsc(first) + ',</p>' + _nlMerge(body, client);
-    var personalSubject = _nlMerge(subject, client);
-    var html = nsEmailWrap(agentName, personalSubject, personalBody, userProfile);
-    var payload = { to: clientToList(client), subject: personalSubject, html: html, from: agentHiFromField(), reply_to: agentReplyTo(), signature: agentSignatureHtml() };
-    if (ccList.length) payload.cc = ccList;
-    try {
-      await fetch(PROXY_URL, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-Action': 'email' },
-        body: JSON.stringify(payload)
-      });
-      sent++;
-      if (client.uid) logEmailActivity(client.uid, subject, 'newsletter');   // log the template, not one person's copy
-      if (status) status.textContent = 'Sending... ' + sent + ' of ' + recipients.length;
-    } catch(e) { failed++; }
-    if (i < recipients.length - 1) await new Promise(function(r){ setTimeout(r, 200); });
+  var tplBody = '<p style="font-size:16px;font-weight:300;margin:0 0 10px;">Hi {first},</p>' + body;
+  var tplHtml = nsEmailWrap(agentName, subject, tplBody, userProfile);
+  var sig = agentSignatureHtml();
+  if (sig && String(sig).trim()) tplHtml = tplHtml + sig;
+  var list = recipients.map(function(c){ return { to: clientToList(c), f: c.firstName||'', l: c.lastName||'' }; })
+                       .filter(function(r){ return r.to.length; });
+  var j;
+  try {
+    j = await _socialApi('/api/v1/email/newsletter', 'POST', { subject: subject, html: tplHtml, recipients: list, cc: ccList,
+      from: agentHiFromField(), reply_to: agentReplyTo(), agentName: agentName });
+  } catch(e) {
+    if (btn) btn.disabled = false;
+    if (status) status.textContent = '';
+    alert(e.message);
+    return;
   }
-
+  recipients.forEach(function(c){ if (c.uid) logEmailActivity(c.uid, subject, 'newsletter'); });   // log the template, not one person's copy
   if (btn) btn.disabled = false;
-  if (status) status.textContent = '✓ Sent to ' + sent + ' recipient' + (sent!==1?'s':'') + (failed?' · '+failed+' failed':'') + '.';
+  var extra = [];
+  if (j.skipped) extra.push(j.skipped + ' skipped (unsubscribed or bounced before)');
+  if (j.cut) extra.push(j.cut + ' not sent: over your sending limit');
+  if (status) status.textContent = '✓ Sending to ' + j.total + ' recipient' + (j.total!==1?'s':'') + ' now. You can close this page; it keeps going.' + (extra.length ? ' · ' + extra.join(' · ') : '');
+  _nlWatch(j.id);
+}
+// Shows how a newsletter is going while the page is open.
+async function _nlWatch(id, tries){
+  tries = tries || 0;
+  var status = document.getElementById('nl-status'); if (!status || tries > 120) return;
+  try {
+    var r = await _socialApi('/api/v1/email/newsletter?id=' + encodeURIComponent(id), 'GET');
+    if (r.status === 'done') { status.textContent = '✓ Sent to ' + r.sent + ' recipient' + (r.sent!==1?'s':'') + (r.failed ? ' · ' + r.failed + ' failed' : '') + '.'; return; }
+    if (r.status === 'paused') { status.textContent = 'Paused after ' + r.sent + ': ' + (r.note || 'too many bounces or spam reports') + ' Contact NestTrack support.'; return; }
+    status.textContent = 'Sending… ' + r.sent + ' of ' + r.total + '. You can close this page; it keeps going.';
+  } catch(e) {}
+  setTimeout(function(){ _nlWatch(id, tries + 1); }, 15000);
 }
 window.sendNewsletter = sendNewsletter;
 
