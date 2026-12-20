@@ -6,6 +6,12 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 
 RUN pip install --no-cache-dir faster-whisper==1.1.1 aiohttp==3.10.11 requests==2.32.3
+# Face-follow (YuNet face detector) and background removal (Robust Video Matting).
+RUN pip install --no-cache-dir opencv-python-headless==4.10.0.84 onnxruntime==1.20.1 \
+ && mkdir -p /models \
+ && python -c "import urllib.request as u; u.urlretrieve('https://media.githubusercontent.com/media/opencv/opencv_zoo/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx', '/models/face_yunet.onnx'); u.urlretrieve('https://github.com/PeterL1n/RobustVideoMatting/releases/download/v1.0.0/rvm_mobilenetv3_fp32.onnx', '/models/rvm.onnx')" \
+ && python -c "import os; assert os.path.getsize('/models/face_yunet.onnx') > 100000 and os.path.getsize('/models/rvm.onnx') > 10000000"
+
 
 # Bake the speech model into the image so a cold start never downloads it.
 # The model host sometimes answers "too many requests" to build servers, so try a few times, waiting longer each time.

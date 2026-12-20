@@ -81,7 +81,7 @@ import compilerPkg from './compiler.cjs';
 const { compile } = compilerPkg;
 
 const DOC_KEYS = ['segments', 'overlays', 'pauses', 'reframe', 'grade', 'captions', 'chapters', 'chapterCards', 'audio'];
-const SRC_KEYS = ['cropX', 'cropY', 'role'];
+const SRC_KEYS = ['cropX', 'cropY', 'role', 'follow', 'screen'];
 
 // Transcript words [text, start s, end s] → the editor's { i, text, startMs, endMs } (i counts from 1).
 export function engineWords(words) {
@@ -130,6 +130,7 @@ export function buildDoc(project, edit, transcripts, override) {
   ((aiDoc && aiDoc.sources) || []).forEach(s => { if (s && s.id) aiSrc[s.id] = s; });
   for (const mid of project.order) {
     const m = project.media[mid]; if (!m || m.status !== 'ready') continue;
+    if (m.kind === 'audio') { media[mid] = { kind: 'audio', duration: m.duration || 0, words: [] }; continue; }   // music tracks: not a picture source
     const so = { id: mid, mediaId: mid, role: m.kind === 'photo' ? 'broll' : 'presenter' };
     const a = aiSrc[mid] || {};
     SRC_KEYS.forEach(k => { if (a[k] != null) so[k] = a[k]; });
@@ -157,7 +158,8 @@ export function buildDoc(project, edit, transcripts, override) {
       if (d[k] == null) return;
       doc[k] = (k === 'captions' || k === 'audio' || k === 'pauses' || k === 'reframe' || k === 'grade') && typeof d[k] === 'object' && !Array.isArray(d[k]) ? Object.assign({}, doc[k], d[k]) : d[k];
     });
-    if (doc.audio && doc.audio.music) delete doc.audio.music;       // music files: not yet
+    // Music bed: the agent's own track, by its id (audio.music.src); anything else is dropped.
+    if (doc.audio && doc.audio.music && !(media[doc.audio.music.src] && media[doc.audio.music.src].kind === 'audio')) delete doc.audio.music;
     doc.segments = (doc.segments || []).map((s, k) => Object.assign({ id: 'seg_' + (k + 1) }, s));
     doc.overlays = (doc.overlays || []).map((o, k) => Object.assign({ id: 'ov_' + (k + 1) }, o));
   } else {
@@ -215,5 +217,18 @@ export function buildDoc(project, edit, transcripts, override) {
     }
     compiled = compile(doc, mediaForCompile);
   }
-  return { doc, media, compiled, scenes };
+  // Shorts cut from the same footage: each is its own edit (vertical by default), rendered after the main video.
+  const shorts = [];
+  if (!override || override === aiDoc) {
+    const list = Array.isArray(aiDoc && aiDoc.shorts) ? aiDoc.shorts.slice(0, 5) : [];
+    list.forEach((sh, k) => {
+      if (!sh || typeof sh.edit !== 'object') throw new Error('Short ' + (k + 1) + ' needs edit: { segments, ... }.');
+      const e2 = Object.assign({}, edit, { aspect: sh.size === '16:9' ? '16:9' : '9:16', headline: String(sh.headline || ''), doc: null });
+      const sub = Object.assign({}, sh.edit); delete sub.shorts;
+      let b;
+      try { b = buildDoc(project, e2, transcripts, sub); } catch (err) { throw new Error('Short ' + (k + 1) + ': ' + String(err.message || err)); }
+      shorts.push({ title: String(sh.title || ('Short ' + (k + 1))).slice(0, 100), edit: b.doc, scenes: b.scenes, seconds: Math.round(b.compiled.durationMs / 1000), post: sh.edit.post || null });
+    });
+  }
+  return { doc, media, compiled, scenes, shorts };
 }

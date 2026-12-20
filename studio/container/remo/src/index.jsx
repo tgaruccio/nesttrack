@@ -5,7 +5,7 @@
 //     focus, beats: [{ at, face, canvas, pieces: [{ type, text, value, prefix, suffix, label, titles, at }] }] }
 import React from 'react';
 import { registerRoot, Composition, getInputProps } from 'remotion';
-import { Kit, Face, Canvas, Captions, Kicker, Headline, Tag, StatCard, DocStack, BigWords, useFmt } from './editorial.jsx';
+import { Kit, Face, Canvas, Captions, Kicker, Headline, Tag, StatCard, DocStack, BigWords, RouteMap, Steps, Icons, ICON_NAMES, useFmt } from './editorial.jsx';
 
 const FACES = ['full', 'bubble', 'card', 'boxed'];
 const CANVASES = ['face', 'light', 'dark', 'black'];
@@ -25,7 +25,10 @@ const slots = (W, H, v) => ({
     ? { kicker: { x: 90, y: 440 }, headline: { x: 90, y: 260, w: 900, size: 80 } }
     : { kicker: { x: W * 0.2, y: H * 0.11 }, headline: { x: W * 0.2, y: H * 0.03, w: W * 0.6, size: 64 } },
 });
-const DELAY = { kicker: 10, headline: 12, tag: 10, stat: 18, docs: 16, bigwords: 0 };
+const DELAY = { kicker: 10, headline: 12, tag: 10, stat: 18, docs: 16, bigwords: 0, map: 16, steps: 16, icons: 16 };
+// Where a big graphic (map, steps, icons) sits: the open area of the layout. Full-face layouts have none.
+const gfx = (W, H, v, layout) => layout === 'bubble' ? (v ? { cx: W / 2, cy: 800, w: 920 } : { cx: 1240, cy: 620, w: 900 })
+  : layout === 'card' ? (v ? null : { cx: 1390, cy: 800, w: 760 }) : null;
 
 const Scene = (props) => {
   const { W, H, v } = useFmt();
@@ -48,6 +51,12 @@ const Scene = (props) => {
       else if (p.type === 'stat' && sl.stat) out.push(<StatCard key={key} value={Number(p.value) || 0} prefix={p.prefix || ''} suffix={p.suffix || ''} label={String(p.label || '')} at={at} until={until} {...sl.stat} />);
       else if (p.type === 'docs' && sl.docs) out.push(<DocStack key={key} titles={(p.titles || []).slice(0, 4).map(String)} label={String(p.label || '')} at={at} until={until} {...sl.docs} />);
       else if (p.type === 'bigwords') out.push(<BigWords key={key} text={String(p.text || '')} at={at} until={until} dark={dark} />);
+      else if ((p.type === 'map' || p.type === 'steps' || p.type === 'icons') && gfx(W, H, v, layout)) {
+        const g = gfx(W, H, v, layout);
+        if (p.type === 'map') out.push(<RouteMap key={key} from={String(p.from || '')} to={String(p.to || '')} minutes={p.minutes ? String(p.minutes) : ''} at={at} until={until} {...g} dark={dark} />);
+        else if (p.type === 'steps') out.push(<Steps key={key} steps={(p.steps || []).slice(0, 4).map(String)} at={at} until={until} {...g} dark={dark} />);
+        else out.push(<Icons key={key} items={(p.items || []).slice(0, 4).map((x) => ({ icon: ICON_NAMES.includes(x.icon) ? x.icon : 'check', label: String(x.label || '') }))} at={at} until={until} {...g} dark={dark} />);
+      }
     });
   });
   return (

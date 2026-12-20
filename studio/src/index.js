@@ -101,7 +101,7 @@ export class AgentStudio extends DurableObject {
     const pr = await this._p(pid); if (!pr) return null;
     if (pr.order.length >= 40) return { error: 'A video can hold 40 clips and photos.' };
     const id = 'm' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-    const kind = m.kind === 'photo' ? 'photo' : 'video';
+    const kind = m.kind === 'photo' ? 'photo' : m.kind === 'audio' ? 'audio' : 'video';
     pr.media[id] = { id, kind, name: String(m.name || '').slice(0, 120), size: Number(m.size) || 0,
       type: String(m.type || '').slice(0, 60), duration: Number(m.duration) || 0,
       thumb: typeof m.thumb === 'string' && m.thumb.length < 60000 ? m.thumb : '',
@@ -120,7 +120,7 @@ export class AgentStudio extends DurableObject {
 
   async uploaded(pid, mid) {
     const pr = await this._p(pid); const m = pr && pr.media[mid]; if (!m) return null;
-    if (m.kind === 'photo') m.status = 'ready';
+    if (m.kind === 'photo' || m.kind === 'audio') m.status = 'ready';      // music tracks are not transcribed
     else m.status = 'queued';
     await this._put(pr);
     if (m.kind === 'video') await this._enqueue({ type: 'transcribe', pid, mid });
@@ -176,10 +176,10 @@ export class AgentStudio extends DurableObject {
     if (P.doc && typeof P.doc === 'object' && !Array.isArray(P.doc)) {
       if (JSON.stringify(P.doc).length > 300000) return { error: 'That edit is too large.' };
       try {
-        const { compiled, scenes } = buildDoc(pr, e, await this._transcripts(pr), P.doc);
+        const { compiled, scenes, shorts } = buildDoc(pr, e, await this._transcripts(pr), P.doc);
         const f = compiled.findings.filter(x => x.type !== 'silence_removed');
         check = { seconds: Math.round(compiled.durationMs / 100) / 10, captionPages: compiled.captions.length, overlays: compiled.overlays.length,
-                  soundEffects: (compiled.sfx || []).length, animatedScenes: scenes.length, blockers: f.filter(x => x.blocker), warnings: f.filter(x => !x.blocker) };
+                  soundEffects: (compiled.sfx || []).length, animatedScenes: scenes.length, shorts: shorts.map(x => ({ title: x.title, seconds: x.seconds })), blockers: f.filter(x => x.blocker), warnings: f.filter(x => !x.blocker) };
       } catch (err) { return { error: 'The edit was not saved: ' + String(err.message || err).slice(0, 300) }; }
       e.doc = P.doc;
     }
@@ -340,24 +340,22 @@ export class AgentStudio extends DurableObject {
   async _startRender(uid, job) {
     const pr = await this._p(job.pid); if (!pr) return null;
     const edit = Object.assign(defaultEdit(pr), pr.edit || {});
-    const { doc, media, compiled, scenes } = buildDoc(pr, edit, await this._transcripts(pr));
+    const { doc, media, compiled, scenes, shorts } = buildDoc(pr, edit, await this._transcripts(pr));
+    job.shortPosts = shorts.map(s => s.post);
     const est = Math.round(compiled.durationMs / 1000);
     await this._markRender(pr.id, { status: 'rendering', startedAt: Date.now(), est, aspect: edit.aspect, look: edit.look, findings: compiled.findings.filter(x => x.type !== 'silence_removed').slice(0, 20) });
     const eng = engine(this.env, uid);
     await this._ensureFiles(eng, uid, pr.id, Object.keys(media));
-    const r = await eng.fetch(new Request('http://engine/jobs/edit', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ edit: doc, media, scenes, final: !!job.final }) }));
+    const r = await eng.fetch(new Request('http://engine/jobs/edit', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ edit: doc, media, scenes, shorts: shorts.map(s => ({ title: s.title, edit: s.edit, scenes: s.scenes })), final: !!job.final }) }));
     const j = await r.json().catch(() => ({}));
     if (!j.ok) throw new Error(j.error || ('The editing server did not start the video (' + r.status + ').'));
     return j.job;
   }
 
-  async _finishRender(uid, job, res, jid) {
-    const pr = await this._p(job.pid); if (!pr) return;
-    const eng = engine(this.env, uid);
-    const r = await eng.fetch(new Request('http://engine/jobs/' + jid + '/file'));
+  async _collect(eng, jid, key, n) {
+    const r = await eng.fetch(new Request('http://engine/jobs/' + jid + '/file' + (n == null ? '' : '?n=' + n)));
     if (!r.ok) throw new Error('The finished video could not be collected.');
     const len = parseInt(r.headers.get('Content-Length') || '0', 10);
-    const key = renderKey(uid, pr.id);
     if (len > 0) {
       const { readable, writable } = new FixedLengthStream(len);
       const pipe = r.body.pipeTo(writable);
@@ -366,12 +364,25 @@ export class AgentStudio extends DurableObject {
     } else {
       await this.env.STUDIO.put(key, await r.arrayBuffer(), { httpMetadata: { contentType: 'video/mp4' } });
     }
+    return len;
+  }
+
+  async _finishRender(uid, job, res, jid) {
+    const pr = await this._p(job.pid); if (!pr) return;
+    const eng = engine(this.env, uid);
+    const len = await this._collect(eng, jid, renderKey(uid, pr.id));
+    // Shorts cut from the same edit, each its own file.
+    const shorts = [];
+    for (const sh of (res.shorts || [])) {
+      await this._collect(eng, jid, renderKey(uid, pr.id, sh.n), sh.n);
+      shorts.push({ n: sh.n, title: sh.title, duration: sh.duration, post: ((job.shortPosts || [])[sh.n]) || null });
+    }
     await eng.fetch(new Request('http://engine/jobs/' + jid + '/keep?mid=r_' + pr.id, { method: 'POST' })).catch(() => {});   // for get_studio_frames
     await eng.fetch(new Request('http://engine/jobs/' + jid, { method: 'DELETE' })).catch(() => {});
     const cost = jobCost(res);
     const v = ((pr.render && pr.render.v) || 0) + 1;
     await this._markRender(pr.id, { status: 'ready', doneAt: Date.now(), v, duration: res.duration, bytes: res.bytes || len,
-      stats: { cpu: res.cpu, wall: res.wall, cost }, error: '' });
+      stats: { cpu: res.cpu, wall: res.wall, cost }, error: '', shorts });
     const u = await this.usage(); u.cost = Math.round((u.cost + cost) * 100000) / 100000; u.renders = (u.renders || 0) + 1;
     await this.ctx.storage.put('usage', u);
   }
@@ -438,7 +449,7 @@ function jobCost(j) {
   const c = (j.cpu || 0) * RATE.cpu + (j.wall || 0) * RATE.memGiB * RATE.mem + (j.wall || 0) * RATE.diskGB * RATE.disk;
   return Math.round(c * 100000) / 100000;
 }
-function renderKey(uid, pid) { return 'r/' + uid + '/' + pid + '/video.mp4'; }
+function renderKey(uid, pid, n) { return 'r/' + uid + '/' + pid + (n == null ? '/video.mp4' : '/short' + n + '.mp4'); }
 
 function mediaKey(uid, pid, mid) { return 'm/' + uid + '/' + pid + '/' + mid; }
 function transcriptKey(uid, pid, mid) { return 't/' + uid + '/' + pid + '/' + mid + '.json'; }
@@ -519,7 +530,7 @@ export default {
       if (seg.length === 2 && req.method === 'POST') { const pr = await ag.rename(pid, body.title); return pr ? out({ ok: true, project: pr }) : out({ ok: false, error: 'Project not found.' }, 404); }
       if (seg.length === 2 && req.method === 'DELETE') {
         const pr = await ag.removeProject(pid); if (!pr) return out({ ok: false, error: 'Project not found.' }, 404);
-        const keys = pr.order.flatMap(mid => [mediaKey(uid, pid, mid), transcriptKey(uid, pid, mid)]).concat([renderKey(uid, pid)]);
+        const keys = pr.order.flatMap(mid => [mediaKey(uid, pid, mid), transcriptKey(uid, pid, mid)]).concat([renderKey(uid, pid), 0, 1, 2, 3, 4].map((x, k) => k ? renderKey(uid, pid, k - 1) : x)).filter(x => typeof x === 'string');
         if (keys.length) await env.STUDIO.delete(keys);
         return out({ ok: true });
       }
@@ -540,7 +551,8 @@ export default {
         return fr.error ? out({ ok: false, error: fr.error }, 400) : out({ ok: true, image: fr.image, at: fr.at });
       }
       if (seg[2] === 'render' && seg[3] === 'file' && req.method === 'GET') {
-        const o = await env.STUDIO.get(renderKey(uid, pid));
+        const nq = u.searchParams.get('n');
+        const o = await env.STUDIO.get(renderKey(uid, pid, nq != null && /^[0-4]$/.test(nq) ? +nq : null));
         if (!o) return out({ ok: false, error: 'Not rendered yet.' }, 404);
         return new Response(o.body, { headers: { ...h, 'Content-Type': 'video/mp4', 'Content-Length': String(o.size), 'Cache-Control': 'private, no-store' } });
       }

@@ -261,7 +261,7 @@ def _photo_jpg(mid):
 REMO_DIR = os.environ.get("REMO_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "remo"))
 SCENE_FACES = ("full", "bubble", "card", "boxed")
 SCENE_CANVAS = ("face", "light", "dark", "black")
-SCENE_PIECES = ("kicker", "headline", "tag", "stat", "docs", "bigwords")
+SCENE_PIECES = ("kicker", "headline", "tag", "stat", "docs", "bigwords", "map", "steps", "icons")
 
 
 def _scene_props(sc, comp, fps, W, H):
@@ -298,6 +298,13 @@ def _scene_props(sc, comp, fps, W, H):
                 except (TypeError, ValueError): continue
             if isinstance(pc.get("titles"), list):
                 q["titles"] = [str(x)[:60] for x in pc["titles"][:4]]
+            for k in ("from", "to", "minutes"):
+                if pc.get(k) is not None:
+                    q[k] = str(pc[k])[:40]
+            if isinstance(pc.get("steps"), list):
+                q["steps"] = [str(x)[:40] for x in pc["steps"][:4]]
+            if isinstance(pc.get("items"), list):
+                q["items"] = [{"icon": str((x or {}).get("icon") or "check")[:20], "label": str((x or {}).get("label") or "")[:24]} for x in pc["items"][:4] if isinstance(x, dict)]
             if pc.get("atWord") is not None:
                 q["at"] = frame_of(int(pc["atWord"]))
             if pc.get("firstFrame"):
@@ -315,20 +322,20 @@ def _scene_props(sc, comp, fps, W, H):
     return props, start, end
 
 
-def _add_scenes(ep, out_dir, scenes, args):
+def _add_scenes(ep, out_dir, scenes, args, name="out"):
     """Animated scenes: render the edit once more without burned text (the footage the scene moves around),
     build each scene with the kit, then lay the scenes over the finished video (its sound stays as it is)."""
-    clean = os.path.join(out_dir, "clean")
+    clean = os.path.join(out_dir, name + "_clean")
     r = subprocess.run(["node", os.path.join(ENGINE_DIR, "render.js"), ep, clean, "--all", "--clean"] + (["--draft"] if "--draft" in args else []),
                        capture_output=True, text=True, cwd=out_dir)
     if r.returncode != 0 or not os.path.exists(os.path.join(clean, "render.mp4")):
         raise RuntimeError("The clean pass for the animated scenes did not finish.")
-    comp = json.load(open(os.path.join(out_dir, "out", "compiled.json")))
+    comp = json.load(open(os.path.join(out_dir, name, "compiled.json")))
     F = comp["format"]
     done = []
     for k, sc in enumerate(scenes):
         props, a, b = _scene_props(sc, comp, F["fps"], F["width"], F["height"])
-        jd = os.path.join(out_dir, "scene%d" % k)
+        jd = os.path.join(out_dir, "%s_scene%d" % (name, k))
         os.makedirs(jd, exist_ok=True)
         subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", "%.4f" % (a / 1000.0), "-i", os.path.join(clean, "render.mp4"),
                         "-t", "%.4f" % ((b - a) / 1000.0), "-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-an",
@@ -342,7 +349,7 @@ def _add_scenes(ep, out_dir, scenes, args):
             raise RuntimeError(("Animated scene %d did not render: %s" % (k + 1, tail[0]))[:300])
         done.append((os.path.join(jd, "scene.mp4"), a / 1000.0, b / 1000.0))
     # Overlay every scene at its place; the finished video's sound (voice, sound effects) is kept as it is.
-    out = os.path.join(out_dir, "out", "render.mp4")
+    out = os.path.join(out_dir, name, "render.mp4")
     ins, g, last = ["-i", out], "", "[0:v]"
     for k, (f, a, b) in enumerate(done):
         ins += ["-itsoffset", "%.4f" % a, "-i", f]
@@ -355,36 +362,82 @@ def _add_scenes(ep, out_dir, scenes, args):
     os.replace(tmp, out)
 
 
-def _do_edit(payload, out_dir):
-    """payload = { edit: nesttrack.edit/1 (sources filled in by Nest Studio), media: { mid: { kind, duration, words } },
-    final: bool }. Writes the editor's working folder and runs the same renderer Tom's Claude editor uses."""
-    os.makedirs(os.path.join(out_dir, "media"), exist_ok=True)
-    for mid, info in (payload.get("media") or {}).items():
-        mid = _mid(mid)
-        if not mid:
-            raise RuntimeError("bad media id")
-        if not os.path.exists(os.path.join(MEDIA, mid)):
-            raise RuntimeError("missing media " + mid)
-        if info.get("kind") == "photo":
-            path, w, h, dur = _photo_jpg(mid), 0, 0, 3600000
-            w, h = _display_size(path)
+FACE_MODEL = os.environ.get("FACE_MODEL", "/models/face_yunet.onnx")
+RVM_MODEL = os.environ.get("RVM_MODEL", "/models/rvm.onnx")
+
+
+def _link(out_dir, mid, path):
+    """The editor's helper scripts name their output after the file: give each clip a link called <mid>.mp4."""
+    d = os.path.join(out_dir, "src")
+    os.makedirs(d, exist_ok=True)
+    ln = os.path.join(d, mid + ".mp4")
+    if not os.path.exists(ln):
+        os.symlink(path, ln)
+    return ln
+
+
+def _prepare(edit, media, out_dir):
+    """Turn the AI's references (clip, photo and track ids) into files, and run the helpers an edit asks for:
+    face tracking for face-follow, the person matte for background replacement."""
+    env = dict(os.environ, FACE_MODEL=FACE_MODEL, RVM_MODEL=RVM_MODEL)
+    paths = {}
+    for mid, m in media.items():
+        paths[mid] = m["path"]
+    A = edit.get("audio") or {}
+    mu = A.get("music")
+    if isinstance(mu, dict):
+        src = _mid(mu.get("src"))
+        if src and media.get(src, {}).get("kind") == "audio":
+            mu["file"] = paths[src]
         else:
-            R.ensure_proxy(mid)
-            path = R.media_path(mid)
-            w, h = _display_size(path)
-            dur = round(float(info.get("duration") or probe_duration(path)) * 1000)
-        words = [{"i": k + 1, "text": t, "startMs": round(a * 1000), "endMs": round(b * 1000)}
-                 for k, (t, a, b) in enumerate(info.get("words") or [])]
-        with open(os.path.join(out_dir, "media", mid + ".json"), "w") as f:
-            json.dump({"mediaId": mid, "path": path, "durationMs": dur, "width": w, "height": h,
-                       "hasVideo": True, "words": words}, f)
-    edit = payload["edit"]
+            A.pop("music", None)
+    for so in edit.get("sources") or []:
+        if so.get("follow") and media.get(so["id"], {}).get("kind") == "video":
+            fj = os.path.join(out_dir, "media", so["id"] + ".face.json")
+            if not os.path.exists(fj):
+                subprocess.run(["python3", os.path.join(ENGINE_DIR, "face.py"), _link(out_dir, so["id"], paths[so["id"]])],
+                               cwd=out_dir, env=env, capture_output=True, text=True)
+            if not os.path.exists(fj):
+                so.pop("follow", None)                 # no face found: the normal crop is used
+    for seg in edit.get("segments") or []:
+        bg = seg.get("bg")
+        if not isinstance(bg, dict):
+            continue
+        src = seg.get("src")
+        m = media.get(src) or {}
+        if m.get("kind") != "video":
+            seg.pop("bg", None); continue
+        if bg.get("photo"):
+            ph = _mid(bg.pop("photo"))
+            if media.get(ph, {}).get("kind") != "photo":
+                seg.pop("bg", None); continue
+            bg["image"] = paths[ph]
+        if not (bg.get("image") or bg.get("src") or bg.get("mode") == "blur"):
+            bg["mode"] = "blur"
+        if seg.get("inMs") is not None:
+            a, b = int(seg["inMs"]), int(seg["outMs"])
+        else:
+            ws = [w for w in m["words"] if seg.get("startWord", 0) <= w["i"] <= seg.get("endWord", 0)]
+            if not ws:
+                seg.pop("bg", None); continue
+            a, b = max(0, ws[0]["startMs"] - 400), ws[-1]["endMs"] + 400
+        mp = os.path.join(out_dir, "media", "%s.matte_%d_%d.mp4" % (src, a, b))
+        if not os.path.exists(mp):
+            r = subprocess.run(["python3", os.path.join(ENGINE_DIR, "matte.py"), _link(out_dir, src, paths[src]), str(a), str(b)],
+                               cwd=out_dir, env=env, capture_output=True, text=True)
+            if not os.path.exists(mp):
+                raise RuntimeError("Background removal did not finish for one part of the video.")
+        bg["matte"], bg["matteInMs"] = mp, a
+
+
+def _render_one(edit, scenes, out_dir, name, final, media):
+    _prepare(edit, media, out_dir)
     edit.setdefault("audio", {})["sfxDir"] = os.path.join(ENGINE_DIR, "sfx")
-    ep = os.path.join(out_dir, "edit.json")
+    ep = os.path.join(out_dir, name + ".json")
     with open(ep, "w") as f:
         json.dump(edit, f)
-    args = ["node", os.path.join(ENGINE_DIR, "render.js"), ep, os.path.join(out_dir, "out"), "--all"]
-    if not payload.get("final"):
+    args = ["node", os.path.join(ENGINE_DIR, "render.js"), ep, os.path.join(out_dir, name), "--all"]
+    if not final:
         args.append("--draft")
     r = subprocess.run(args, capture_output=True, text=True, cwd=out_dir)
     if r.returncode != 0:
@@ -397,17 +450,59 @@ def _do_edit(payload, out_dir):
             info = json.loads(line); break
         except ValueError:
             continue
-    out = os.path.join(out_dir, "out", "render.mp4")
+    out = os.path.join(out_dir, name, "render.mp4")
     if not os.path.exists(out):
         raise RuntimeError("The editor finished without a video.")
-    scenes = [sc for sc in (payload.get("scenes") or []) if isinstance(sc, dict)][:8]
+    scenes = [sc for sc in (scenes or []) if isinstance(sc, dict)][:8]
     if scenes:
-        _add_scenes(ep, out_dir, scenes, args)
+        _add_scenes(ep, out_dir, scenes, args, name)
     res = {"duration": round((info.get("durationMs") or 0) / 1000, 2), "findings": info.get("findings") or [],
            "sfx": info.get("sfx", 0), "bytes": os.path.getsize(out)}
-    srt = os.path.join(out_dir, "out", "captions.srt")
+    srt = os.path.join(out_dir, name, "captions.srt")
     if os.path.exists(srt):
         res["srt"] = open(srt).read()[:200000]
+    return res
+
+
+def _do_edit(payload, out_dir):
+    """payload = { edit: nesttrack.edit/1 (sources filled in by Nest Studio), media: { mid: { kind, duration, words } },
+    scenes, shorts: [{ edit, scenes, title }], final }. Writes the editor's working folder and runs the same
+    renderer Tom's Claude editor uses: the main video, then each short cut from it."""
+    os.makedirs(os.path.join(out_dir, "media"), exist_ok=True)
+    media = {}
+    for mid, info in (payload.get("media") or {}).items():
+        mid = _mid(mid)
+        if not mid:
+            raise RuntimeError("bad media id")
+        if not os.path.exists(os.path.join(MEDIA, mid)):
+            raise RuntimeError("missing media " + mid)
+        kind = info.get("kind")
+        has_video = True
+        if kind == "photo":
+            path, dur = _photo_jpg(mid), 3600000
+            w, h = _display_size(path)
+        elif kind == "audio":
+            path, w, h, has_video = os.path.join(MEDIA, mid), 0, 0, False
+            dur = round(probe_duration(path) * 1000)
+        else:
+            R.ensure_proxy(mid)
+            path = R.media_path(mid)
+            w, h = _display_size(path)
+            dur = round(float(info.get("duration") or probe_duration(path)) * 1000)
+        words = [{"i": k + 1, "text": t, "startMs": round(a * 1000), "endMs": round(b * 1000)}
+                 for k, (t, a, b) in enumerate(info.get("words") or [])]
+        media[mid] = {"kind": kind, "path": path, "words": words}
+        with open(os.path.join(out_dir, "media", mid + ".json"), "w") as f:
+            json.dump({"mediaId": mid, "path": path, "durationMs": dur, "width": w, "height": h,
+                       "hasVideo": has_video, "words": words}, f)
+    final = bool(payload.get("final"))
+    res = _render_one(payload["edit"], payload.get("scenes"), out_dir, "out", final, media)
+    res["shorts"] = []
+    for k, sh in enumerate((payload.get("shorts") or [])[:5]):
+        if not isinstance(sh, dict) or not isinstance(sh.get("edit"), dict):
+            continue
+        r2 = _render_one(sh["edit"], sh.get("scenes"), out_dir, "short%d" % k, final, media)
+        res["shorts"].append({"n": k, "title": str(sh.get("title") or "")[:100], "duration": r2["duration"], "bytes": r2["bytes"]})
     return res
 
 
@@ -507,9 +602,13 @@ async def handle_job_get(req):
 
 async def handle_job_file(req):
     j = JOBS.get(req.match_info["jid"])
-    if not j or j["status"] != "done" or not j.get("file") or not os.path.exists(j["file"]):
+    f = j and j.get("file")
+    n = req.query.get("n")
+    if f and n is not None and n.isdigit() and j.get("dir"):
+        f = os.path.join(j["dir"], "short%d" % int(n), "render.mp4")      # a short cut from the same edit
+    if not j or j["status"] != "done" or not f or not os.path.exists(f):
         return web.json_response({"ok": False, "error": "no file"}, status=404)
-    return web.FileResponse(j["file"], headers={"Content-Type": "video/mp4"})
+    return web.FileResponse(f, headers={"Content-Type": "video/mp4"})
 
 
 async def handle_job_delete(req):

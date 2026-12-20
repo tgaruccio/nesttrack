@@ -255,5 +255,100 @@ export const BigWords = ({ text, at, until, dark = true, size }) => {
   );
 };
 
+// ---- RouteMap: a stylized map card (no real map): soft streets, two pins, a route drawing itself, the drive time ----
+export const RouteMap = ({ from, to, minutes, at, until, cx, cy, w = 900, dark = false }) => {
+  const { f, s, o } = useEnv(at, until);
+  if (!o) return null;
+  const th = dark ? T.dark : T.light, h = Math.round(w * 0.62);
+  const k = interpolate(f, [at + 8, at + 38], [0, 1], { ...clamp, easing: ease });
+  const P0 = [w * 0.16, h * 0.72], P1 = [w * 0.84, h * 0.3], C = [w * 0.42, h * 0.08];
+  const pt = (t) => [(1 - t) * (1 - t) * P0[0] + 2 * (1 - t) * t * C[0] + t * t * P1[0], (1 - t) * (1 - t) * P0[1] + 2 * (1 - t) * t * C[1] + t * t * P1[1]];
+  const len = 1.25 * Math.hypot(P1[0] - P0[0], P1[1] - P0[1]);
+  const car = pt(k);
+  const streets = [[0.05, 0.2, 0.95, 0.26], [0.1, 0.55, 0.9, 0.48], [0.3, 0.02, 0.36, 0.98], [0.68, 0.05, 0.62, 0.95], [0.02, 0.85, 0.98, 0.8]];
+  const pin = (p, label, on) => (
+    <div style={{ position: 'absolute', left: p[0], top: p[1], transform: `translate(-50%,-100%) scale(${on})` }}>
+      <div style={{ background: th.ink, color: th.bg, fontFamily: T.sans, fontWeight: 800, fontSize: 30, padding: '10px 18px', borderRadius: 12, whiteSpace: 'nowrap', boxShadow: '0 8px 22px rgba(0,0,0,0.25)' }}>{label}</div>
+      <div style={{ width: 18, height: 18, borderRadius: 9, background: T.dark.accent, border: `4px solid ${th.ink}`, margin: '8px auto 0' }} />
+    </div>
+  );
+  return (
+    <div style={{ position: 'absolute', left: cx - w / 2, top: cy - h / 2, width: w, height: h, opacity: o, transform: `scale(${0.92 + 0.08 * s})`, zIndex: 7,
+      background: dark ? '#1A1D24' : '#FFFFFF', borderRadius: 28, boxShadow: '0 24px 60px rgba(0,0,0,0.22)', overflow: 'visible' }}>
+      <svg width={w} height={h} style={{ position: 'absolute', inset: 0, borderRadius: 28 }}>
+        {streets.map((l, j) => <line key={j} x1={l[0] * w} y1={l[1] * h} x2={l[2] * w} y2={l[3] * h} stroke={dark ? 'rgba(255,255,255,0.08)' : 'rgba(18,21,27,0.07)'} strokeWidth={j % 2 ? 22 : 14} strokeLinecap="round" />)}
+        <path d={`M${P0[0]},${P0[1]} Q${C[0]},${C[1]} ${P1[0]},${P1[1]}`} fill="none" stroke={dark ? T.dark.accent : T.light.accent} strokeWidth={10} strokeLinecap="round"
+          strokeDasharray={`${len}`} strokeDashoffset={len * (1 - k)} />
+        <circle cx={car[0]} cy={car[1]} r={14} fill={dark ? T.dark.accent : T.light.accent} opacity={k > 0 && k < 1 ? 1 : 0} />
+      </svg>
+      {pin(P0, from, Math.min(1, s * 1.2))}
+      {pin(P1, to, interpolate(f, [at + 30, at + 40], [0, 1], clamp))}
+      {minutes ? <div style={{ position: 'absolute', left: w / 2, bottom: 22, transform: 'translateX(-50%)', background: T.dark.accent, color: '#12151B', fontFamily: T.sans, fontWeight: 900, fontSize: 36,
+        padding: '8px 22px', borderRadius: 40, opacity: interpolate(f, [at + 34, at + 42], [0, 1], clamp) }}>{minutes} min</div> : null}
+    </div>
+  );
+};
+
+// ---- Steps: 2-4 boxes joined by arrows, each drawing on in turn (a process, a plan, how something works) ----
+export const Steps = ({ steps = [], at, until, cx, cy, w = 920, dark = false }) => {
+  const { f, o } = useEnv(at, until);
+  const { fps } = useVideoConfig();
+  if (!o || !steps.length) return null;
+  const th = dark ? T.dark : T.light, n = steps.length, gap = 26, bh = 120;
+  const h = n * bh + (n - 1) * (gap + 40);
+  return (
+    <div style={{ position: 'absolute', left: cx - w / 2, top: cy - h / 2, width: w, opacity: o, zIndex: 7 }}>
+      {steps.map((t, j) => {
+        const s = spring({ frame: f - at - j * 14, fps, config: { damping: 16, stiffness: 140 } });
+        const arrow = interpolate(f, [at + j * 14 + 8, at + j * 14 + 16], [0, 1], clamp);
+        return (
+          <div key={j}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 22, height: bh, background: dark ? '#1A1D24' : '#FFFFFF', borderRadius: 22, padding: '0 30px', boxSizing: 'border-box',
+              boxShadow: '0 14px 36px rgba(0,0,0,0.16)', opacity: s, transform: `translateX(${(1 - s) * -60}px)` }}>
+              <div style={{ width: 64, height: 64, borderRadius: 32, background: dark ? T.dark.accent : T.light.accent, color: dark ? '#12151B' : '#FFFFFF', fontFamily: T.sans, fontWeight: 900, fontSize: 32,
+                display: 'flex', alignItems: 'center', justifyContent: 'center', flex: '0 0 auto' }}>{j + 1}</div>
+              <div style={{ fontFamily: T.sans, fontWeight: 800, fontSize: 44, color: th.ink, lineHeight: 1.05 }}>{t}</div>
+            </div>
+            {j < n - 1 ? <div style={{ height: gap + 40, display: 'flex', justifyContent: 'flex-start', paddingLeft: 60 }}>
+              <svg width={24} height={gap + 40}><line x1={12} y1={4} x2={12} y2={4 + (gap + 26) * arrow} stroke={th.sub} strokeWidth={5} strokeLinecap="round" />
+                <path d={`M3,${gap + 22} L12,${gap + 34} L21,${gap + 22}`} fill="none" stroke={th.sub} strokeWidth={5} strokeLinecap="round" opacity={arrow > 0.95 ? 1 : 0} /></svg></div> : null}
+          </div>
+        );
+      })}
+    </div>
+  );
+};
+
+// ---- Icons: up to 4 simple line icons with labels, popping in one after another ----
+const ICONS = {
+  house: 'M4 11 12 4l8 7M6 10v9h12v-9M10 19v-5h4v5', key: 'M14 10a4 4 0 1 0-1 2.6L20 20M17 17l2-2M15 19l2-2', dollar: 'M12 3v18M16 7.5c-.8-1.2-2.2-2-4-2-2.2 0-4 1.2-4 3s1.8 2.6 4 3 4 1.4 4 3.3-1.8 3.2-4 3.2c-1.9 0-3.4-.8-4.2-2.2',
+  calendar: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4', chart: 'M4 20V4M4 20h16M8 16v-4M12 16V8M16 16v-6', check: 'M4 12l5 5L20 6', phone: 'M7 3h10v18H7zM11 18h2',
+  school: 'M3 9l9-5 9 5-9 5zM7 11v5c3 2 7 2 10 0v-5', car: 'M3 15l2-6h14l2 6v4H3zM7 19v1M17 19v1M6 15h0M18 15h0', tree: 'M12 3l6 9H6zM12 8l7 9H5zM12 17v4',
+  wrench: 'M14 6a4 4 0 0 0 5 5l-8 8a2 2 0 0 1-3-3l8-8a4 4 0 0 0-2-2z', heart: 'M12 20s-7-4.5-7-10a4 4 0 0 1 7-2.5A4 4 0 0 1 19 10c0 5.5-7 10-7 10z',
+  star: 'M12 3l2.7 6 6.3.6-4.8 4.3 1.4 6.3L12 17l-5.6 3.2 1.4-6.3L3 9.6 9.3 9z', people: 'M9 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM3 20c0-3.3 2.7-6 6-6s6 2.7 6 6M17 11a2.5 2.5 0 1 0 0-5M21 20c0-2.8-1.6-5-4-5.6',
+};
+export const ICON_NAMES = Object.keys(ICONS);
+export const Icons = ({ items = [], at, until, cx, cy, w = 940, dark = false }) => {
+  const { f, o } = useEnv(at, until);
+  const { fps } = useVideoConfig();
+  if (!o || !items.length) return null;
+  const th = dark ? T.dark : T.light, n = items.length, cell = w / n;
+  return (
+    <div style={{ position: 'absolute', left: cx - w / 2, top: cy - 130, width: w, height: 260, display: 'flex', opacity: o, zIndex: 7 }}>
+      {items.map((it, j) => {
+        const s = spring({ frame: f - at - j * 7, fps, config: { damping: 12, stiffness: 170 } });
+        return (
+          <div key={j} style={{ width: cell, display: 'flex', flexDirection: 'column', alignItems: 'center', opacity: Math.min(1, s * 1.4), transform: `scale(${0.6 + 0.4 * s})` }}>
+            <div style={{ width: 132, height: 132, borderRadius: 34, background: dark ? '#1A1D24' : '#FFFFFF', boxShadow: '0 12px 30px rgba(0,0,0,0.16)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+              <svg width={76} height={76} viewBox="0 0 24 24" fill="none" stroke={dark ? T.dark.accent : T.light.accent} strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round"><path d={ICONS[it.icon] || ICONS.check} /></svg>
+            </div>
+            <div style={{ marginTop: 16, fontFamily: T.sans, fontWeight: 800, fontSize: 32, color: th.ink, textAlign: 'center', lineHeight: 1.05, maxWidth: cell - 10 }}>{it.label}</div>
+          </div>
+        );
+      })}
+    </div>
+  );
+};
+
 // ---- Kit wrapper: loads fonts once ----
 export const Kit = ({ children }) => { loadFonts(); return <AbsoluteFill style={{ background: '#000' }}>{children}</AbsoluteFill>; };
