@@ -36,7 +36,13 @@ function buildAss(compiled, edit) {
   const side = Math.round(W * 0.09);
   const S = (name, font, size, fill, back, bw) => `Style: ${name},${font},${Math.round(size)},${fill},${fill},${back},&H80000000,0,0,0,0,100,100,0,0,3,${Math.round(bw)},0,7,${side},${side},0,1`;
   let out = `[Script Info]\nScriptType: v4.00+\nPlayResX: ${W}\nPlayResY: ${H}\nWrapStyle: 0\nScaledBorderAndShadow: yes\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n`;
-  out += S('Cap', FONT.heavy, capSize, WHITE, '&H20566E0F', capSize * 0.21) + '\n';
+  // Caption looks (captions.look): plate (default: words on a soft green plate), outline (white with a black
+  // outline, no plate), minimal (smaller, soft shadow), caps (big uppercase, outline). Highlight colour from captions.highlight.
+  const CL = C.look || 'plate';
+  if (CL === 'outline') out += `Style: Cap,${FONT.black},${capSize},${WHITE},${WHITE},&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,${Math.round(capSize * 0.09)},${Math.round(capSize * 0.03)},7,${side},${side},0,1\n`;
+  else if (CL === 'minimal') out += `Style: Cap,${FONT.heavy},${Math.round(capSize * 0.82)},${WHITE},${WHITE},&H60000000,&H96000000,0,0,0,0,100,100,0,0,1,${Math.max(1, Math.round(capSize * 0.02))},${Math.round(capSize * 0.05)},7,${side},${side},0,1\n`;
+  else if (CL === 'caps') out += `Style: Cap,${FONT.black},${Math.round(capSize * 1.12)},${WHITE},${WHITE},&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,${Math.round(capSize * 0.1)},0,7,${side},${side},0,1\n`;
+  else out += S('Cap', FONT.heavy, capSize, WHITE, '&H20566E0F', capSize * 0.21) + '\n';
   out += S('LTName', FONT.black, 58 * u, WHITE, PINE, 16 * u) + '\n';
   out += S('LTRole', FONT.heavy, 34 * u, PINE, IVORY, 12 * u) + '\n';
   out += S('ChNum', FONT.heavy, 26 * u, MINT, PINE, 10 * u) + '\n';
@@ -60,7 +66,7 @@ function buildAss(compiled, edit) {
       const e = k === ws.length - 1 ? pg.endMs : ws[k + 1].outStartMs;
       if (e <= s) continue;
       const pop = k === 0 ? '\\fscx90\\fscy90\\t(0,90,\\fscx100\\fscy100)' : '';
-      const text = ws.map((w, j) => { const t = esc(C.uppercase ? w.text.toUpperCase() : w.text); return j === k ? `{\\c${hi}}${t}{\\c${WHITE}}` : t; }).join(' ');
+      const text = ws.map((w, j) => { const t = esc(C.uppercase || CL === 'caps' ? w.text.toUpperCase() : w.text); return j === k ? `{\\c${hi}}${t}{\\c${WHITE}}` : t; }).join(' ');
       ev(5, s, e, 'Cap', `{\\an5\\pos(${W / 2},${capY})${pop}}${text}`);
     }
   }

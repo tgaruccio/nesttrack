@@ -2,6 +2,10 @@
 
 const FILLER = /^(u+m+|u+h+|uhm+|e+r+m+|a+h+|h+m+|m+h*m+)$/i;
 export const LOOKS = ['bold', 'clean', 'minimal', 'cinematic'];
+// Caption looks on the page -> the editor's captions.look, with the highlight colour that suits each.
+const CAPTION_LOOK = { bold: ['plate', '#9FF0CF'], clean: ['outline', '#FFE14D'], minimal: ['minimal', '#9FF0CF'], cinematic: ['caps', '#FFE14D'] };
+// Edit styles the agent picks (the AI is told what each one means in the editor guide).
+export const STYLES = ['clean', 'punchy', 'editorial', 'listing'];
 
 function bare(w) { return String(w || '').toLowerCase().replace(/[^a-z']/g, ''); }
 
@@ -36,7 +40,7 @@ export function cutRange(keep, from, to) {
 }
 
 export function defaultEdit(project) {
-  return { instructions: '', cutUms: true, captions: true, photosOver: true, aspect: '9:16', look: 'bold',
+  return { instructions: '', cutUms: true, captions: true, photosOver: true, aspect: '9:16', look: 'bold', style: 'punchy',
     headline: project.title && project.title !== 'New video' ? project.title : '', perVideo: {} };
 }
 
@@ -170,7 +174,11 @@ export function buildDoc(project, edit, transcripts, override) {
       }
     }
   }
-  if (edit.captions === false) doc.captions = Object.assign({}, doc.captions, { enabled: false });   // the page's Captions switch always wins
+  // The page's Captions switch and caption look always win over the AI's edit.
+  const cl = CAPTION_LOOK[edit.look] || CAPTION_LOOK.bold;
+  doc.captions = Object.assign({}, doc.captions, { look: cl[0], highlight: cl[1] });
+  if (edit.captions === false) doc.captions.enabled = false;
+  if (!aiDoc && edit.style === 'clean') { doc.reframe = Object.assign({}, doc.reframe, { punchIn: 1 }); doc.audio = Object.assign({}, doc.audio, { autoSfx: false }); }
   const head = String(edit.headline || '').trim();
   if (head && !doc.overlays.some(o => o.kind === 'headline'))
     doc.overlays.unshift({ id: 'headline', kind: 'headline', atMs: 0, durMs: 5000, props: { text: head.slice(0, 120) } });

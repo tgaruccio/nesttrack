@@ -2,7 +2,7 @@
 // The app signs in with Firebase; every request carries the Firebase ID token.
 import { Container } from '@cloudflare/containers';
 import { DurableObject } from 'cloudflare:workers';
-import { autoKeep, buildDoc, defaultEdit, LOOKS } from './edit.js';
+import { autoKeep, buildDoc, defaultEdit, LOOKS, STYLES } from './edit.js';
 import { GUIDE } from './guide.js';
 
 // Cloudflare Containers rates (standard-3: 2 vCPU, 8 GiB, 16 GB disk), used to show what each job cost.
@@ -141,6 +141,7 @@ export class AgentStudio extends DurableObject {
     ['cutUms', 'captions', 'photosOver'].forEach(k => { if (typeof P[k] === 'boolean') e[k] = P[k]; });
     if (P.aspect === '9:16' || P.aspect === '16:9') e.aspect = P.aspect;
     if (LOOKS.indexOf(P.look) >= 0) e.look = P.look;
+    if (STYLES.indexOf(P.style) >= 0) e.style = P.style;
     if (typeof P.headline === 'string') e.headline = P.headline.slice(0, 90);
     if (P.perVideo && typeof P.perVideo === 'object') {
       e.perVideo = e.perVideo || {};
@@ -168,6 +169,12 @@ export class AgentStudio extends DurableObject {
                   soundEffects: (compiled.sfx || []).length, animatedScenes: scenes.length, blockers: f.filter(x => x.blocker), warnings: f.filter(x => !x.blocker) };
       } catch (err) { return { error: 'The edit was not saved: ' + String(err.message || err).slice(0, 300) }; }
       e.doc = P.doc;
+    }
+    // The post that goes with the video, written by the AI (edit.post) or typed by the agent (post).
+    const PO = (P.doc && P.doc.post) || P.post;
+    if (PO && typeof PO === 'object') {
+      const tags = (Array.isArray(PO.hashtags) ? PO.hashtags : []).map(t => '#' + String(t).replace(/^#+/, '').replace(/\s+/g, '')).filter(t => t.length > 1).slice(0, 15);
+      e.post = { description: String(PO.description || '').slice(0, 2200), hashtags: tags, title: String(PO.title || PO.youtube_title || '').slice(0, 100), at: Date.now() };
     }
     e.savedAt = Date.now(); e.savedBy = P.by === 'ai' ? 'ai' : 'you';
     pr.edit = e; await this._put(pr);
