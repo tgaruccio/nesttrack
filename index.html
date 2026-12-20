@@ -2909,6 +2909,9 @@ setTimeout(function(){
 .soc-covtxt{font-size:12px;color:var(--text3);}
 .soc-times{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:12.5px;color:var(--text3);margin:0 0 10px;padding:2px 2px;}
 .soc-times .pln-link{flex:0 0 auto;}
+.soc-ailbl{display:flex;align-items:flex-start;gap:8px;margin-top:10px;font-size:13px;cursor:pointer;flex-wrap:wrap;}
+.soc-ailbl input{margin-top:2px;accent-color:var(--accent,#3d8a6e);}
+.soc-ailbl .soc-covtxt{flex-basis:100%;margin-left:22px;margin-top:-4px;}
 #soc-covrange{accent-color:var(--accent,#3d8a6e);}
 .soc-pt{display:inline-flex;background:#EEECE7;border-radius:9px;padding:3px;gap:2px;}
 .soc-pt button{border:0;background:none;font:inherit;font-size:13px;font-weight:600;color:var(--text2);padding:6px 14px;border-radius:7px;cursor:pointer;}
@@ -47779,7 +47782,11 @@ function _nstRedraw(){
   var keep={}, a=document.activeElement, fid=null, ss=null, se=null;
   ['nst-ins','nst-head'].forEach(function(id){ var f=document.getElementById(id); if(f && f.value!==f.defaultValue) keep[id]=f.value; });
   if(a && el.contains(a) && (a.id==='nst-ins' || a.id==='nst-head')){ fid=a.id; try { ss=a.selectionStart; se=a.selectionEnd; } catch(e){} }
+  // The finished video's player is kept as it is (not rebuilt), so a refresh never stops or reloads it.
+  var oldV=el.querySelector('.nst-player video');
   el.innerHTML=_nstHtml();
+  var newV=el.querySelector('.nst-player video');
+  if(oldV && newV && oldV.getAttribute('src')===newV.getAttribute('src')) newV.parentNode.replaceChild(oldV, newV);
   Object.keys(keep).forEach(function(id){ var f=document.getElementById(id); if(f) f.value=keep[id]; });
   if(fid){ var f=document.getElementById(fid); if(f){ f.focus(); try { if(ss!=null) f.setSelectionRange(ss,se); } catch(e){} } }
   if(typeof aiRelabel==='function') try { aiRelabel(); } catch(e){}
@@ -48172,7 +48179,7 @@ async function nstRefresh(){
   else _nstRedraw();
   var rs=(pr.render||{}).status;
   if(rs==='ready' && pr.render.v && _nst.vidFor!==pr.id+':'+pr.render.v) _nstLoadVideo(pr);
-  var busy=Object.keys(_nst.ups).length || (_nst.aiWait && _nst.aiWait.pid===pr.id) || (pr.ai && pr.ai.step!=='rendering' && Date.now()-(pr.ai.at||0)<20*60000) || rs==='queued' || rs==='rendering' || pr.order.some(function(i){ var m=pr.media[i]; return m && (m.status==='queued'||m.status==='transcribing'||m.checking); });
+  var busy=Object.keys(_nst.ups).length || (_nst.aiWait && _nst.aiWait.pid===pr.id) || (pr.ai && pr.ai.step!=='rendering' && Date.now()-(pr.ai.at||0)<20*60000 && (pr.ai.at||0)>((pr.render||{}).doneAt||0)) || rs==='queued' || rs==='rendering' || pr.order.some(function(i){ var m=pr.media[i]; return m && (m.status==='queued'||m.status==='transcribing'||m.checking); });
   if((busy || typing) && _nst.open) _nst.timer=setTimeout(nstRefresh, 4000);
 }
 function nstSel(id){ _nst.sel=id; nstRefresh(); }
@@ -48365,6 +48372,7 @@ function socCompose(post, slotMs, seed){
       if(x.type==='google' && x.google) c.gb[x.id]=Object.assign({}, x.google);
     });
     c.media=(post.media||[]).map(function(m){ return { key:m.key, kind:m.kind, url:m.url }; });
+    c.aiLabel = post.aiLabel===true;
     if(post.cover && (post.cover.image || post.cover.ms>=0)) c.cover={ ms:post.cover.ms>=0?post.cover.ms:-1, key:post.cover.image||'', own:post.cover.own===true, url:post.cover.url||'', done:true };
     if(post.status==='scheduled' && post.scheduledAt){ c.mode='time'; c.at=post.scheduledAt; }
   } else if(_soc.filter){
@@ -48399,7 +48407,7 @@ function socCompose(post, slotMs, seed){
     +   '<div class="soc-lab">Post to</div><div class="soc-pick" id="soc-pick"></div><div id="soc-web"></div>'
     +   '<textarea id="soc-cap" maxlength="2200" placeholder="What do you want to say?" oninput="socCapInput()"></textarea>'
     +   '<div class="soc-cnt" id="soc-cnt">0 / 2200</div>'
-    +   '<div class="soc-lab">Photos or video <span style="font-weight:400;text-transform:none;letter-spacing:0;color:var(--text3);">· drag files here or tap +</span></div><div class="soc-media" id="soc-media"></div><div id="soc-cover"></div>'
+    +   '<div class="soc-lab">Photos or video <span style="font-weight:400;text-transform:none;letter-spacing:0;color:var(--text3);">· drag files here or tap +</span></div><div class="soc-media" id="soc-media"></div><div id="soc-cover"></div><div id="soc-ailbl"></div>'
     +   '<input type="file" id="soc-file" multiple accept="image/*,video/mp4,video/quicktime,.mp4,.mov" style="display:none;" onchange="socFilesPicked(this)"/>'
     +   '<div class="soc-hint" id="soc-hint"></div>'
     +   '<div id="soc-tt"></div><div id="soc-yt"></div><div id="soc-gb"></div><div id="soc-ad"></div>'
@@ -48546,7 +48554,16 @@ function _socCoverHtml(c){
 function socCoverDone(){ var c=_soc.c; if(!c||!c.cover) return; c.cover.done=true; _socCoverDraw(); }
 function socCoverEdit(){ var c=_soc.c; if(!c||!c.cover) return; c.cover.done=false; _socCoverDraw(); }
 window.socCoverDone=socCoverDone; window.socCoverEdit=socCoverEdit;
-function _socCoverDraw(){ var c=_soc.c, el=document.getElementById('soc-cover'); if(c && el) el.innerHTML=_socCoverHtml(c); }
+function _socCoverDraw(){ var c=_soc.c, el=document.getElementById('soc-cover'); if(c && el) el.innerHTML=_socCoverHtml(c); _socAiLblDraw(); }
+// "Add AI label" (Instagram's name for it). Off unless the agent turns it on: it is their call whether a post
+// is realistic AI content (an AI avatar of them, an AI voice, an AI-made scene). Sent to Instagram (AI info),
+// TikTok (Creator labeled as AI-generated) and YouTube (altered or synthetic content).
+function _socAiLblDraw(){
+  var c=_soc.c, el=document.getElementById('soc-ailbl'); if(!c||!el) return;
+  if(!c.media.length){ el.innerHTML=''; return; }
+  el.innerHTML='<label class="soc-ailbl"><input type="checkbox" '+(c.aiLabel?'checked ':'')+'onchange="_soc.c.aiLabel=this.checked"> <b>Add AI label</b>'
+    + '<span class="soc-covtxt"> Turn on when the post shows a realistic AI-made person, voice or scene, like an AI avatar of you. Plain edits (cuts, captions, graphics, music) don\'t need it. Labels the post on Instagram, TikTok and YouTube. Facebook doesn\'t let apps set it.</span></label>';
+}
 function socCoverStart(){ var c=_soc.c; if(!c) return; c.cover={ ms:0, key:'', own:false }; _socCoverDraw(); }
 function socCoverClear(){ var c=_soc.c; if(!c) return; c.cover=null; _socCoverDraw(); }
 function socCoverReady(v){ var c=_soc.c; if(!c||!c.cover) return; var d=v.duration||0; c.cover.dur=d; var r=document.getElementById('soc-covrange'); if(r && d) r.value=Math.round(1000*Math.max(0,c.cover.ms)/1000/d); try { v.currentTime=Math.max(0,c.cover.ms)/1000+0.01; } catch(e){} }
@@ -49091,7 +49108,7 @@ async function socSubmit(draft){
     _socSay(draft?'Saving…':(c.mode==='now'?'Posting…':'Scheduling…'));
     var coverOut=null; try { coverOut=await _socCoverPrepare(c); } catch(e){ coverOut=null; }
     var out=await _socialApi('/api/v1/social/posts', 'POST', { id:c.id||undefined, draft:!!draft, channels:ids, caption:caption,
-      media:c.media.map(function(m){ return m.key; }), thumb:c.thumbKey||undefined, cover:coverOut||undefined, scheduledAt:(!draft&&c.mode==='time')?at:0,
+      media:c.media.map(function(m){ return m.key; }), thumb:c.thumbKey||undefined, cover:coverOut||undefined, aiLabel:c.aiLabel===true, scheduledAt:(!draft&&c.mode==='time')?at:0,
       when:(!draft&&(c.mode==='queue'||c.mode==='next'))?c.mode:'', web:!!c.web, webThumbs:webThumbs, tiktok:_socTtPayload(c, ids), youtube:_socYtPayload(c, ids), google:_socGbPayload(c, ids) });
     _soc.busy=false;
     _socDiscardCopies(c, false);
