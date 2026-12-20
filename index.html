@@ -47344,6 +47344,40 @@ function _plnStepsHtml(v, dis){
     + '</div>';
 }
 // The one thing to do next.
+// Nest Studio videos started from Planner cards (cardId). Looked up quietly, at most once a minute.
+var _nstQuietAt=0, _plnAutoEd={};
+function _nstListQuiet(){
+  if(typeof _nstOn!=='function' || !_nstOn() || _nst.loading || Date.now()-_nstQuietAt<60000) return;
+  _nstQuietAt=Date.now();
+  _nstApi('/v1/projects').then(function(j){
+    var before=JSON.stringify((_nst.list||[]).map(function(x){ return [x.id,x.cardId,x.rendered]; }));
+    _nst.list=j.projects||[];
+    var after=JSON.stringify(_nst.list.map(function(x){ return [x.id,x.cardId,x.rendered]; }));
+    if(before!==after && _soc.tab==='planner') socDraw();
+  }, function(){});
+}
+function _plnStudioDone(cardId){
+  if(!cardId) return null;
+  _nstListQuiet();
+  return (_nst.list||[]).filter(function(x){ return x.cardId===cardId && x.rendered; })[0] || null;
+}
+function _plnAutoEdited(id){
+  if(_plnAutoEd[id]) return; _plnAutoEd[id]=1;
+  _socialApi('/api/v1/content/video', 'POST', { month:_pln.month, id:id, video:{ edited:true } }).then(function(j){ _plnTake(j); }, function(){ _plnAutoEd[id]=0; });
+}
+// "Schedule it" on the card: fetch the finished Nest Studio video and open the scheduler tied to the card.
+async function nstScheduleFromCard(pid){
+  try {
+    _socToast('Getting your video…');
+    var j=await _nstApi('/v1/projects/'+pid); var pr=j.project;
+    if(!pr || (pr.render||{}).status!=='ready'){ _socToast('That video is not finished yet.'); return; }
+    if(_nst.vidFor!==pr.id+':'+pr.render.v) await _nstLoadVideo(pr);
+    if(_nst.vidFor!==pr.id+':'+pr.render.v) return;      // could not load (toast already shown)
+    var keep=_nst.pr; _nst.pr=pr;
+    try { nstSchedule(); } finally { _nst.pr=keep; }
+  } catch(e){ _socToast(e.message); }
+}
+window.nstScheduleFromCard=nstScheduleFromCard;
 function _plnNextHtml(v, dis){
   var id=_plnId(v.id), p=_plnPostOf(v);
   function box(what, btn){ return '<div class="pln-next"><div><span>Next</span><b>'+what+'</b></div>'+(btn||'')+'</div>'; }
@@ -47351,6 +47385,12 @@ function _plnNextHtml(v, dis){
   if(p && p.status==='publishing') return box('Posting now…', '');
   if(p && p.status==='scheduled') return box('Scheduled for '+partnerEsc(_socFmtWhen(p.scheduledAt)), '<button class="pln-btn"'+dis+' onclick="socEdit(\''+partnerEsc(p.id)+'\')">Open the post</button>');
   if(p && p.status==='draft') return box('Finish the draft post', '<button class="pln-btn go"'+dis+' onclick="socEdit(\''+partnerEsc(p.id)+'\')">Open the draft</button>');
+  // A Nest Studio video made from this card and finished: the card picks it up on its own.
+  var sp=_plnStudioDone(id);
+  if(sp && !p){
+    if(!v.edited) _plnAutoEdited(id);
+    return box('Your Nest Studio video is ready', '<button class="pln-btn go"'+dis+' onclick="nstScheduleFromCard(\''+partnerEsc(sp.id)+'\')">📅 Schedule it</button> <button class="pln-btn"'+dis+' onclick="nstFromCard(\''+id+'\')">Open in Nest Studio</button>');
+  }
   if(!v.filmed) return box('Film this video', '<button class="pln-btn go"'+dis+' onclick="plnSet(\''+id+'\',\'filmed\',true)">Mark as filmed</button>');
   if(!v.edited) return box('Edit this video', '<button class="pln-btn go"'+dis+' onclick="nstFromCard(\''+id+'\')">🎬 Edit in Nest Studio</button>');
   return box(v.edit_file ? 'Add '+partnerEsc(v.edit_file)+' and schedule it' : 'Schedule this post', '<button class="pln-btn go"'+dis+' onclick="plnSchedule(\''+id+'\')">'+(v.edited?'Choose the video &amp; schedule':'Schedule this post')+'</button>');
