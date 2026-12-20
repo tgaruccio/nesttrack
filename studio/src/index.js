@@ -395,10 +395,16 @@ export class AgentStudio extends DurableObject {
 
   async _retryOrFail(job, msg) {
     job.tries = (job.tries || 0) + 1;
-    if (job.tries < 3) {
-      if (job.type === 'render') await this._markRender(job.pid, { status: 'queued' }); else if (job.type !== 'check') await this._mark(job.pid, job.mid, { status: 'queued' });
+    job.firstFail = job.firstFail || Date.now();
+    // Three quick tries. After that the most likely reason is that every editing server is in use, so
+    // the job waits in line, trying again every 30 seconds for up to 20 minutes, before it is called failed.
+    const waiting = job.tries >= 3;
+    if (job.tries < 3 || Date.now() - job.firstFail < 20 * 60000) {
+      job.notBefore = waiting ? Date.now() + 30000 : 0;
+      const note = waiting ? 'All editors are busy right now. Yours starts as soon as one is free.' : '';
+      if (job.type === 'render') await this._markRender(job.pid, { status: 'queued', queuedAt: Date.now(), note }); else if (job.type !== 'check') await this._mark(job.pid, job.mid, { status: 'queued', startedAt: Date.now(), note });
       const q = await this._get('queue', []); q.push(job); await this.ctx.storage.put('queue', q);
-    } else await this._fail(job, msg);
+    } else await this._fail(job, 'All editors were busy for 20 minutes. Please try again in a little while.');
   }
 
   async alarm() {
@@ -426,11 +432,15 @@ export class AgentStudio extends DurableObject {
     }
     // nothing in progress: start the next job
     const q = await this._get('queue', []);
-    const job = q.shift(); await this.ctx.storage.put('queue', q);
+    // A job waiting for a free editing server keeps its place but is not started before its time.
+    const at = q.findIndex(j => !(j.notBefore > Date.now()));
+    if (at === -1 && q.length) { await this.ctx.storage.setAlarm(Math.min.apply(null, q.map(j => j.notBefore))); return; }
+    const job = at === -1 ? null : q.splice(at, 1)[0]; await this.ctx.storage.put('queue', q);
     if (job) {
       try {
         const jid = job.type === 'render' ? await this._startRender(uid, job) : job.type === 'check' ? await this._startCheck(uid, job) : await this._startTranscribe(uid, job);
         if (jid) await this.ctx.storage.put('running', { job, jid, at: Date.now() });
+        if (jid && job.notBefore) { if (job.type === 'render') await this._markRender(job.pid, { note: '' }); else if (job.type !== 'check') await this._mark(job.pid, job.mid, { note: '' }); }
       } catch (e) { await this._retryOrFail(job, String(e.message || e).slice(0, 200)); }
     }
     const busy = (await this._get('running', null)) || (await this._get('queue', [])).length;

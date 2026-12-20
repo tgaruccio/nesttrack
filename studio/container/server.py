@@ -430,6 +430,47 @@ def _prepare(edit, media, out_dir):
         bg["matte"], bg["matteInMs"] = mp, a
 
 
+def _first_frame_fix(path):
+    """The first frame is the cover and the feed preview, so it must never be black. If the video opens
+    on black (a fade or dip into the first shot, a scene wiping in), hold the first real frame over that
+    time. The sound is untouched, so nothing goes out of sync. Returns the seconds of black fixed, or 0."""
+    try:
+        mv = path.replace("\\", "/").replace(":", "\\:").replace("'", "\\'")
+        r = subprocess.run(["ffprobe", "-v", "error", "-f", "lavfi", "-i", "movie='%s',signalstats" % mv, "-read_intervals", "%+2.5",
+                            "-show_entries", "frame=pts_time:frame_tags=lavfi.signalstats.YAVG", "-of", "csv=p=0"],
+                           capture_output=True, text=True, timeout=120)
+        fr = []
+        for line in (r.stdout or "").splitlines():
+            parts = [x for x in line.split(",") if x.strip()]
+            if len(parts) >= 2:
+                try:
+                    fr.append((float(parts[0]), float(parts[1])))
+                except ValueError:
+                    pass
+        # Black is luma 16. A first frame under 24 is black, or nearly.
+        if len(fr) < 3 or fr[0][1] >= 24:
+            return 0
+        bright = max(y for _, y in fr)
+        if bright < 26:
+            return 0
+        want = max(24.0, 0.85 * bright)
+        end = next((t for t, y in fr if y >= want), 0)
+        if end < 0.02 or end > 2.5:
+            return 0
+        tmp = path + ".ff.mp4"
+        r = subprocess.run(["ffmpeg", "-hide_banner", "-y", "-i", path, "-vf",
+                            "trim=start=%.3f,setpts=PTS-STARTPTS,tpad=start_mode=clone:start_duration=%.3f" % (end, end),
+                            "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
+                            "-c:a", "copy", "-movflags", "+faststart", tmp], capture_output=True, text=True, timeout=900)
+        if r.returncode != 0 or not os.path.exists(tmp):
+            return 0
+        os.replace(tmp, path)
+        return round(end, 2)
+    except Exception as e:
+        print("first frame fix:", e, flush=True)
+        return 0
+
+
 def _render_one(edit, scenes, out_dir, name, final, media):
     _prepare(edit, media, out_dir)
     edit.setdefault("audio", {})["sfxDir"] = os.path.join(ENGINE_DIR, "sfx")
@@ -456,7 +497,13 @@ def _render_one(edit, scenes, out_dir, name, final, media):
     scenes = [sc for sc in (scenes or []) if isinstance(sc, dict)][:8]
     if scenes:
         _add_scenes(ep, out_dir, scenes, args, name)
-    res = {"duration": round((info.get("durationMs") or 0) / 1000, 2), "findings": info.get("findings") or [],
+    fixed = _first_frame_fix(out)
+    findings = list(info.get("findings") or [])
+    if fixed:
+        findings.append({"level": "warn", "code": "first_frame_black",
+                         "message": "The video opened on %.2f s of black, so its cover and feed preview would have been black. "
+                                    "The first real frame was held over that time instead. Don't fade or dip into the first shot." % fixed})
+    res = {"duration": round((info.get("durationMs") or 0) / 1000, 2), "findings": findings,
            "sfx": info.get("sfx", 0), "bytes": os.path.getsize(out)}
     srt = os.path.join(out_dir, name, "captions.srt")
     if os.path.exists(srt):

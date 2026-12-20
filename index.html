@@ -2874,6 +2874,13 @@ setTimeout(function(){
 .soc-back{background:none;border:0;color:var(--text3);font:inherit;font-size:13px;cursor:pointer;padding:4px 0;}
 .soc-back:hover{color:var(--text);}
 .soc-sec-t{font-size:17px;font-weight:700;color:var(--text);margin-right:auto;}
+.soc-cov{margin-top:10px;}
+.soc-covrow{display:flex;align-items:center;gap:10px;flex-wrap:wrap;}
+.soc-covimg{width:54px;height:96px;object-fit:cover;border-radius:8px;background:#111;flex:0 0 auto;}
+.soc-covtxt{font-size:12px;color:var(--text3);}
+.soc-times{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:12.5px;color:var(--text3);margin:0 0 10px;padding:2px 2px;}
+.soc-times .pln-link{flex:0 0 auto;}
+#soc-covrange{accent-color:var(--accent,#3d8a6e);}
 .soc-pt{display:inline-flex;background:#EEECE7;border-radius:9px;padding:3px;gap:2px;}
 .soc-pt button{border:0;background:none;font:inherit;font-size:13px;font-weight:600;color:var(--text2);padding:6px 14px;border-radius:7px;cursor:pointer;}
 .soc-pt button.on{background:var(--surface);color:var(--text);box-shadow:0 1px 2px rgba(0,0,0,.08);}
@@ -3207,8 +3214,7 @@ textarea.pln-in.short{min-height:140px;}
       <div class="pt" style="margin-top:2px;">Social <span onclick="showHelp('social')" title="What is this? How does it connect?" style="width:16px;height:16px;border-radius:50%;background:var(--surface2);border:1px solid var(--border);display:inline-flex;align-items:center;justify-content:center;font-size:10px;cursor:pointer;color:var(--text3);vertical-align:middle;">?</span></div>
     </div>
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-      <button class="soc-draft" id="soc-edit-btn" onclick="plnEditAsk()" data-ai="Edit with Claude" data-ai-need="claude" style="display:none;">Edit with Claude</button><span id="soc-edit-help" onclick="showHelp('soc_editclaude')" title="How does this work?" style="width:16px;height:16px;border-radius:50%;background:var(--surface2);border:1px solid var(--border);display:none;align-items:center;justify-content:center;font-size:10px;cursor:pointer;color:var(--text3);vertical-align:middle;margin-left:-4px;">?</span>
-      <button class="soc-draft" id="soc-sched-btn" onclick="socScheduleOpen()" style="display:none;">Posting schedule</button>
+      <button class="soc-draft" id="soc-edit-btn" onclick="socEditVideo()" style="display:none;">Edit a video</button>
       <button class="soc-new" id="soc-new-btn" onclick="socCompose()" style="display:none;">+ New post</button>
     </div>
   </div>
@@ -44525,6 +44531,17 @@ async function renderSocialPage(){
 }
 window.renderSocialPage = renderSocialPage;
 
+// "Edit a video": Nest Studio where it is on, otherwise the edit-with-Claude flow.
+function socEditVideo(){
+  if(typeof _nstOn==='function' && _nstOn()){ if(typeof _nst!=='undefined' && _nst.open) nstClose(); _soc.tab='studio'; socDraw(); return; }
+  plnEditAsk();
+}
+window.socEditVideo=socEditVideo;
+// The posting times in a few words, for the content profile and the Queue.
+function _socTimesWord(){
+  var n=(_socSchedule().slots||[]).length;
+  return n ? n+' posting time'+(n===1?'':'s')+' a week' : 'No posting times yet';
+}
 function _socSchedule(){ return (_soc.status && _soc.status.schedule) || { tz:'', slots:[], upcoming:[] }; }
 // The next time in the posting schedule that no waiting post already has.
 function _socNextOpen(skipId){
@@ -44553,9 +44570,7 @@ function socDraw(){
     return;
   }
   if(newBtn) newBtn.style.display = chs.length ? '' : 'none';
-  var schedBtn=document.getElementById('soc-sched-btn'); if(schedBtn) schedBtn.style.display = chs.length ? '' : 'none';
   var editBtn=document.getElementById('soc-edit-btn'); if(editBtn) editBtn.style.display='';
-  var editHelp=document.getElementById('soc-edit-help'); if(editHelp) editHelp.style.display='inline-flex';
   if(_soc.filter && !chs.some(function(c){ return c.id===_soc.filter; })) _soc.filter='';
 
   // Each platform can be added, or is still waiting on its approval ("Coming soon").
@@ -44676,7 +44691,7 @@ function socDraw(){
     });
   } else if(!list.length && _soc.tab==='queue'){
     body = '<div class="soc-empty"><h3>Set your posting times once</h3><p>Choose how often you want to post and NestTrack lines up the days and times. After that, every new post drops into the next open spot, so you never have to pick a date.</p>'
-      + '<button class="soc-new" onclick="socScheduleOpen()">Set posting schedule</button> <button class="soc-draft" onclick="socCompose()">+ New post</button></div>';
+      + '<button class="soc-new" onclick="socScheduleOpen()">Set posting times</button> <button class="soc-draft" onclick="socCompose()">+ New post</button></div>';
   } else if(!list.length){
     var empty = { queue:['Nothing scheduled','Posts you schedule show up here in the order they will go out.'],
                   drafts:['No drafts','Start a post and choose Save draft to finish it later.'],
@@ -44694,7 +44709,8 @@ function socDraw(){
     list.sort(function(a,b){ return ((b.publishedAt||b.scheduledAt||b.createdAt)||0)-((a.publishedAt||a.scheduledAt||a.createdAt)||0); });
     body = list.map(_socCard).join('');
   }
-  root.innerHTML = '<div class="soc-shell">'+rail+'<div style="min-width:0;">'+tabs+draftsHtml+body+'</div></div>';
+  var timesLink = (_soc.tab==='queue' && hasSched) ? '<div class="soc-times"><span>'+partnerEsc(_socTimesWord())+'</span><button class="pln-link" onclick="socScheduleOpen()">Posting times</button></div>' : '';
+  root.innerHTML = '<div class="soc-shell">'+rail+'<div style="min-width:0;">'+tabs+timesLink+draftsHtml+body+'</div></div>';
   // Sent here by "New post" on the Website page.
   if(_soc.openNew){ _soc.openNew=false; socCompose(); }
 
@@ -46813,6 +46829,7 @@ function _plnFormHtml(){
     +   '<div class="pln-f"><div class="l">What your videos cover</div><div class="pln-chips">'+_plnMixes.map(function(m){ return '<button type="button" class="'+((f.mix||'mix')===m[0]?'on':'')+'" onclick="plnMix(\''+m[0]+'\')">'+m[1]+'</button>'; }).join('')+'</div>'
     +     '<p class="pln-fine">'+({ mix:'Half your videos answer real estate questions. The other half are local news that touches homes: new businesses, new development, city projects, community events, market numbers, and changes homeowners feel like taxes or trash pickup.', realestate:'Every video answers a real estate question people in your market are asking.', local:'Every video is local news that touches homes: new businesses, new development, city projects, community events, market numbers, and changes homeowners feel like taxes or trash pickup.' })[f.mix||'mix']+(f.mix==='realestate'?'':' Never crime, safety, school ratings or politics. Each local idea links to where it came from.')+'</p></div>'
     +   _plnFilmHtml(f, opts)
+    +   (first ? '' : '<div class="pln-f"><div class="l">When your posts go out</div><div class="soc-times" style="margin:0;"><span>'+partnerEsc(typeof _socTimesWord==='function'?_socTimesWord():'')+'. New posts drop into the next open time.</span><button type="button" class="pln-link" onclick="socScheduleOpen()">Set posting times</button></div></div>')
     + '</div>'
     + '<div class="pln-say" role="alert">'+partnerEsc(f.say||'')+'</div>'
     + (first
@@ -46863,6 +46880,7 @@ function _plnBoardHtml(){
   var fday=_plnFilmBlock();
   bits.push((p.perWeek||3)+' videos a week'+(fday&&fday.day?', filmed on '+fday.day+'s':''));
   bits.push(_plnMixWord(p.mix||'mix'));
+  if(typeof _socTimesWord==='function') bits.push(_socTimesWord().toLowerCase());
   var months=_plnMonths();
   // Once filled in, the content profile is one quiet line; Edit opens it.
   var h=_plnClaudeHtml()+'<div class="pln-strip"><div title="'+partnerEsc(bits.join(' · '))+'"><b>Content profile</b>'+partnerEsc(bits.join(' · '))+'</div><button class="pln-link" onclick="plnEditProfile(true)">Edit</button></div>';
@@ -47938,7 +47956,7 @@ async function nstAiEdit(){
   _socToast('Your AI opened with the request. Press send there, and the edit shows up here.');
   _nstRedraw(); nstRefresh();
 }
-var NST_FREE_MIN = 30;
+var NST_FREE_MIN = 45;
 function _nstLeftLine(u){
   var used=Math.ceil(((u&&u.seconds)||0)/60), left=Math.max(0, NST_FREE_MIN-used);
   return 'Used '+used+' of '+NST_FREE_MIN+' free minutes this month · <b>'+left+' left</b>';
@@ -47959,7 +47977,7 @@ function _nstStatusBar(pr, items){
   if(rn.status==='rendering' || rn.status==='queued'){
     var expR=Math.max(25,(rn.est||45)*1.5+15), elR=rn.startedAt?Math.max(0,(Date.now()-rn.startedAt)/1000):0;
     pct=rn.status==='queued'?3:Math.min(96,Math.round(elR/expR*100));
-    txt=rn.status==='queued'?'Getting your edit ready…':'Making your video: cutting, captions, photos and sound… about '+Math.max(1,Math.round((expR-elR)/60))+' min left';
+    txt=rn.status==='queued'?(rn.note?partnerEsc(rn.note):'Getting your edit ready…'):'Making your video: cutting, captions, photos and sound… about '+Math.max(1,Math.round((expR-elR)/60))+' min left';
     return '<div class="nst-status"><div>'+txt+'</div><div class="nst-bar"><i style="width:'+pct+'%"></i></div></div>';
   }
   if(ups.length){
@@ -47969,7 +47987,7 @@ function _nstStatusBar(pr, items){
     var exp=Math.max(20,(tr.duration||60)*0.7), el=Math.max(0,(Date.now()-(tr.startedAt||Date.now()))/1000);
     pct=Math.min(95,Math.round(el/exp*100));
     txt='Listening to "'+partnerEsc(tr.name||'your video')+'" and writing out every word'+(q?' · '+q+' more after this':'')+'…';
-  } else if(q){ pct=3; txt='Getting ready to transcribe '+q+' video'+(q===1?'':'s')+'…'; }
+  } else if(q){ pct=3; var qn=items.filter(function(m){ return m.status==='queued' && m.note; })[0]; txt=qn?partnerEsc(qn.note):'Getting ready to transcribe '+q+' video'+(q===1?'':'s')+'…'; }
   else if(bad){ cls=' bad'; txt=bad+' file'+(bad===1?'':'s')+' did not transcribe. Remove and add '+(bad===1?'it':'them')+' again.'; }
   else if(!items.length){ return ''; }
   else if(!vids.length){ cls=' done'; txt='Add at least one video to go with your photos.'; }
@@ -48213,6 +48231,7 @@ function socCompose(post, slotMs, seed){
       if(x.type==='google' && x.google) c.gb[x.id]=Object.assign({}, x.google);
     });
     c.media=(post.media||[]).map(function(m){ return { key:m.key, kind:m.kind, url:m.url }; });
+    if(post.cover && (post.cover.image || post.cover.ms>=0)) c.cover={ ms:post.cover.ms>=0?post.cover.ms:-1, key:post.cover.image||'', own:post.cover.own===true, url:post.cover.url||'' };
     if(post.status==='scheduled' && post.scheduledAt){ c.mode='time'; c.at=post.scheduledAt; }
   } else if(_soc.filter){
     c.channels[_soc.filter]=true;
@@ -48246,7 +48265,7 @@ function socCompose(post, slotMs, seed){
     +   '<div class="soc-lab">Post to</div><div class="soc-pick" id="soc-pick"></div><div id="soc-web"></div>'
     +   '<textarea id="soc-cap" maxlength="2200" placeholder="What do you want to say?" oninput="socCapInput()"></textarea>'
     +   '<div class="soc-cnt" id="soc-cnt">0 / 2200</div>'
-    +   '<div class="soc-lab">Photos or video <span style="font-weight:400;text-transform:none;letter-spacing:0;color:var(--text3);">· drag files here or tap +</span></div><div class="soc-media" id="soc-media"></div>'
+    +   '<div class="soc-lab">Photos or video <span style="font-weight:400;text-transform:none;letter-spacing:0;color:var(--text3);">· drag files here or tap +</span></div><div class="soc-media" id="soc-media"></div><div id="soc-cover"></div>'
     +   '<input type="file" id="soc-file" multiple accept="image/*,video/mp4,video/quicktime,.mp4,.mov" style="display:none;" onchange="socFilesPicked(this)"/>'
     +   '<div class="soc-hint" id="soc-hint"></div>'
     +   '<div id="soc-tt"></div><div id="soc-yt"></div><div id="soc-gb"></div><div id="soc-ad"></div>'
@@ -48366,7 +48385,60 @@ function socWhen(mode){ var c=_soc.c; if(!c) return; if((mode==='queue'||mode===
 window.socWhen=socWhen;
 function socAtChanged(){ var c=_soc.c; if(!c) return; var t=new Date(document.getElementById('soc-at').value||'').getTime(); if(t && !isNaN(t)) c.at=t; }
 window.socAtChanged=socAtChanged;
-function socDropMedia(i){ var c=_soc.c; if(!c||_soc.busy) return; var m=c.media.splice(i,1)[0]; if(m&&m.preview){ try { URL.revokeObjectURL(m.preview); } catch(e){} } socComposeDraw(); }
+function socDropMedia(i){ var c=_soc.c; if(!c||_soc.busy) return; var m=c.media.splice(i,1)[0]; if(m&&m.preview){ try { URL.revokeObjectURL(m.preview); } catch(e){} } if(m&&m.kind==='video') c.cover=null; socComposeDraw(); }
+// ── The video's cover ──
+// A frame the agent picks with the slider, or an image they upload (a custom thumbnail). It goes to
+// Instagram, Facebook and YouTube as an image, and to TikTok as the frame's time. Untouched, each
+// platform picks its own (Reels and TikTok: the first frame).
+function _socCoverHtml(c){
+  var v=c.media.length===1 && c.media[0].kind==='video' ? c.media[0] : null; if(!v) return '';
+  var cv=c.cover, src=v.preview||v.url||'';
+  if(!cv) return '<div class="soc-cov"><div class="soc-lab">Cover</div><div class="soc-covrow"><span class="soc-covtxt">Each app picks its own cover (Reels and TikTok use the first frame).</span>'
+    + '<button class="btn btn-sm" onclick="socCoverStart()">Pick a frame</button> <label class="btn btn-sm" style="cursor:pointer;">Upload an image<input type="file" accept="image/*" style="display:none;" onchange="socCoverFile(this)"/></label></div></div>';
+  if(cv.own) return '<div class="soc-cov"><div class="soc-lab">Cover</div><div class="soc-covrow">'
+    + '<img class="soc-covimg" src="'+partnerEsc(cv.img||cv.url||'')+'" alt="Cover"/><span class="soc-covtxt">Your image is the cover on YouTube (verified channels), Instagram and Facebook. TikTok uses '+(cv.ms>=0?'the frame you picked':'the first frame')+'.</span>'
+    + '<button class="btn btn-sm" onclick="socCoverStart()">Use a frame instead</button> <button class="btn btn-sm" onclick="socCoverClear()">Remove</button></div></div>';
+  return '<div class="soc-cov"><div class="soc-lab">Cover <span style="font-weight:400;text-transform:none;letter-spacing:0;color:var(--text3);">· slide to the frame you want</span></div><div class="soc-covrow">'
+    + '<video id="soc-covvid" class="soc-covimg" src="'+partnerEsc(src)+'" muted playsinline preload="auto" onloadedmetadata="socCoverReady(this)"></video>'
+    + '<div style="flex:1;min-width:180px;"><input id="soc-covrange" type="range" min="0" max="1000" step="1" value="0" oninput="socCoverSeek(this.value)" style="width:100%;"/>'
+    + '<div class="soc-covtxt" id="soc-covat">'+(cv.ms>=0?(cv.ms/1000).toFixed(1)+' s':'')+'</div></div>'
+    + '<label class="btn btn-sm" style="cursor:pointer;">Upload an image<input type="file" accept="image/*" style="display:none;" onchange="socCoverFile(this)"/></label> <button class="btn btn-sm" onclick="socCoverClear()">Remove</button></div></div>';
+}
+function _socCoverDraw(){ var c=_soc.c, el=document.getElementById('soc-cover'); if(c && el) el.innerHTML=_socCoverHtml(c); }
+function socCoverStart(){ var c=_soc.c; if(!c) return; c.cover={ ms:0, key:'', own:false }; _socCoverDraw(); }
+function socCoverClear(){ var c=_soc.c; if(!c) return; c.cover=null; _socCoverDraw(); }
+function socCoverReady(v){ var c=_soc.c; if(!c||!c.cover) return; var d=v.duration||0; c.cover.dur=d; var r=document.getElementById('soc-covrange'); if(r && d) r.value=Math.round(1000*Math.max(0,c.cover.ms)/1000/d); try { v.currentTime=Math.max(0,c.cover.ms)/1000+0.01; } catch(e){} }
+function socCoverSeek(val){
+  var c=_soc.c, v=document.getElementById('soc-covvid'); if(!c||!c.cover||!v) return;
+  var d=v.duration||c.cover.dur||0, t=d*(+val)/1000;
+  c.cover.ms=Math.round(t*1000); c.cover.key=''; c.cover.own=false;
+  try { v.currentTime=Math.min(Math.max(0,d-0.05), t+0.01); } catch(e){}
+  var at=document.getElementById('soc-covat'); if(at) at.textContent=t.toFixed(1)+' s';
+}
+function socCoverFile(input){
+  var f=(input.files||[])[0]; input.value=''; var c=_soc.c; if(!f||!c) return;
+  if(!/^image\//.test(f.type)){ _socToast('Choose an image for the cover.'); return; }
+  var keepMs=c.cover && !c.cover.own ? c.cover.ms : -1;
+  c.cover={ own:true, file:f, img:URL.createObjectURL(f), ms:keepMs, key:'' };
+  _socCoverDraw();
+}
+// Before sending: the cover becomes an image in storage (the chosen frame, grabbed here, or the upload).
+async function _socCoverPrepare(c){
+  var cv=c.cover; if(!cv) return null;
+  if(cv.key) return { image:cv.key, ms:cv.ms>=0?cv.ms:-1, own:!!cv.own };
+  var blob=null;
+  try {
+    if(cv.own && cv.file){ blob=await _socToJpeg(cv.file); }
+    else {
+      var v=c.media[0]; if(v && (v.preview||v.file)) blob=await _socStill(v, Math.max(0,cv.ms)/1000);
+    }
+  } catch(e){ blob=null; }
+  var key='';
+  if(blob){ try { key=(await _socialUpload(blob, 'image/jpeg', 'cover.jpg', function(){})).key; } catch(e){ key=''; } }
+  if(!key && cv.ms<0) return null;
+  return { image:key, ms:cv.ms>=0?cv.ms:-1, own:!!cv.own };
+}
+window.socCoverStart=socCoverStart; window.socCoverClear=socCoverClear; window.socCoverReady=socCoverReady; window.socCoverSeek=socCoverSeek; window.socCoverFile=socCoverFile;
 window.socDropMedia=socDropMedia;
 
 function _socSay(t, bad){ var el=document.getElementById('soc-say'); if(el){ el.className='soc-say'+(bad?' bad':''); el.textContent=t||''; } }
@@ -48424,6 +48496,8 @@ function socComposeDraw(light){
         return '<div class="soc-mt">'+inner+'<button onclick="socDropMedia('+i+')" aria-label="Remove">&times;</button></div>';
       }).join('') + ((hasVideo||c.media.length>=10)?'':'<button class="soc-madd" onclick="document.getElementById(\'soc-file\').click()"><span>+</span>'+(c.media.length?'Add photo':'Add')+'</button>');
     }
+    var covEl=document.getElementById('soc-cover');
+    if(covEl && covEl.getAttribute('data-for')!==String(c.media.map(function(m){ return m.key||m.preview||''; }).join('|'))+(c.cover?'1':'0')){ covEl.setAttribute('data-for', String(c.media.map(function(m){ return m.key||m.preview||''; }).join('|'))+(c.cover?'1':'0')); _socCoverDraw(); }
     var at=document.getElementById('soc-at'), go=document.getElementById('soc-go'), note=document.getElementById('soc-when-note');
     var hasSched=(_socSchedule().slots||[]).length>0;
     ['queue','next','now','time'].forEach(function(m){
@@ -48439,7 +48513,7 @@ function socComposeDraw(light){
     _socGate(c, picked);
     if(note){
       var nx=_socNextOpen(c.id), first=(_socSchedule().upcoming||[]).filter(function(ms){ return ms>Date.now()+2*60*1000; })[0];
-      note.textContent = !hasSched ? 'Set a posting schedule on the Social page and new posts can drop into the next open time by themselves.'
+      note.textContent = !hasSched ? 'Set your posting times (in your content profile, or Posting → Queue) and new posts drop into the next open time by themselves.'
         : (c.mode==='queue' ? (nx ? 'Goes out '+_socFmtWhen(nx)+', your next open time.' : 'Your queue is full for the next two weeks. It will take the first open time after that.')
         : (c.mode==='next' ? (first ? 'Goes out '+_socFmtWhen(first)+'. Everything already in the queue moves back one place.' : '')
         : (c.mode==='time' ? 'Times are in your own time zone.' : 'Goes out as soon as you press the button.')));
@@ -48764,7 +48838,7 @@ async function _socToJpeg(file){
 // piece is retried on its own before the whole upload is given up on.
 // One small picture of a post (a frame of the video, or the first photo made small), kept for
 // 30 days so the post can be shown in an email. Gives null when one cannot be made.
-function _socStill(m){
+function _socStill(m, atSec){
   return new Promise(function(resolve){
     var done=false, timer=setTimeout(function(){ fin(null); }, 6000);
     function fin(b){ if(done) return; done=true; clearTimeout(timer); resolve(b||null); }
@@ -48782,7 +48856,7 @@ function _socStill(m){
       if(!src) return fin(null);
       if(m.kind==='video'){
         var v=document.createElement('video'); v.muted=true; v.playsInline=true; v.preload='auto';
-        v.onloadeddata=function(){ try { v.currentTime=Math.min(1, (v.duration||2)/2); } catch(e){ fin(null); } };
+        v.onloadeddata=function(){ try { v.currentTime=atSec!=null ? Math.min(Math.max(0, atSec)+0.01, Math.max(0,(v.duration||1)-0.05)) : Math.min(1, (v.duration||2)/2); } catch(e){ fin(null); } };
         v.onseeked=function(){ draw(v, v.videoWidth, v.videoHeight); };
         v.onerror=function(){ fin(null); };
         v.src=src;
@@ -48873,8 +48947,9 @@ async function socSubmit(draft){
     var webThumbs=[];
     for(var wj=0;wj<c.media.length;wj++){ webThumbs[wj]=''; if(webTh[wj]){ try { webThumbs[wj]=(await _socialUpload(webTh[wj], 'image/jpeg', 'thumb.jpg', function(){})).key; } catch(e){} } }
     _socSay(draft?'Saving…':(c.mode==='now'?'Posting…':'Scheduling…'));
+    var coverOut=null; try { coverOut=await _socCoverPrepare(c); } catch(e){ coverOut=null; }
     var out=await _socialApi('/api/v1/social/posts', 'POST', { id:c.id||undefined, draft:!!draft, channels:ids, caption:caption,
-      media:c.media.map(function(m){ return m.key; }), thumb:c.thumbKey||undefined, scheduledAt:(!draft&&c.mode==='time')?at:0,
+      media:c.media.map(function(m){ return m.key; }), thumb:c.thumbKey||undefined, cover:coverOut||undefined, scheduledAt:(!draft&&c.mode==='time')?at:0,
       when:(!draft&&(c.mode==='queue'||c.mode==='next'))?c.mode:'', web:!!c.web, webThumbs:webThumbs, tiktok:_socTtPayload(c, ids), youtube:_socYtPayload(c, ids), google:_socGbPayload(c, ids) });
     _soc.busy=false;
     _socDiscardCopies(c, false);
@@ -48916,7 +48991,7 @@ function socScheduleOpen(){
   if(!box||!modal) return;
   var tz=''; try { tz=Intl.DateTimeFormat().resolvedOptions().timeZone||''; } catch(e){}
   modal.innerHTML =
-      '<div class="soc-mh"><b>Posting schedule</b><button onclick="socCloseCompose(true)" aria-label="Close">&times;</button></div>'
+      '<div class="soc-mh"><b>Posting times</b><button onclick="socCloseCompose(true)" aria-label="Close">&times;</button></div>'
     + '<div style="overflow-y:auto;flex:1;"><div class="soc-ed">'
     +   '<div class="soc-lab">How often do you want to post?</div>'
     +   '<div class="soc-pick">'+[[3,'3 times a week'],[5,'Every weekday'],[7,'Every day'],[14,'Twice a day']].map(function(x){ return '<button class="soc-pk" style="padding:7px 14px;" onclick="socSchedPreset('+x[0]+')">'+x[1]+'</button>'; }).join('')+'</div>'
@@ -48976,7 +49051,7 @@ async function socSchedSave(){
     _soc.busy=false;
     socCloseCompose(true);
     _soc.tab='queue';
-    _socToast('Posting schedule saved.');
+    _socToast('Posting times saved.'); if(typeof _plnDraw==='function' && _soc.tab==='planner') { try { _plnDraw(); } catch(e){} }
     socDraw();
   } catch(e){
     _socSay((e&&e.message)||'Could not save your schedule.', true);

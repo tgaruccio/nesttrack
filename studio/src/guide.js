@@ -93,6 +93,7 @@ A calm, premium keynote feel: ivory canvas, charcoal section screens, bold sans 
 
 HOOKS AND ENDINGS
 - The first 1–2 s decide the view: put the speaker's strongest complete line first (a number, a twist, a strong opinion) as its own segment, then transIn flash or whip into the start. Never a line that needs context.
+- The first frame is the cover and the feed preview: it must be the speaker (or the headline) fully visible. Never fade, dip or wipe in from black at the start; no transIn on the first segment. If the render finds black at the start it holds the first real frame and tells you (first_frame_black).
 - End on the payoff line. Vertical videos: no outro. YouTube: endscreen + dip.
 
 RULES
