@@ -2934,8 +2934,13 @@ setTimeout(function(){
 .nl-live-frame{margin:0 auto;width:100%;transition:width .2s;}
 .nl-live-frame.phone{width:375px;max-width:100%;}
 .nl-live-frame iframe{width:100%;height:640px;border:0;border-radius:8px;background:#F6F5F1;display:block;}
-.nl-bar{position:sticky;bottom:0;z-index:5;margin-top:12px;background:var(--surface);border:1px solid var(--border);border-radius:var(--r);padding:10px 12px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;box-shadow:0 -2px 10px rgba(31,42,39,.05);}
+.nl-bar{position:sticky;bottom:0;z-index:5;margin-top:12px;background:var(--surface);border:1px solid var(--border);border-radius:var(--r);padding:10px 76px 10px 12px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;box-shadow:0 -2px 10px rgba(31,42,39,.05);}
 .nl-bar-note{margin-left:auto;font-size:12px;color:#A0662F;}
+.nl-saved{font-size:11.5px;color:var(--text3);}
+.nl-savewrap{position:relative;display:inline-flex;}
+.nl-save-menu{position:absolute;bottom:calc(100% + 6px);left:0;z-index:20;flex-direction:column;background:var(--surface);border:1px solid var(--border);border-radius:var(--r-sm);box-shadow:0 6px 20px rgba(31,42,39,.12);overflow:hidden;min-width:170px;}
+.nl-save-menu button{border:0;background:var(--surface);font:inherit;font-size:13px;text-align:left;padding:9px 12px;cursor:pointer;color:var(--text);}
+.nl-save-menu button:hover{background:var(--surface2);}
 .nl-send{margin-left:auto;}
 .nl-bar-note:not(:empty)+.nl-send{margin-left:0;}
 .nl-send.nl-off{opacity:.45;}
@@ -3311,6 +3316,11 @@ textarea.pln-in.short{min-height:140px;}
 
   <!-- Saved email templates: pick one and it fills in Compose. Private to each agent. -->
   <div id="nl-templates-view" style="display:none;">
+    <div class="card" id="nl-drafts-card" style="gap:10px;display:none;margin-bottom:12px;">
+      <div style="font-size:13px;font-weight:600;">Drafts</div>
+      <div style="font-size:12px;color:var(--text3);line-height:1.5;">Emails you started. They save on their own as you write, so nothing is lost if the page closes.</div>
+      <div id="nl-draft-list" style="display:flex;flex-direction:column;gap:8px;"></div>
+    </div>
     <div class="card" style="gap:10px;">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
         <div style="font-size:13px;font-weight:600;">Your email templates</div>
@@ -3405,12 +3415,26 @@ textarea.pln-in.short{min-height:140px;}
   <!-- Always in view: test, template, schedule, send. -->
   <div class="nl-bar">
     <button onclick="nlSendTest()" class="btn">Send a test to me</button>
-    <button onclick="nlTplSaveFromCompose()" class="btn">Save as template</button>
+    <span class="nl-savewrap">
+      <button onclick="nlToggleSaveMenu(event)" class="btn" id="nl-save-btn">Save ▾</button>
+      <span id="nl-save-menu" class="nl-save-menu" style="display:none;">
+        <button type="button" onclick="nlSaveDraftNow()">Save as draft</button>
+        <button type="button" onclick="nlCloseSaveMenu();nlTplSaveFromCompose()">Save as template</button>
+      </span>
+    </span>
+    <button onclick="nlCancelCompose()" class="btn" id="nl-cancel-btn">Cancel</button>
+    <span id="nl-cancel-ask" style="display:none;align-items:center;gap:6px;flex-wrap:wrap;">
+      <span style="font-size:12.5px;color:var(--text2);">Delete this email?</span>
+      <button class="btn btn-sm" onclick="nlCancelDo('keep')">Keep in Drafts</button>
+      <button class="btn btn-sm" style="color:#E24B4A;" onclick="nlCancelDo('delete')">Delete</button>
+      <button class="btn btn-sm" onclick="nlCancelDo('back')">Back</button>
+    </span>
     <button onclick="nlToggleSchedule()" class="btn" id="nl-sched-btn">Schedule</button>
     <span id="nl-sched" style="display:none;align-items:center;gap:6px;">
       <input type="datetime-local" id="nl-sched-at" style="font-size:12.5px;padding:5px 8px;"/>
       <button class="btn btn-sm btn-g" onclick="nlScheduleSend()">Schedule it</button>
     </span>
+    <span id="nl-saved" class="nl-saved"></span>
     <span id="nl-bar-note" class="nl-bar-note"></span>
     <button onclick="sendNewsletter()" class="btn btn-g nl-send" id="nl-send-btn">Send</button>
   </div>
@@ -15038,8 +15062,8 @@ function nlSwitchView(v) {
     if (t) { t.style.background = (k === v) ? 'var(--green)' : 'var(--surface2)'; t.style.color = (k === v) ? '#fff' : 'var(--text2)'; }
   });
   if (v === 'sent') loadSentLog();
-  if (v === 'templates') nlTplRenderList();
-  if (v === 'compose') { try { updateNlCount(); } catch(e){} try { nlLiveRender(); } catch(e){} }
+  if (v === 'templates') { nlTplRenderList(); try { nlDraftRenderList(); } catch(e){} }
+  if (v === 'compose') { try { updateNlCount(); } catch(e){} try { nlLiveRender(); } catch(e){} try { _nlDraftRestoreOnce(); } catch(e){} }
   if (v === 'inbox' && typeof ibOpen === 'function') ibOpen();
 }
 window.nlSwitchView = nlSwitchView;
@@ -21435,6 +21459,191 @@ function renderNlBlocks() {
 }
 window.renderNlBlocks = renderNlBlocks;
 
+// ── Drafts: Compose saves itself while you write (agents/<id>/config/emailDrafts) ──
+// items: [{id, subject, blocks, audience, segment, segExclude, picked, cc, manual, updatedAt}], current: the
+// draft open in Compose. Shown in Templates > Drafts. Sending (or scheduling) removes the draft.
+var _nlDrafts = null, _nlDraftId = null, _nlDraftT = null, _nlDraftLoading = false, _nlDraftRestored = false, _nlDraftSig = '';
+function _nlDraftRef(){ var aid = (userProfile && userProfile.agentId) || ''; return aid ? fb.doc(fb.db, 'agents', aid, 'config', 'emailDrafts') : null; }
+async function _nlDraftLoad(force){
+  if (_nlDrafts && !force) return _nlDrafts;
+  var ref = _nlDraftRef(); if (!ref) { _nlDrafts = { items: [], current: '' }; return _nlDrafts; }
+  try { var snap = await fb.getDoc(ref); var d = snap.exists() ? snap.data() : {};
+    _nlDrafts = { items: Array.isArray(d.items) ? d.items : [], current: d.current || '' };
+  } catch(e){ _nlDrafts = _nlDrafts || { items: [], current: '' }; }
+  return _nlDrafts;
+}
+async function _nlDraftPersist(){
+  var ref = _nlDraftRef(); if (!ref || !_nlDrafts) throw new Error('connection');
+  _nlDrafts.items = _nlDrafts.items.sort(function(a,b){ return (b.updatedAt||0) - (a.updatedAt||0); }).slice(0, 50);
+  if (JSON.stringify(_nlDrafts.items).length > 900000) throw new Error('too large');
+  await fb.setDoc(ref, { items: _nlDrafts.items, current: _nlDrafts.current || '', updatedAt: fb.serverTimestamp() }, { merge: true });
+}
+function _nlComposeOpen(){ var v = document.getElementById('nl-compose-view'); return !!(v && v.style.display !== 'none' && _nlContainerId === 'nl-blocks'); }
+function _nlSavedNote(t){ var el = document.getElementById('nl-saved'); if (el) el.textContent = t || ''; }
+function _nlDraftSnapshot(){
+  try { saveNlBlockValues(); } catch(e){}
+  var aud = document.querySelector('input[name="nl-audience"]:checked');
+  var g = function(id){ return ((document.getElementById(id) || {}).value || ''); };
+  return { subject: g('nl-subject'), blocks: _nlTplCleanBlocks(_nlBlocks), audience: aud ? aud.value : '',
+    segment: g('nl-segment-select'), segExclude: !!((document.getElementById('nl-segment-exclude') || {}).checked),
+    picked: (window._nlPicked || []).slice(), cc: g('nl-cc'), manual: g('nl-manual-email') };
+}
+function _nlDraftSoon(){
+  if (_nlDraftLoading || !_nlComposeOpen()) return;
+  clearTimeout(_nlDraftT); _nlDraftT = setTimeout(function(){ nlDraftSave(false); }, 1500);
+}
+async function nlDraftSave(loud){
+  clearTimeout(_nlDraftT); _nlDraftT = null;
+  if (_nlDraftLoading || _nlContainerId !== 'nl-blocks') return false;
+  if (!_nlComposeHasContent()) { if (loud) alert('Write something first, then save it as a draft.'); return false; }
+  var snap = _nlDraftSnapshot(), sig = JSON.stringify(snap);
+  if (!loud && sig === _nlDraftSig && _nlDraftId) return true;   // nothing changed
+  await _nlDraftLoad();
+  if (!_nlDraftId) _nlDraftId = 'd' + Date.now().toString(36);
+  snap.id = _nlDraftId; snap.updatedAt = Date.now();
+  var before = _nlDrafts.items.slice();
+  _nlDrafts.items = _nlDrafts.items.filter(function(d){ return d.id !== _nlDraftId; }); _nlDrafts.items.push(snap);
+  _nlDrafts.current = _nlDraftId;
+  try { await _nlDraftPersist(); _nlDraftSig = sig;
+    _nlSavedNote('Saved ' + new Date().toLocaleTimeString([], { hour:'numeric', minute:'2-digit' }));
+    return true;
+  } catch(e){ _nlDrafts.items = before; _nlSavedNote('Not saved: ' + (e && e.message === 'too large' ? 'too large (big pasted images?)' : 'check your connection')); if (loud) alert('Could not save the draft. Check your connection and try again.'); return false; }
+}
+async function nlSaveDraftNow(){
+  nlCloseSaveMenu();
+  if (await nlDraftSave(true)) { try { _socToast('Saved to Drafts (in Templates).'); } catch(e){} }
+}
+function nlToggleSaveMenu(ev){ if (ev) ev.stopPropagation(); var m = document.getElementById('nl-save-menu'); if (m) m.style.display = m.style.display === 'none' ? 'flex' : 'none'; }
+function nlCloseSaveMenu(){ var m = document.getElementById('nl-save-menu'); if (m) m.style.display = 'none'; }
+document.addEventListener('click', function(e){ var w = e.target && e.target.closest ? e.target.closest('.nl-savewrap') : null; if (!w) nlCloseSaveMenu(); });
+// Empty Compose: no subject, no content, no audience, no CC.
+function _nlComposeClear(){
+  _nlDraftLoading = true;
+  clearTimeout(_nlDraftT); _nlDraftT = null;
+  var set = function(id, v){ var el = document.getElementById(id); if (el) el.value = v; };
+  set('nl-subject', ''); set('nl-cc', ''); set('nl-manual-email', ''); set('nl-segment-select', '');
+  var ex = document.getElementById('nl-segment-exclude'); if (ex) ex.checked = false;
+  document.querySelectorAll('input[name="nl-audience"]').forEach(function(r){ r.checked = false; });
+  window._nlPicked = []; window._nlSendAt = 0;
+  var sc = document.getElementById('nl-sched'); if (sc) sc.style.display = 'none';
+  var st = document.getElementById('nl-status'); if (st) { st.style.display = 'none'; st.textContent = ''; }
+  _nlContainerId = 'nl-blocks'; _nlBlocks = []; _nlBlockId = 0; _nlInsertAt = -1; renderNlBlocks();
+  _nlDraftId = null; _nlDraftSig = ''; _nlSavedNote('');
+  try { updateNlCount(); } catch(e){}
+  _nlDraftLoading = false;
+  clearTimeout(_nlDraftT); _nlDraftT = null;
+}
+function _nlDraftFill(d){
+  _nlDraftLoading = true;
+  var set = function(id, v){ var el = document.getElementById(id); if (el) el.value = v || ''; };
+  set('nl-subject', d.subject); set('nl-cc', d.cc); set('nl-manual-email', d.manual);
+  if (d.cc || d.manual) { var x = document.getElementById('nl-extra'); if (x && x.style.display === 'none') nlToggleExtra(); }
+  window._nlPicked = Array.isArray(d.picked) ? d.picked.slice() : [];
+  document.querySelectorAll('input[name="nl-audience"]').forEach(function(r){ r.checked = (r.value === d.audience); });
+  set('nl-segment-select', d.segment);
+  var ex = document.getElementById('nl-segment-exclude'); if (ex) ex.checked = !!d.segExclude;
+  _nlContainerId = 'nl-blocks'; _nlTplLoadBlocks({ blocks: d.blocks || [] });
+  _nlDraftId = d.id;
+  try { updateNlCount(); } catch(e){}
+  _nlSavedNote(d.updatedAt ? 'Saved ' + new Date(d.updatedAt).toLocaleTimeString([], { hour:'numeric', minute:'2-digit' }) : '');
+  _nlDraftSig = JSON.stringify(_nlDraftSnapshot());
+  _nlDraftLoading = false;
+  clearTimeout(_nlDraftT); _nlDraftT = null;
+}
+// Coming back to Compose: the email you were writing is still there.
+async function _nlDraftRestoreOnce(){
+  if (_nlDraftRestored) return; _nlDraftRestored = true;
+  await _nlDraftLoad();
+  if (!_nlDrafts.current || _nlComposeHasContent()) return;
+  var d = _nlDrafts.items.find(function(x){ return x.id === _nlDrafts.current; });
+  if (d) _nlDraftFill(d);
+}
+async function nlDraftOpen(id){
+  await _nlDraftLoad();
+  var d = _nlDrafts.items.find(function(x){ return x.id === id; }); if (!d) return;
+  _nlDraftRestored = true;
+  nlSwitchView('compose');
+  if (_nlDraftId !== id && _nlComposeHasContent()) await nlDraftSave(false);   // what was open stays in Drafts
+  _nlDraftFill(d);
+  _nlDrafts.current = id; try { await _nlDraftPersist(); } catch(e){}
+  try { window.scrollTo(0, 0); } catch(e){}
+}
+async function nlDraftDelete(id){
+  await _nlDraftLoad();
+  var d = _nlDrafts.items.find(function(x){ return x.id === id; }); if (!d) return;
+  if (!confirm('Delete the draft "' + (d.subject || 'No subject') + '"?')) return;
+  _nlDrafts.items = _nlDrafts.items.filter(function(x){ return x.id !== id; });
+  if (_nlDrafts.current === id) _nlDrafts.current = '';
+  if (_nlDraftId === id) { _nlDraftId = null; _nlDraftSig = ''; }
+  try { await _nlDraftPersist(); } catch(e){ alert('Could not delete the draft. Try again.'); }
+  nlDraftRenderList();
+}
+async function _nlDraftFinished(){
+  clearTimeout(_nlDraftT); _nlDraftT = null;
+  if (!_nlDraftId) return;
+  await _nlDraftLoad();
+  var id = _nlDraftId; _nlDraftId = null; _nlDraftSig = '';
+  _nlDrafts.items = _nlDrafts.items.filter(function(x){ return x.id !== id; });
+  _nlDrafts.current = '';
+  _nlSavedNote('');
+  try { await _nlDraftPersist(); } catch(e){}
+}
+var _NL_AUD_NAMES = { all:'All contacts', active:'Active', pipeline:'Pipeline', nurture:'Nurture', past:'Past Client', buyers:'Buyers only', sellers:'Sellers only', segment:'Segment', one:'Picked clients' };
+async function nlDraftRenderList(){
+  var card = document.getElementById('nl-drafts-card'), box = document.getElementById('nl-draft-list'); if (!card || !box) return;
+  await _nlDraftLoad(true);
+  var list = _nlDrafts.items.slice().sort(function(a,b){ return (b.updatedAt||0) - (a.updatedAt||0); });
+  card.style.display = list.length ? '' : 'none';
+  box.innerHTML = '';
+  list.forEach(function(d){
+    var row = document.createElement('div');
+    row.style.cssText = 'display:flex;align-items:center;gap:8px;padding:10px 12px;border:0.5px solid var(--border);border-radius:var(--r-sm);flex-wrap:wrap;';
+    var info = document.createElement('div'); info.style.cssText = 'flex:1;min-width:160px;';
+    var nm = document.createElement('div'); nm.style.cssText = 'font-size:13.5px;font-weight:600;'; nm.textContent = d.subject || 'No subject';
+    var mt = document.createElement('div'); mt.style.cssText = 'font-size:11.5px;color:var(--text3);margin-top:2px;';
+    var bits = [];
+    bits.push(d.audience ? 'To: ' + (_NL_AUD_NAMES[d.audience] || d.audience) : 'No audience yet');
+    if (d.updatedAt) bits.push('Edited ' + new Date(d.updatedAt).toLocaleString([], { month:'short', day:'numeric', hour:'numeric', minute:'2-digit' }));
+    mt.textContent = bits.join(' · ');
+    info.appendChild(nm); info.appendChild(mt); row.appendChild(info);
+    [['Open', 'btn btn-sm btn-g', function(){ nlDraftOpen(d.id); }], ['Delete', 'btn btn-sm', function(){ nlDraftDelete(d.id); }]].forEach(function(b){
+      var btn = document.createElement('button'); btn.className = b[1]; btn.textContent = b[0]; btn.onclick = b[2];
+      if (b[0] === 'Delete') btn.style.color = '#E24B4A';
+      row.appendChild(btn);
+    });
+    box.appendChild(row);
+  });
+}
+// Cancel: an empty Compose just clears; otherwise ask whether to keep it in Drafts.
+function nlCancelCompose(){
+  if (!_nlComposeHasContent()) { _nlComposeClear(); return; }
+  var a = document.getElementById('nl-cancel-ask'), c = document.getElementById('nl-cancel-btn');
+  if (a) a.style.display = 'inline-flex'; if (c) c.style.display = 'none';
+}
+async function nlCancelDo(what){
+  var a = document.getElementById('nl-cancel-ask'), c = document.getElementById('nl-cancel-btn');
+  if (a) a.style.display = 'none'; if (c) c.style.display = '';
+  if (what === 'back') return;
+  if (what === 'keep') {
+    var ok = await nlDraftSave(true); if (!ok) return;
+    await _nlDraftLoad(); _nlDrafts.current = ''; try { await _nlDraftPersist(); } catch(e){}
+    _nlComposeClear(); try { _socToast('Kept in Drafts (in Templates).'); } catch(e){}
+    return;
+  }
+  if (what === 'delete') {
+    clearTimeout(_nlDraftT); _nlDraftT = null;
+    var id = _nlDraftId;
+    if (id) { await _nlDraftLoad(); _nlDrafts.items = _nlDrafts.items.filter(function(x){ return x.id !== id; }); _nlDrafts.current = ''; try { await _nlDraftPersist(); } catch(e){} }
+    _nlComposeClear();
+  }
+}
+// Leaving the page or switching apps with typing not yet saved: save it now.
+window.addEventListener('pagehide', function(){ try { if (_nlDraftT && _nlComposeOpen()) nlDraftSave(false); } catch(e){} });
+document.addEventListener('visibilitychange', function(){ try { if (document.visibilityState === 'hidden' && _nlDraftT && _nlComposeOpen()) nlDraftSave(false); } catch(e){} });
+window.nlSaveDraftNow = nlSaveDraftNow; window.nlToggleSaveMenu = nlToggleSaveMenu; window.nlCloseSaveMenu = nlCloseSaveMenu;
+window.nlDraftOpen = nlDraftOpen; window.nlDraftDelete = nlDraftDelete; window.nlDraftRenderList = nlDraftRenderList;
+window.nlCancelCompose = nlCancelCompose; window.nlCancelDo = nlCancelDo;
+
 // ── Compose helpers: the pills' counts, the bottom bar, the live preview, test, schedule ──
 function _nlAudCount(val){
   var list = (window._nlAllClients || allBuyers || myBuyers || []).filter(function(b){ return b.email && !b.pending; });
@@ -21478,7 +21687,7 @@ function nlLinkSel(id){
   nlWrapSel(id, '<a href="' + url.replace(/"/g, '%22') + '" style="color:#3E8A71;">', '</a>');
 }
 var _nlLiveT = null, _nlPvSize = 'desk';
-function _nlLiveSoon(){ clearTimeout(_nlLiveT); _nlLiveT = setTimeout(nlLiveRender, 250); }
+function _nlLiveSoon(){ clearTimeout(_nlLiveT); _nlLiveT = setTimeout(nlLiveRender, 250); try { _nlDraftSoon(); } catch(e){} }
 // The agent's business mailing address (Profile) goes in the newsletter footer when they've
 // filled it in; marketing email should carry one. Left out when empty, nothing is blocked.
 function _nlAddAddress(html){
@@ -21770,6 +21979,7 @@ async function sendNewsletter() {
   var extra = [];
   if (j.skipped) extra.push(j.skipped + ' skipped (unsubscribed or bounced before)');
   if (j.cut) extra.push(j.cut + ' not sent: over your sending limit');
+  try { _nlDraftFinished(); } catch(e){}   // sent or scheduled: it is no longer a draft
   if (j.sendAt) {
     if (status) status.textContent = '✓ Scheduled for ' + new Date(j.sendAt).toLocaleString([], { weekday:'short', month:'short', day:'numeric', hour:'numeric', minute:'2-digit' }) + ' to ' + j.total + ' recipient' + (j.total!==1?'s':'') + '.' + (extra.length ? ' · ' + extra.join(' · ') : '');
     var _sx = document.getElementById('nl-sched'); if (_sx) _sx.style.display = 'none';
