@@ -6,7 +6,8 @@ import { autoKeep, buildDoc, cleanBrand, BRAND_PRESETS, defaultEdit, LOOKS, STYL
 import { GUIDE } from './guide.js';
 const MAIN_URL = 'https://app.tom-b52.workers.dev';   // the main NestTrack worker
 const FREE_RENDERS = 3;              // renders of one video before each render uses minutes
-const MAX_RENDERS_DAY = 10;          // renders of one video a day, at most
+const MAX_RENDERS_DAY = 10;
+const MAX_FIXES = 1;                 // the AI may re-make a version once to fix it, before the agent watches it          // renders of one video a day, at most
 // Free minutes a month for every agent (STUDIO_FREE_MIN overrides).
 function freeSeconds(env) { const n = Number(env.STUDIO_FREE_MIN); return (n > 0 ? n : 45) * 60; }
 
@@ -223,17 +224,28 @@ export class AgentStudio extends DurableObject {
 
   // Renders: the first FREE_RENDERS of each video are free. After that each render uses minutes equal to the
   // video's length. At most MAX_RENDERS_DAY renders of one video a day, so a runaway loop stops.
+  // Versions: each render the agent asks for is a new version. A render the AI starts before the agent has
+  // watched the last one is the AI fixing its own work: same version, free, and at most one per version.
   async _renderCharge(pr) {
-    const done = (pr.render && pr.render.v) || 0;
-    if (done < FREE_RENDERS) return { sec: 0, n: done + 1 };
-    const sec = Math.max(30, Math.round(((pr.render && pr.render.duration) || 60)));
-    return { sec, n: done + 1 };
+    const R = pr.render || {};
+    const ver = R.ver || R.v || 0;
+    const fix = R.status === 'ready' && !!R.v && R.seenV !== R.v;
+    const n = fix ? ver : ver + 1;
+    if (fix || n <= FREE_RENDERS) return { sec: 0, n, fix };
+    return { sec: Math.max(30, Math.round(R.duration || 60)), n, fix };
+  }
+  async renderSeen(pid, v) {
+    const pr = await this._p(pid); if (!pr || !pr.render || pr.render.v !== v) return;
+    if (pr.render.seenV === v) return;
+    pr.render.seenV = v; await this._put(pr);
   }
   async startRender(pid, final) {
     const pr = await this._p(pid); if (!pr) return { error: 'Video not found.' };
     const day = new Date().toISOString().slice(0, 10), rd = pr.renderDay && pr.renderDay.d === day ? pr.renderDay : { d: day, n: 0 };
     if (rd.n >= MAX_RENDERS_DAY) return { error: 'This video has been made ' + MAX_RENDERS_DAY + ' times today. Try again tomorrow, or start a new video.' };
     const ch = await this._renderCharge(pr), u = await this.usage();
+    if (ch.fix && ((pr.render && pr.render.fixes) || 0) >= MAX_FIXES)
+      return { error: 'You already re-made this version once to fix it. Don\'t render it again: tell the agent what still looks wrong and let them watch it and decide.' };
     if (ch.sec && !u.unlimited && u.leftSeconds < ch.sec)
       return { error: 'This would be render ' + ch.n + ' of this video. The first ' + FREE_RENDERS + ' are free; each one after that uses about ' + Math.ceil(ch.sec / 60) + ' minute' + (Math.ceil(ch.sec / 60) === 1 ? '' : 's') + ', and you have ' + Math.floor(u.leftSeconds / 60) + ' left. Buy minutes to keep changing it.', out: true };
     const vids = pr.order.map(i => pr.media[i]).filter(m => m && m.kind === 'video');
@@ -241,11 +253,11 @@ export class AgentStudio extends DurableObject {
     if (vids.some(m => m.status !== 'ready')) return { error: 'Wait for every video to finish transcribing.' };
     try { buildDoc(pr, Object.assign(defaultEdit(pr), pr.edit || {}), await this._transcripts(pr)); }
     catch (err) { return { error: String(err.message || err).slice(0, 300) }; }
-    pr.render = Object.assign({}, pr.render || {}, { status: 'queued', queuedAt: Date.now(), error: '', progress: null, n: ch.n, paid: !!ch.sec });
+    pr.render = Object.assign({}, pr.render || {}, { status: 'queued', queuedAt: Date.now(), error: '', progress: null, n: ch.n, paid: !!ch.sec, fix: !!ch.fix });
     rd.n += 1; pr.renderDay = rd;
     if (pr.ai) pr.ai = { step: 'rendering', at: Date.now() };
     await this._put(pr);
-    await this._enqueue({ type: 'render', pid, final: !!final });
+    await this._enqueue({ type: 'render', pid, final: !!final, ver: ch.n, fix: !!ch.fix, charge: ch.sec || 0 });
     return { project: pr };
   }
 
@@ -451,10 +463,12 @@ export class AgentStudio extends DurableObject {
     await eng.fetch(new Request('http://engine/jobs/' + jid, { method: 'DELETE' })).catch(() => {});
     const cost = jobCost(res);
     const v = ((pr.render && pr.render.v) || 0) + 1;
-    // Past the free renders, this one uses minutes (its finished length). Never for an unlimited account.
-    if (v > FREE_RENDERS) { const uu = await this.usage(); if (!uu.unlimited) await this._addCost(Math.max(30, Math.round(res.duration || 0)), 0); }
-    await this._markRender(pr.id, { status: 'ready', doneAt: Date.now(), v, duration: res.duration, bytes: res.bytes || len,
-      stats: { cpu: res.cpu, wall: res.wall, cost }, error: '', shorts, progress: null, paid: v > FREE_RENDERS });
+    const ver = job.ver || v, fixes = job.fix ? (((pr.render && pr.render.fixes) || 0) + 1) : 0;
+    // A version past the free ones uses minutes (its finished length). Never the AI's own fix, never an unlimited account.
+    const paid = !job.fix && ver > FREE_RENDERS;
+    if (paid) { const uu = await this.usage(); if (!uu.unlimited) await this._addCost(Math.max(30, Math.round(res.duration || 0)), 0); }
+    await this._markRender(pr.id, { status: 'ready', doneAt: Date.now(), v, ver, fixes, duration: res.duration, bytes: res.bytes || len,
+      stats: { cpu: res.cpu, wall: res.wall, cost }, error: '', shorts, progress: null, paid });
     const u = await this.usage(); u.cost = Math.round((u.cost + cost) * 100000) / 100000; u.renders = (u.renders || 0) + 1;
     await this.ctx.storage.put('usage', u);
   }
@@ -668,6 +682,7 @@ export default {
       if (seg[2] === 'render' && seg.length === 3 && req.method === 'POST') {
         const r = await ag.startRender(pid, body.final === true); return r.error ? out({ ok: false, error: r.error, outOfMinutes: !!r.out }, 400) : out({ ok: true, project: r.project });
       }
+      if (seg[2] === 'render' && seg[3] === 'seen' && req.method === 'POST') { await ag.renderSeen(pid, Number(body.v) || 0); return out({ ok: true }); }
       if (seg[2] === 'frames' && req.method === 'GET') {
         if (proxy) await ag.aiStep(pid, 'frames');
         const at = String(u.searchParams.get('at') || '').split(',').map(Number).filter(x => isFinite(x) && x >= 0).slice(0, 12);

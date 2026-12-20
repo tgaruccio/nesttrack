@@ -47894,8 +47894,8 @@ function _nstResultHtml(pr){
   var r=pr.render||{}; if(r.status!=='ready') return '';
   var url=_nst.vidUrl && _nst.vidFor===pr.id+':'+r.v ? _nst.vidUrl : '';
   var wide=r.aspect==='16:9';
-  return '<div class="nst-box nst-result"><div class="nst-lbl">Your video · '+_nstMin(r.duration)+' · '+(wide?'16:9':'9:16')+(r.v?' · render '+r.v+(r.v<=3?' of 3 free':''):'')+'</div><div class="nst-resrow">'
-    + '<div class="nst-player'+(wide?' wide':'')+'">'+(url?'<video src="'+url+'" controls playsinline preload="metadata"></video>':'<div class="nst-sub" style="padding:20px;">Loading your video…</div>')+'</div>'
+  return '<div class="nst-box nst-result"><div class="nst-lbl">Your video · '+_nstMin(r.duration)+' · '+(wide?'16:9':'9:16')+((r.ver||r.v)?' · version '+(r.ver||r.v)+((r.ver||r.v)<=3?' of 3 free':''):'')+'</div><div class="nst-resrow">'
+    + '<div class="nst-player'+(wide?' wide':'')+'">'+(url?'<video src="'+url+'" controls playsinline preload="metadata" onplay="nstSeen()"></video>':'<div class="nst-sub" style="padding:20px;">Loading your video…</div>')+'</div>'
     + '<div class="nst-acts">'
     + '<button class="btn btn-g" onclick="nstSchedule()">📅 '+(pr.cardId?'Schedule it from the planner card':'Schedule post')+'<small>Opens the scheduler with this video in it</small></button>'
     + '<button class="btn" onclick="nstDownload()">⬇ Download<small>MP4 to this phone or computer</small></button>'
@@ -47938,6 +47938,12 @@ function _nstPostHtml(pr){
 }
 function nstCopyPost(){ var t=_nstPostText(_nst.pr||{}); if(!t) return; try { navigator.clipboard.writeText(t).then(function(){ _socToast('Copied.'); }, function(){ _socToast('Could not copy.'); }); } catch(e){ _socToast('Could not copy.'); }
 }
+// The agent watched this version: a render after this is a new version they asked for (not the AI fixing its own work).
+function nstSeen(){
+  var pr=_nst.pr, r=pr&&pr.render; if(!r || !r.v || r.seenV===r.v) return;
+  r.seenV=r.v; _nstApi('/v1/projects/'+pr.id+'/render/seen','POST',{ v:r.v }).catch(function(){});
+}
+window.nstSeen=nstSeen;
 async function _nstLoadVideo(pr){
   var key=pr.id+':'+pr.render.v; if(_nst.vidLoading===key) return; _nst.vidLoading=key;
   try {
@@ -48095,7 +48101,8 @@ function _nstAiLine(ai, fresh){
 }
 function _nstRenderCount(rn){
   var n=rn.n||0; if(!n) return '';
-  return n<=3 ? 'Render '+n+' of 3 free' : 'Render '+n+' · uses minutes';
+  if(rn.fix) return 'Your AI is fixing version '+n+' (free)';
+  return n<=3 ? 'Version '+n+' of 3 free' : 'Version '+n+' · uses minutes';
 }
 function _nstStatusBar(pr, items){
   var ups=Object.keys(_nst.ups).filter(function(id){ return pr.media[id]; });
@@ -48120,12 +48127,12 @@ function _nstStatusBar(pr, items){
   } else if(rn.status==='queued' || rn.status==='rendering'){
     stage=3; line=_nstRenderLine(rn); extra=_nstRenderCount(rn);
   } else if(aw || aiFresh){
-    stage=2; line=_nstAiLine(ai, aiFresh);
+    stage=2; line=(rn.status==='ready' ? 'Version '+(rn.ver||rn.v)+' is ready above. ' : '')+_nstAiLine(ai, aiFresh);
   } else if(bad){ stage=1; cls=' bad'; leave=false; line=bad+' file'+(bad===1?'':'s')+' did not transcribe. Remove and add '+(bad===1?'it':'them')+' again.'; }
   else if(!items.length){ return ''; }
   else if(!vids.length){ return '<div class="nst-status done"><div>Add at least one video to go with your photos.</div></div>'; }
   else if(rn.status==='error'){ stage=3; cls=' bad'; leave=false; line='The video did not finish: '+partnerEsc(rn.error||'try again')+'. Tell your AI to try again, or tap Edit with your AI.'; }
-  else if(rn.status==='ready'){ stage=4; cls=' done'; leave=false; line='✓ Your video is ready. Watch it above, then schedule it or download it. To change it, tell your AI what to fix in the same chat.'; extra=(rn.v||0)<3 ? (3-(rn.v||0))+' free change'+(3-(rn.v||0)===1?'':'s')+' left on this video' : 'More changes use minutes (the video\'s length each)'; }
+  else if(rn.status==='ready'){ stage=4; cls=' done'; leave=false; line='✓ Your video is ready. Watch it above, then schedule it or download it. To change it, tell your AI what to fix in the same chat.'; var vv=rn.ver||rn.v||0; extra=vv<3 ? (3-vv)+' free change'+(3-vv===1?'':'s')+' left on this video' : 'More changes use minutes (the video\'s length each)'; }
   else { stage=2; cls=' next'; leave=false; line='Uploaded and transcribed. Tell the editor what you want below, then tap Edit with your AI.'+(items.some(function(m){ return m.checking; })?' (Still double-checking for stutters in the background.)':''); }
   var steps='<div class="nst-steps">'+NST_STEPS.map(function(t,i){
     var st = stage===4 || i<stage ? 'done' : (i===stage ? (cls===' next'?'next':'now') : '');
