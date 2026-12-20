@@ -170,6 +170,7 @@ export function buildDoc(project, edit, transcripts, override) {
       }
     }
   }
+  if (edit.captions === false) doc.captions = Object.assign({}, doc.captions, { enabled: false });   // the page's Captions switch always wins
   const head = String(edit.headline || '').trim();
   if (head && !doc.overlays.some(o => o.kind === 'headline'))
     doc.overlays.unshift({ id: 'headline', kind: 'headline', atMs: 0, durMs: 5000, props: { text: head.slice(0, 120) } });

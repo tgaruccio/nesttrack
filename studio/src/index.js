@@ -290,9 +290,31 @@ export class AgentStudio extends DurableObject {
       { httpMetadata: { contentType: 'application/json' } });
     const cost = jobCost(res);
     await this._mark(job.pid, job.mid, { status: 'ready', duration: res.duration || 0, words: (res.words || []).length,
-      stats: { cpu: res.cpu, wall: res.wall, cost }, error: '' });
+      stats: { cpu: res.cpu, wall: res.wall, cost }, error: '', checking: (res.words || []).length > 0 });
     // a re-transcribe of a clip already counted does not use the agent's minutes again
     await this._addCost(job.retx ? 0 : (res.duration || 0), cost);
+    // The transcript is usable now; the stutter double-check runs next, in the background.
+    if ((res.words || []).length) await this._enqueue({ type: 'check', pid: job.pid, mid: job.mid });
+  }
+
+  async _startCheck(uid, job) {
+    const pr = await this._p(job.pid); const m = pr && pr.media[job.mid]; if (!m || m.status !== 'ready') return null;
+    const o = await this.env.STUDIO.get(transcriptKey(uid, job.pid, job.mid)); if (!o) return null;
+    const t = await o.json();
+    const eng = engine(this.env, uid);
+    await this._ensureFiles(eng, uid, job.pid, [job.mid]);
+    const r = await eng.fetch(new Request('http://engine/jobs/check?mid=' + job.mid, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ words: t.words || [] }) }));
+    const j = await r.json().catch(() => ({}));
+    if (!j.ok) throw new Error(j.error || ('The stutter check did not start (' + r.status + ').'));
+    return j.job;
+  }
+
+  async _finishCheck(uid, job, res) {
+    const key = transcriptKey(uid, job.pid, job.mid);
+    const o = await this.env.STUDIO.get(key);
+    if (o) { const t = await o.json(); t.check = res.check || null; await this.env.STUDIO.put(key, JSON.stringify(t), { httpMetadata: { contentType: 'application/json' } }); }
+    await this._mark(job.pid, job.mid, { checking: false });
+    await this._addCost(0, jobCost(res));
   }
 
   async _startRender(uid, job) {
@@ -335,6 +357,7 @@ export class AgentStudio extends DurableObject {
   }
 
   async _fail(job, msg) {
+    if (job.type === 'check') { await this._mark(job.pid, job.mid, { checking: false }); return; }   // the transcript still works without it
     if (job.type === 'render') await this._markRender(job.pid, { status: 'error', error: msg });
     else await this._mark(job.pid, job.mid, { status: 'error', error: msg });
   }
@@ -342,7 +365,7 @@ export class AgentStudio extends DurableObject {
   async _retryOrFail(job, msg) {
     job.tries = (job.tries || 0) + 1;
     if (job.tries < 3) {
-      if (job.type === 'render') await this._markRender(job.pid, { status: 'queued' }); else await this._mark(job.pid, job.mid, { status: 'queued' });
+      if (job.type === 'render') await this._markRender(job.pid, { status: 'queued' }); else if (job.type !== 'check') await this._mark(job.pid, job.mid, { status: 'queued' });
       const q = await this._get('queue', []); q.push(job); await this.ctx.storage.put('queue', q);
     } else await this._fail(job, msg);
   }
@@ -361,6 +384,7 @@ export class AgentStudio extends DurableObject {
         if (st.gone) { await this.ctx.storage.delete('running'); await this._retryOrFail(run.job, 'The editing server restarted. Please try again.'); }
         else if (st.status === 'done') {
           if (run.job.type === 'render') await this._finishRender(uid, run.job, st.result || {}, run.jid);
+          else if (run.job.type === 'check') { await this._finishCheck(uid, run.job, st.result || {}); await engine(this.env, uid).fetch(new Request('http://engine/jobs/' + run.jid, { method: 'DELETE' })).catch(() => {}); }
           else await this._finishTranscribe(uid, run.job, st.result || {});
           await this.ctx.storage.delete('running');
         } else if (st.status === 'error') { await this.ctx.storage.delete('running'); await this._fail(run.job, st.error || 'It did not finish.'); }
@@ -374,7 +398,7 @@ export class AgentStudio extends DurableObject {
     const job = q.shift(); await this.ctx.storage.put('queue', q);
     if (job) {
       try {
-        const jid = job.type === 'render' ? await this._startRender(uid, job) : await this._startTranscribe(uid, job);
+        const jid = job.type === 'render' ? await this._startRender(uid, job) : job.type === 'check' ? await this._startCheck(uid, job) : await this._startTranscribe(uid, job);
         if (jid) await this.ctx.storage.put('running', { job, jid, at: Date.now() });
       } catch (e) { await this._retryOrFail(job, String(e.message || e).slice(0, 200)); }
     }
@@ -439,7 +463,7 @@ function cors(req, env) {
 }
 
 export default {
-  async fetch(req, env) {
+  async fetch(req, env, ctx) {
     const h = cors(req, env);
     const out = (o, st) => new Response(JSON.stringify(o), { status: st || 200, headers: { ...h, 'Content-Type': 'application/json' } });
     if (req.method === 'OPTIONS') return new Response(null, { headers: h });
@@ -504,7 +528,9 @@ export default {
         const pr = await ag.getProject(pid); if (!pr) return out({ ok: false, error: 'Video not found.' }, 404);
         const t = {};
         for (const mid of pr.order) { const m = pr.media[mid]; if (!m || m.kind !== 'video' || m.status !== 'ready') continue;
-          const o = await env.STUDIO.get(transcriptKey(uid, pid, mid)); if (o) t[mid] = await o.json(); }
+          const o = await env.STUDIO.get(transcriptKey(uid, pid, mid)); if (o) t[mid] = await o.json();
+          // the stutter double-check runs right after the first listen: tell the AI to come back for it
+          if (t[mid] && !t[mid].check && m.checking) t[mid].check = { verbatim: [[0, 0, 'STUTTER CHECK STILL RUNNING (about a minute). Call get_studio_video again before you decide the cuts.']], flags: [] }; }
         return out({ ok: true, transcripts: t, autoKeep: Object.fromEntries(Object.entries(t).map(([k, v]) => [k, autoKeep(v.words || [], v.duration, (pr.edit || {}).cutUms !== false)])) });
       }
 
@@ -512,6 +538,8 @@ export default {
         // start an upload
         if (seg.length === 3 && req.method === 'POST') {
           const m = await ag.addMedia(pid, body); if (!m) return out({ ok: false, error: 'Project not found.' }, 404);
+          // wake the editing server while the file uploads, so transcription starts the moment it lands
+          if (ctx && !m.error) ctx.waitUntil(engine(env, uid).fetch(new Request('http://engine/health')).catch(() => {}));
           if (m.error) return out({ ok: false, error: m.error }, 400);
           const mp = await env.STUDIO.createMultipartUpload(mediaKey(uid, pid, m.id), { httpMetadata: { contentType: m.type || 'application/octet-stream' } });
           return out({ ok: true, media: m, uploadId: mp.uploadId, partSize: PART });

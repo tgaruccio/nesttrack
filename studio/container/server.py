@@ -49,10 +49,14 @@ def probe_duration(path):
         return 0.0
 
 
-def transcribe_file(path):
+def load_audio(path):
     raw = subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-vn", "-f", "f32le",
                           "-ac", "1", "-ar", "16000", "-"], capture_output=True).stdout
-    audio = np.frombuffer(raw, np.float32)
+    return np.frombuffer(raw, np.float32)
+
+
+def transcribe_file(path, with_check=True):
+    audio = load_audio(path)
     if audio.size == 0:
         return [], {"flags": [], "verbatim": []}   # no sound track
     # Same settings as Tom's Claude editor: no skipping quiet parts, and a prompt that makes Whisper
@@ -63,7 +67,7 @@ def transcribe_file(path):
     for s in segs:
         for w in (s.words or []):
             words.append([w.word.strip(), round(float(w.start), 2), round(float(w.end), 2)])
-    return words, stutter_check(audio, words)
+    return words, (stutter_check(audio, words) if with_check else None)
 
 
 FILLER_PROMPT = "Um, uh, so, like, you know, I mean."
@@ -173,12 +177,36 @@ async def _run(jid, fn, *args):
 
 def _do_transcribe(path, mid):
     dur = probe_duration(path)
-    words, check = transcribe_file(path)
+    # First listen only: the transcript is ready as soon as this is done. The stutter check runs
+    # as its own job right after (POST /jobs/check), and the working copy is made then too.
+    words, _ = transcribe_file(path, with_check=False)
+    return {"duration": round(dur, 2), "words": words}
+
+
+def _do_check(mid, words):
+    path = os.path.join(MEDIA, mid)
+    if not os.path.exists(path):
+        raise RuntimeError("missing media " + mid)
+    audio = load_audio(path)
+    check = stutter_check(audio, words) if audio.size else {"flags": [], "verbatim": []}
     try:
         R.ensure_proxy(mid)      # the light working copy, so the first render is quick too
     except Exception:
         pass
-    return {"duration": round(dur, 2), "words": words, "check": check}
+    return {"check": check}
+
+
+async def handle_job_check(req):
+    mid = _mid(req.query.get("mid"))
+    if not mid:
+        return web.json_response({"ok": False, "error": "bad id"}, status=400)
+    if not os.path.exists(os.path.join(MEDIA, mid)):
+        return web.json_response({"ok": False, "error": "missing media"}, status=404)
+    b = await req.json()
+    words = [[str(w[0]), float(w[1]), float(w[2])] for w in (b.get("words") or [])]
+    jid = _new_job("check")
+    asyncio.get_running_loop().create_task(_run(jid, _do_check, mid, words))
+    return web.json_response({"ok": True, "job": jid})
 
 
 def _do_render(spec, out):
@@ -514,6 +542,7 @@ def main():
     app.router.add_post("/jobs/transcribe", handle_job_transcribe)
     app.router.add_post("/jobs/render", handle_job_render)
     app.router.add_post("/jobs/edit", handle_job_edit)
+    app.router.add_post("/jobs/check", handle_job_check)
     app.router.add_post("/jobs/{jid}/keep", handle_job_keep)
     app.router.add_post("/frames", handle_frames)
     app.router.add_get("/jobs/{jid}", handle_job_get)
