@@ -22,7 +22,17 @@ from faster_whisper import WhisperModel
 
 MODEL = None
 LOCK = asyncio.Lock()          # one heavy job at a time per container
-JOBS = {}                      # id -> {"kind", "status", "result", "error", "file", "at"}
+JOBS = {}                      # id -> {"kind", "status", "result", "error", "file", "at", "progress"}
+_CUR = {"jid": None}           # the job running now (one at a time, under LOCK)
+_PART = {}                     # which video of the job is being made: the main one or short i of n
+
+
+def _prog(step, **kw):
+    """Where the running job is, in plain steps (no time estimates): the app shows it as it happens."""
+    j = JOBS.get(_CUR["jid"])
+    if j is not None:
+        d = dict(_PART); d.update(kw); d["step"] = step
+        j["progress"] = d
 
 
 def model():
@@ -166,6 +176,8 @@ async def _run(jid, fn, *args):
     t0 = time.time()
     try:
         async with LOCK:
+            _CUR["jid"] = jid
+            _PART.clear()
             c0 = cpu_now()
             res = await asyncio.get_running_loop().run_in_executor(None, fn, *args)
             res["cpu"] = round(cpu_now() - c0, 1)
@@ -326,6 +338,7 @@ def _add_scenes(ep, out_dir, scenes, args, name="out"):
     """Animated scenes: render the edit once more without burned text (the footage the scene moves around),
     build each scene with the kit, then lay the scenes over the finished video (its sound stays as it is)."""
     clean = os.path.join(out_dir, name + "_clean")
+    _prog("scenes", i=0, n=len(scenes))
     r = subprocess.run(["node", os.path.join(ENGINE_DIR, "render.js"), ep, clean, "--all", "--clean"] + (["--draft"] if "--draft" in args else []),
                        capture_output=True, text=True, cwd=out_dir)
     if r.returncode != 0 or not os.path.exists(os.path.join(clean, "render.mp4")):
@@ -338,6 +351,7 @@ def _add_scenes(ep, out_dir, scenes, args, name="out"):
         brand = None
     done = []
     for k, sc in enumerate(scenes):
+        _prog("scenes", i=k + 1, n=len(scenes))
         props, a, b = _scene_props(sc, comp, F["fps"], F["width"], F["height"])
         if isinstance(brand, dict):
             props["brand"] = {k: brand[k] for k in ("accent", "base") if isinstance(brand.get(k), str) and re.match(r"^#[0-9A-Fa-f]{6}$", brand[k])}
@@ -401,6 +415,7 @@ def _prepare(edit, media, out_dir):
         if so.get("follow") and media.get(so["id"], {}).get("kind") == "video":
             fj = os.path.join(out_dir, "media", so["id"] + ".face.json")
             if not os.path.exists(fj):
+                _prog("face")
                 subprocess.run(["python3", os.path.join(ENGINE_DIR, "face.py"), _link(out_dir, so["id"], paths[so["id"]])],
                                cwd=out_dir, env=env, capture_output=True, text=True)
             if not os.path.exists(fj):
@@ -429,6 +444,7 @@ def _prepare(edit, media, out_dir):
             a, b = max(0, ws[0]["startMs"] - 400), ws[-1]["endMs"] + 400
         mp = os.path.join(out_dir, "media", "%s.matte_%d_%d.mp4" % (src, a, b))
         if not os.path.exists(mp):
+            _prog("background")
             r = subprocess.run(["python3", os.path.join(ENGINE_DIR, "matte.py"), _link(out_dir, src, paths[src]), str(a), str(b)],
                                cwd=out_dir, env=env, capture_output=True, text=True)
             if not os.path.exists(mp):
@@ -478,6 +494,7 @@ def _first_frame_fix(path):
 
 
 def _render_one(edit, scenes, out_dir, name, final, media):
+    _prog("prepare")
     _prepare(edit, media, out_dir)
     edit.setdefault("audio", {})["sfxDir"] = os.path.join(ENGINE_DIR, "sfx")
     ep = os.path.join(out_dir, name + ".json")
@@ -486,6 +503,7 @@ def _render_one(edit, scenes, out_dir, name, final, media):
     args = ["node", os.path.join(ENGINE_DIR, "render.js"), ep, os.path.join(out_dir, name), "--all"]
     if not final:
         args.append("--draft")
+    _prog("cut")
     r = subprocess.run(args, capture_output=True, text=True, cwd=out_dir)
     if r.returncode != 0:
         msg = [l for l in (r.stderr or r.stdout or "").strip().splitlines() if l.strip() and not l.strip().startswith("at ")]
@@ -503,6 +521,7 @@ def _render_one(edit, scenes, out_dir, name, final, media):
     scenes = [sc for sc in (scenes or []) if isinstance(sc, dict)][:8]
     if scenes:
         _add_scenes(ep, out_dir, scenes, args, name)
+    _prog("final")
     fixed = _first_frame_fix(out)
     findings = list(info.get("findings") or [])
     if fixed:
@@ -549,11 +568,12 @@ def _do_edit(payload, out_dir):
             json.dump({"mediaId": mid, "path": path, "durationMs": dur, "width": w, "height": h,
                        "hasVideo": has_video, "words": words}, f)
     final = bool(payload.get("final"))
+    shorts = [sh for sh in (payload.get("shorts") or [])[:5] if isinstance(sh, dict) and isinstance(sh.get("edit"), dict)]
+    _PART.clear(); _PART.update(part="main", shorts=len(shorts))
     res = _render_one(payload["edit"], payload.get("scenes"), out_dir, "out", final, media)
     res["shorts"] = []
-    for k, sh in enumerate((payload.get("shorts") or [])[:5]):
-        if not isinstance(sh, dict) or not isinstance(sh.get("edit"), dict):
-            continue
+    for k, sh in enumerate(shorts):
+        _PART.clear(); _PART.update(part="short", si=k + 1, sn=len(shorts))
         r2 = _render_one(sh["edit"], sh.get("scenes"), out_dir, "short%d" % k, final, media)
         res["shorts"].append({"n": k, "title": str(sh.get("title") or "")[:100], "duration": r2["duration"], "bytes": r2["bytes"]})
     return res
@@ -650,7 +670,7 @@ async def handle_job_get(req):
     j = JOBS.get(req.match_info["jid"])
     if not j:
         return web.json_response({"ok": False, "error": "unknown job"}, status=404)
-    return web.json_response({"ok": True, "status": j["status"], "result": j["result"], "error": j["error"]})
+    return web.json_response({"ok": True, "status": j["status"], "result": j["result"], "error": j["error"], "progress": j.get("progress")})
 
 
 async def handle_job_file(req):

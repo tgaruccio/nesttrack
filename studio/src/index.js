@@ -5,6 +5,8 @@ import { DurableObject } from 'cloudflare:workers';
 import { autoKeep, buildDoc, cleanBrand, BRAND_PRESETS, defaultEdit, LOOKS, STYLES } from './edit.js';
 import { GUIDE } from './guide.js';
 const MAIN_URL = 'https://app.tom-b52.workers.dev';   // the main NestTrack worker
+const FREE_RENDERS = 3;              // renders of one video before each render uses minutes
+const MAX_RENDERS_DAY = 10;          // renders of one video a day, at most
 // Free minutes a month for every agent (STUDIO_FREE_MIN overrides).
 function freeSeconds(env) { const n = Number(env.STUDIO_FREE_MIN); return (n > 0 ? n : 45) * 60; }
 
@@ -194,7 +196,9 @@ export class AgentStudio extends DurableObject {
       e.post = { description: String(PO.description || '').slice(0, 2200), hashtags: tags, title: String(PO.title || PO.youtube_title || '').slice(0, 100), at: Date.now() };
     }
     e.savedAt = Date.now(); e.savedBy = P.by === 'ai' ? 'ai' : 'you';
-    pr.edit = e; await this._put(pr);
+    pr.edit = e;
+    if (check) pr.ai = { step: check.blockers.length ? 'fixing' : 'checked', at: Date.now() };
+    await this._put(pr);
     return check ? Object.assign({}, pr, { _check: check }) : pr;
   }
 
@@ -209,14 +213,37 @@ export class AgentStudio extends DurableObject {
     return tr;
   }
 
+  // What the agent's AI is doing, for the status bar (NestTrack only sees what the AI asks it for).
+  async aiStep(pid, step) {
+    const pr = await this._p(pid); if (!pr) return;
+    const a = pr.ai || {};
+    if (a.step === step && Date.now() - (a.at || 0) < 15000) return;
+    pr.ai = { step, at: Date.now() }; await this._put(pr);
+  }
+
+  // Renders: the first FREE_RENDERS of each video are free. After that each render uses minutes equal to the
+  // video's length. At most MAX_RENDERS_DAY renders of one video a day, so a runaway loop stops.
+  async _renderCharge(pr) {
+    const done = (pr.render && pr.render.v) || 0;
+    if (done < FREE_RENDERS) return { sec: 0, n: done + 1 };
+    const sec = Math.max(30, Math.round(((pr.render && pr.render.duration) || 60)));
+    return { sec, n: done + 1 };
+  }
   async startRender(pid, final) {
     const pr = await this._p(pid); if (!pr) return { error: 'Video not found.' };
+    const day = new Date().toISOString().slice(0, 10), rd = pr.renderDay && pr.renderDay.d === day ? pr.renderDay : { d: day, n: 0 };
+    if (rd.n >= MAX_RENDERS_DAY) return { error: 'This video has been made ' + MAX_RENDERS_DAY + ' times today. Try again tomorrow, or start a new video.' };
+    const ch = await this._renderCharge(pr), u = await this.usage();
+    if (ch.sec && !u.unlimited && u.leftSeconds < ch.sec)
+      return { error: 'This would be render ' + ch.n + ' of this video. The first ' + FREE_RENDERS + ' are free; each one after that uses about ' + Math.ceil(ch.sec / 60) + ' minute' + (Math.ceil(ch.sec / 60) === 1 ? '' : 's') + ', and you have ' + Math.floor(u.leftSeconds / 60) + ' left. Buy minutes to keep changing it.', out: true };
     const vids = pr.order.map(i => pr.media[i]).filter(m => m && m.kind === 'video');
     if (!vids.length) return { error: 'Add at least one video first.' };
     if (vids.some(m => m.status !== 'ready')) return { error: 'Wait for every video to finish transcribing.' };
     try { buildDoc(pr, Object.assign(defaultEdit(pr), pr.edit || {}), await this._transcripts(pr)); }
     catch (err) { return { error: String(err.message || err).slice(0, 300) }; }
-    pr.render = Object.assign({}, pr.render || {}, { status: 'queued', queuedAt: Date.now(), error: '' });
+    pr.render = Object.assign({}, pr.render || {}, { status: 'queued', queuedAt: Date.now(), error: '', progress: null, n: ch.n, paid: !!ch.sec });
+    rd.n += 1; pr.renderDay = rd;
+    if (pr.ai) pr.ai = { step: 'rendering', at: Date.now() };
     await this._put(pr);
     await this._enqueue({ type: 'render', pid, final: !!final });
     return { project: pr };
@@ -424,8 +451,10 @@ export class AgentStudio extends DurableObject {
     await eng.fetch(new Request('http://engine/jobs/' + jid, { method: 'DELETE' })).catch(() => {});
     const cost = jobCost(res);
     const v = ((pr.render && pr.render.v) || 0) + 1;
+    // Past the free renders, this one uses minutes (its finished length). Never for an unlimited account.
+    if (v > FREE_RENDERS) { const uu = await this.usage(); if (!uu.unlimited) await this._addCost(Math.max(30, Math.round(res.duration || 0)), 0); }
     await this._markRender(pr.id, { status: 'ready', doneAt: Date.now(), v, duration: res.duration, bytes: res.bytes || len,
-      stats: { cpu: res.cpu, wall: res.wall, cost }, error: '', shorts });
+      stats: { cpu: res.cpu, wall: res.wall, cost }, error: '', shorts, progress: null, paid: v > FREE_RENDERS });
     const u = await this.usage(); u.cost = Math.round((u.cost + cost) * 100000) / 100000; u.renders = (u.renders || 0) + 1;
     await this.ctx.storage.put('usage', u);
   }
@@ -468,6 +497,10 @@ export class AgentStudio extends DurableObject {
           else await this._finishTranscribe(uid, run.job, st.result || {});
           await this.ctx.storage.delete('running');
         } else if (st.status === 'error') { await this.ctx.storage.delete('running'); await this._fail(run.job, st.error || 'It did not finish.'); }
+        else if (run.job.type === 'render' && st.progress && JSON.stringify(st.progress) !== JSON.stringify(run.progress || null)) {
+          await this._markRender(run.job.pid, { progress: st.progress });
+          run.progress = st.progress; await this.ctx.storage.put('running', run);
+        }
         else if (age > 90 * 60 * 1000) { await this.ctx.storage.delete('running'); await this._fail(run.job, 'This took too long and was stopped.'); }
       } catch (e) { await this.ctx.storage.delete('running'); await this._retryOrFail(run.job, String(e.message || e).slice(0, 200)); }
       run = await this._get('running', null);
@@ -633,9 +666,10 @@ export default {
         return out(check ? { ok: true, project: pr, check } : { ok: true, project: pr });
       }
       if (seg[2] === 'render' && seg.length === 3 && req.method === 'POST') {
-        const r = await ag.startRender(pid, body.final === true); return r.error ? out({ ok: false, error: r.error }, 400) : out({ ok: true, project: r.project });
+        const r = await ag.startRender(pid, body.final === true); return r.error ? out({ ok: false, error: r.error, outOfMinutes: !!r.out }, 400) : out({ ok: true, project: r.project });
       }
       if (seg[2] === 'frames' && req.method === 'GET') {
+        if (proxy) await ag.aiStep(pid, 'frames');
         const at = String(u.searchParams.get('at') || '').split(',').map(Number).filter(x => isFinite(x) && x >= 0).slice(0, 12);
         const fr = await ag.frames(pid, u.searchParams.get('kind') === 'render' ? 'render' : 'clip', String(u.searchParams.get('id') || ''), at.length ? at : [0]);
         return fr.error ? out({ ok: false, error: fr.error }, 400) : out({ ok: true, image: fr.image, at: fr.at });
@@ -647,6 +681,7 @@ export default {
         return new Response(o.body, { headers: { ...h, 'Content-Type': 'video/mp4', 'Content-Length': String(o.size), 'Cache-Control': 'private, no-store' } });
       }
       if (seg[2] === 'transcripts' && req.method === 'GET') {
+        if (proxy) await ag.aiStep(pid, 'reading');
         const pr = await ag.getProject(pid); if (!pr) return out({ ok: false, error: 'Video not found.' }, 404);
         const t = {};
         for (const mid of pr.order) { const m = pr.media[mid]; if (!m || m.kind !== 'video' || m.status !== 'ready') continue;

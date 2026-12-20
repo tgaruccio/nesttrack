@@ -2872,6 +2872,19 @@ setTimeout(function(){
 .nst-status.bad{background:#FDECEC;color:#B91C1C;}
 .nst-bar{height:5px;background:rgba(0,0,0,.08);border-radius:5px;margin-top:7px;overflow:hidden;}
 .nst-bar i{display:block;height:100%;background:var(--green);border-radius:5px;transition:width .6s;}
+.nst-bar.ind i{width:30%;animation:nstInd 1.6s ease-in-out infinite;}
+@keyframes nstInd{0%{transform:translateX(-100%);}100%{transform:translateX(340%);}}
+.nst-steps{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:8px;font-size:12px;}
+.nst-step{display:inline-flex;align-items:center;gap:5px;color:var(--text3);font-weight:500;white-space:nowrap;}
+.nst-step i{font-style:normal;width:18px;height:18px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-size:10.5px;font-weight:700;background:rgba(0,0,0,.07);color:var(--text3);}
+.nst-step.done{color:var(--green-dk);} .nst-step.done i{background:var(--green);color:#fff;}
+.nst-step.now{color:var(--green-dk);font-weight:700;} .nst-step.now i{background:var(--green-dk);color:#fff;box-shadow:0 0 0 3px rgba(61,138,110,.18);}
+.nst-step.next{color:var(--green-dk);font-weight:700;} .nst-step.next i{background:#fff;color:var(--green-dk);border:1.5px solid var(--green);}
+.nst-stepline{flex:0 1 18px;min-width:8px;height:1.5px;background:rgba(0,0,0,.12);}
+.nst-now{font-size:13px;}
+.nst-statussub{margin-top:6px;font-size:11.5px;}
+.nst-status.bad .nst-step.now i{background:#B91C1C;}
+@media (max-width:600px){ .nst-stepline{display:none;} .nst-steps{gap:4px 10px;} }
 .nst-state{display:inline-block;font-size:11px;font-weight:700;padding:2px 8px;border-radius:20px;margin-right:6px;vertical-align:1px;background:#EEECE7;color:var(--text2);}
 .nst-state.run{background:var(--green);color:#fff;}
 .nst-state.run::before{content:'';display:inline-block;width:6px;height:6px;border-radius:50%;background:#fff;margin-right:5px;vertical-align:1px;animation:nstBlink 1s ease-in-out infinite alternate;}
@@ -47874,7 +47887,7 @@ function _nstResultHtml(pr){
   var r=pr.render||{}; if(r.status!=='ready') return '';
   var url=_nst.vidUrl && _nst.vidFor===pr.id+':'+r.v ? _nst.vidUrl : '';
   var wide=r.aspect==='16:9';
-  return '<div class="nst-box nst-result"><div class="nst-lbl">Your video · '+_nstMin(r.duration)+' · '+(wide?'16:9':'9:16')+'</div><div class="nst-resrow">'
+  return '<div class="nst-box nst-result"><div class="nst-lbl">Your video · '+_nstMin(r.duration)+' · '+(wide?'16:9':'9:16')+(r.v?' · render '+r.v+(r.v<=3?' of 3 free':''):'')+'</div><div class="nst-resrow">'
     + '<div class="nst-player'+(wide?' wide':'')+'">'+(url?'<video src="'+url+'" controls playsinline preload="metadata"></video>':'<div class="nst-sub" style="padding:20px;">Loading your video…</div>')+'</div>'
     + '<div class="nst-acts">'
     + '<button class="btn btn-g" onclick="nstSchedule()">📅 '+(pr.cardId?'Schedule it from the planner card':'Schedule post')+'<small>Opens the scheduler with this video in it</small></button>'
@@ -48001,7 +48014,7 @@ async function nstAiEdit(){
   try { if(Object.keys(patch).length){ var j=await _nstApi('/v1/projects/'+pr.id+'/edit','POST',patch); _nst.pr.edit=j.project.edit; } } catch(e){}
   var ok=await aiOpenChat(_nstAiPrompt(_nst.pr), { win:w, app: aiAppFor('nest_studio') });
   if(!ok) return;
-  _nst.aiWait={ pid:pr.id, until:Date.now()+30*60*1000, saved:(pr.edit&&pr.edit.savedAt)||0, renderV:(pr.render&&pr.render.v)||0 };
+  _nst.aiWait={ pid:pr.id, t0:Date.now(), until:Date.now()+30*60*1000, saved:(pr.edit&&pr.edit.savedAt)||0, renderV:(pr.render&&pr.render.v)||0 };
   _socToast('Your AI opened with the request. Press send there, and the edit shows up here.');
   _nstRedraw(); nstRefresh();
 }
@@ -48054,39 +48067,68 @@ async function _nstBuyReturn(sid, tries){
 }
 window.nstBuyOpen=nstBuyOpen; window.nstBuy=nstBuy;
 // One line at the top that says what is happening right now, with a bar.
+// The status bar is a journey, not a clock: where the video is (Upload, Transcribe, Your AI edits,
+// Making your video, Ready) and, in one line, what is happening right now. No time guesses.
+var NST_STEPS=['Upload','Transcribe','Your AI edits','Making your video','Ready'];
+function _nstRenderLine(rn){
+  if(rn.status==='queued') return rn.note ? partnerEsc(rn.note) : 'Getting in line for an editor…';
+  var p=rn.progress||{}, pre=p.part==='short' ? 'Short '+p.si+' of '+p.sn+': ' : '';
+  var W={ prepare:'Getting your clips ready', face:'Finding your face so the frame follows you', background:'Cutting you out for the new background',
+          cut:'Cutting your clips and adding captions, graphics and sound', final:'Final touches' };
+  var t = p.step==='scenes' ? (p.i ? 'Animated scene '+p.i+' of '+p.n : 'Getting ready for the animated scenes') : (W[p.step] || 'Starting…');
+  var more = p.part==='main' && p.shorts ? ' · then '+p.shorts+' short'+(p.shorts===1?'':'s') : '';
+  return pre+t+more+'…';
+}
+function _nstAiLine(ai, fresh){
+  if(!fresh) return 'Waiting for your AI to start. Press send in your AI chat if you haven\'t.';
+  return ({ reading:'Your AI is reading your transcript and the editing guide…',
+            frames:'Your AI is looking at frames from your video…',
+            checked:'Your AI sent its edit and NestTrack checked it. Waiting for your AI to send it back to make the video…',
+            fixing:'NestTrack found a few things in the edit. Your AI is fixing them…' })[ai.step] || 'Your AI is working on your edit…';
+}
+function _nstRenderCount(rn){
+  var n=rn.n||0; if(!n) return '';
+  return n<=3 ? 'Render '+n+' of 3 free' : 'Render '+n+' · uses minutes';
+}
 function _nstStatusBar(pr, items){
   var ups=Object.keys(_nst.ups).filter(function(id){ return pr.media[id]; });
   var vids=items.filter(function(m){ return m.kind==='video'; });
   var tr=items.filter(function(m){ return m.status==='transcribing'; })[0];
   var q=items.filter(function(m){ return m.status==='queued'; }).length;
   var bad=items.filter(function(m){ return m.status==='error'; }).length;
-  var txt='', pct=0, cls='', rn=pr.render||{};
-  var aw=_nst.aiWait;
-  if(aw && aw.pid===pr.id && rn.status!=='rendering' && rn.status!=='queued'){
-    if(Date.now()>aw.until || (rn.v||0)>aw.renderV) _nst.aiWait=null;
-    else return '<div class="nst-status"><div>'+(((pr.edit||{}).savedAt||0)>aw.saved?'Your AI saved the edit. Waiting for it to start the video…':'Waiting for your AI to read the transcript and make the edit. Press send in the chat if you haven\'t.')+'</div><div class="nst-bar"><i class="nst-pulse" style="width:30%"></i></div></div>';
-  }
-  if(rn.status==='rendering' || rn.status==='queued'){
-    var expR=Math.max(25,(rn.est||45)*1.5+15), elR=rn.startedAt?Math.max(0,(Date.now()-rn.startedAt)/1000):0;
-    pct=rn.status==='queued'?3:Math.min(96,Math.round(elR/expR*100));
-    txt=rn.status==='queued'?(rn.note?partnerEsc(rn.note):'Getting your edit ready…'):'Making your video: cutting, captions, photos and sound… about '+Math.max(1,Math.round((expR-elR)/60))+' min left';
-    return '<div class="nst-status"><div>'+txt+'</div><div class="nst-bar"><i style="width:'+pct+'%"></i></div></div>';
-  }
+  var rn=pr.render||{}, ai=pr.ai||{}, now=Date.now();
+  var aw=_nst.aiWait && _nst.aiWait.pid===pr.id ? _nst.aiWait : null;
+  if(aw && (now>aw.until || (rn.v||0)>aw.renderV)){ _nst.aiWait=null; aw=null; }
+  var aiFresh = ai.at && ai.step!=='rendering' && now-ai.at<20*60000 && ai.at>(rn.doneAt||0) && (!aw || ai.at>=(aw.t0||0)-1000);
+  var stage=-1, line='', cls='', pct=-1, leave=true, extra='';
   if(ups.length){
+    stage=0; leave=false;
     pct=Math.round(ups.reduce(function(a,id){ return a+(_nst.ups[id].pct||0); },0)/ups.length);
-    txt='Uploading '+ups.length+' file'+(ups.length===1?'':'s')+'… keep this page open';
-  } else if(tr){
-    var exp=Math.max(20,(tr.duration||60)*0.7), el=Math.max(0,(Date.now()-(tr.startedAt||Date.now()))/1000);
-    pct=Math.min(95,Math.round(el/exp*100));
-    txt='Listening to "'+partnerEsc(tr.name||'your video')+'" and writing out every word'+(q?' · '+q+' more after this':'')+'…';
-  } else if(q){ pct=3; var qn=items.filter(function(m){ return m.status==='queued' && m.note; })[0]; txt=qn?partnerEsc(qn.note):'Getting ready to transcribe '+q+' video'+(q===1?'':'s')+'…'; }
-  else if(bad){ cls=' bad'; txt=bad+' file'+(bad===1?'':'s')+' did not transcribe. Remove and add '+(bad===1?'it':'them')+' again.'; }
+    line='Uploading '+ups.length+' file'+(ups.length===1?'':'s')+' ('+pct+'%) · keep this page open until it finishes';
+  } else if(tr || q){
+    stage=1;
+    var all=vids.length, k=vids.indexOf(tr)+1;
+    if(tr) line='Listening to "'+partnerEsc(tr.name||'your video')+'" and writing out every word'+(all>1?' · clip '+k+' of '+all:'')+'…';
+    else { var qn=items.filter(function(m){ return m.status==='queued' && m.note; })[0]; line=qn?partnerEsc(qn.note):'Getting in line to transcribe…'; }
+  } else if(rn.status==='queued' || rn.status==='rendering'){
+    stage=3; line=_nstRenderLine(rn); extra=_nstRenderCount(rn);
+  } else if(aw || aiFresh){
+    stage=2; line=_nstAiLine(ai, aiFresh);
+  } else if(bad){ stage=1; cls=' bad'; leave=false; line=bad+' file'+(bad===1?'':'s')+' did not transcribe. Remove and add '+(bad===1?'it':'them')+' again.'; }
   else if(!items.length){ return ''; }
-  else if(!vids.length){ cls=' done'; txt='Add at least one video to go with your photos.'; }
-  else if(rn.status==='error'){ cls=' bad'; txt='The video did not finish: '+partnerEsc(rn.error||'try again')+'. Tap Edit with your AI to try again.'; }
-  else if(rn.status==='ready'){ cls=' done'; txt='✓ Your video is ready. Watch it above, then schedule it or download it. To change it, tell your AI what to fix in the same chat.'; }
-  else { cls=' done'; pct=100; txt='✓ Uploaded and transcribed. Tell the editor what you want below, then tap Edit with your AI.'; }
-  return '<div class="nst-status'+cls+'"><div>'+txt+'</div>'+(cls?'':'<div class="nst-bar"><i style="width:'+pct+'%"></i></div>')+'</div>';
+  else if(!vids.length){ return '<div class="nst-status done"><div>Add at least one video to go with your photos.</div></div>'; }
+  else if(rn.status==='error'){ stage=3; cls=' bad'; leave=false; line='The video did not finish: '+partnerEsc(rn.error||'try again')+'. Tell your AI to try again, or tap Edit with your AI.'; }
+  else if(rn.status==='ready'){ stage=4; cls=' done'; leave=false; line='✓ Your video is ready. Watch it above, then schedule it or download it. To change it, tell your AI what to fix in the same chat.'; extra=(rn.v||0)<3 ? (3-(rn.v||0))+' free change'+(3-(rn.v||0)===1?'':'s')+' left on this video' : 'More changes use minutes (the video\'s length each)'; }
+  else { stage=2; cls=' next'; leave=false; line='Uploaded and transcribed. Tell the editor what you want below, then tap Edit with your AI.'+(items.some(function(m){ return m.checking; })?' (Still double-checking for stutters in the background.)':''); }
+  var steps='<div class="nst-steps">'+NST_STEPS.map(function(t,i){
+    var st = stage===4 || i<stage ? 'done' : (i===stage ? (cls===' next'?'next':'now') : '');
+    return '<span class="nst-step '+st+'"><i>'+(st==='done'?'✓':(i+1))+'</i>'+t+'</span>';
+  }).join('<b class="nst-stepline"></b>')+'</div>';
+  var working = !cls && stage>=0 && stage<4;
+  return '<div class="nst-status'+cls+'">'+steps+'<div class="nst-now">'+line+'</div>'
+    + (working ? '<div class="nst-bar'+(pct<0?' ind':'')+'"><i'+(pct>=0?' style="width:'+pct+'%"':'')+'></i></div>' : '')
+    + ((extra || (working && leave)) ? '<div class="nst-sub nst-statussub">'+[extra, working&&leave?'You can leave this page; it keeps going and will be here when you come back.':''].filter(Boolean).join(' · ')+'</div>' : '')
+    + '</div>';
 }
 function nstMenu(id){ _nst.menu=id; _nstRedraw(); }
 async function nstDeleteId(id){
@@ -48130,7 +48172,7 @@ async function nstRefresh(){
   else _nstRedraw();
   var rs=(pr.render||{}).status;
   if(rs==='ready' && pr.render.v && _nst.vidFor!==pr.id+':'+pr.render.v) _nstLoadVideo(pr);
-  var busy=Object.keys(_nst.ups).length || (_nst.aiWait && _nst.aiWait.pid===pr.id) || rs==='queued' || rs==='rendering' || pr.order.some(function(i){ var m=pr.media[i]; return m && (m.status==='queued'||m.status==='transcribing'||m.checking); });
+  var busy=Object.keys(_nst.ups).length || (_nst.aiWait && _nst.aiWait.pid===pr.id) || (pr.ai && pr.ai.step!=='rendering' && Date.now()-(pr.ai.at||0)<20*60000) || rs==='queued' || rs==='rendering' || pr.order.some(function(i){ var m=pr.media[i]; return m && (m.status==='queued'||m.status==='transcribing'||m.checking); });
   if((busy || typing) && _nst.open) _nst.timer=setTimeout(nstRefresh, 4000);
 }
 function nstSel(id){ _nst.sel=id; nstRefresh(); }
