@@ -610,7 +610,7 @@ export default {
     if (!who || !/^[A-Za-z0-9_-]{6,128}$/.test(who.uid)) return out({ ok: false, error: 'Please sign in again.' }, 401);
     const uid = who.uid;
     const allowed = String(env.STUDIO_EMAILS || '').toLowerCase().split(',').map(s => s.trim()).filter(Boolean);
-    if (!proxy && allowed.indexOf(who.email) < 0) return out({ ok: false, error: 'Nest Studio is not switched on for your account yet.' }, 403);
+    if (!proxy && allowed.indexOf('*') < 0 && allowed.indexOf(who.email) < 0) return out({ ok: false, error: 'Nest Studio is not switched on for your account yet.' }, 403);
 
     const ag = env.AGENT.getByName(uid); await ag.init(uid);
     // Accounts with no minutes limit (the owner's, for testing).
