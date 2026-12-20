@@ -4,6 +4,9 @@ import { Container } from '@cloudflare/containers';
 import { DurableObject } from 'cloudflare:workers';
 import { autoKeep, buildDoc, cleanBrand, BRAND_PRESETS, defaultEdit, LOOKS, STYLES } from './edit.js';
 import { GUIDE } from './guide.js';
+const MAIN_URL = 'https://app.tom-b52.workers.dev';   // the main NestTrack worker
+// Free minutes a month for every agent (STUDIO_FREE_MIN overrides).
+function freeSeconds(env) { const n = Number(env.STUDIO_FREE_MIN); return (n > 0 ? n : 45) * 60; }
 
 // Cloudflare Containers rates (standard-3: 2 vCPU, 8 GiB, 16 GB disk), used to show what each job cost.
 const RATE = { cpu: 0.00002, memGiB: 8, mem: 0.0000025, diskGB: 16, disk: 0.00000007 };
@@ -102,6 +105,7 @@ export class AgentStudio extends DurableObject {
     if (pr.order.length >= 40) return { error: 'A video can hold 40 clips and photos.' };
     const id = 'm' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
     const kind = m.kind === 'photo' ? 'photo' : m.kind === 'audio' ? 'audio' : 'video';
+    if (kind === 'video') { const c = await this.canUse(Number(m.duration) || 0); if (!c.ok) return { error: c.error, out: true }; }
     pr.media[id] = { id, kind, name: String(m.name || '').slice(0, 120), size: Number(m.size) || 0,
       type: String(m.type || '').slice(0, 60), duration: Number(m.duration) || 0,
       thumb: typeof m.thumb === 'string' && m.thumb.length < 60000 ? m.thumb : '',
@@ -242,15 +246,47 @@ export class AgentStudio extends DurableObject {
     await this.ctx.storage.put('brand', v); return v;
   }
 
+  // Minutes: every agent gets free minutes each month (they reset on the 1st). Minutes they buy go in a
+  // separate balance that never expires and is only used once the month's free minutes are gone.
+  // A minute is a minute of footage transcribed (a re-transcribe is not counted again).
   async usage() {
     const month = new Date().toISOString().slice(0, 7);
-    const u = await this._get('usage', { month, seconds: 0, jobs: 0, cost: 0 });
-    return u.month === month ? u : { month, seconds: 0, jobs: 0, cost: 0 };
+    const u0 = await this._get('usage', { month, seconds: 0, jobs: 0, cost: 0 });
+    const u = u0.month === month ? u0 : { month, seconds: 0, jobs: 0, cost: 0 };
+    const free = freeSeconds(this.env), extra = Math.max(0, (await this._get('extra', { seconds: 0 })).seconds || 0);
+    const freeLeft = Math.max(0, free - (u.freeUsed != null ? u.freeUsed : u.seconds));
+    return Object.assign({}, u, { freeSeconds: free, freeLeft, extraSeconds: extra, leftSeconds: freeLeft + extra,
+                                  unlimited: !!(await this.ctx.storage.get('unlimited')) });
   }
   async _addCost(sec, cost) {
     const u = await this.usage();
-    u.seconds += sec; u.jobs += 1; u.cost = Math.round((u.cost + cost) * 100000) / 100000;
-    await this.ctx.storage.put('usage', u);
+    // Free minutes first, then the bought balance. A clip that runs a little past both is not charged past zero.
+    const fromFree = Math.min(sec, u.freeLeft), fromExtra = Math.min(Math.max(0, sec - fromFree), u.extraSeconds);
+    const rec = { month: u.month, seconds: u.seconds + sec, freeUsed: (u.freeUsed != null ? u.freeUsed : u.seconds) + fromFree,
+                  jobs: u.jobs + 1, cost: Math.round((u.cost + cost) * 100000) / 100000 };
+    if (u.renders) rec.renders = u.renders;
+    await this.ctx.storage.put('usage', rec);
+    if (fromExtra > 0) await this.ctx.storage.put('extra', { seconds: Math.max(0, u.extraSeconds - fromExtra) });
+  }
+  // Bought minutes (a $10 pack is 90 minutes). Added on top; they roll over until used.
+  async addExtra(seconds, ref) {
+    const done = await this._get('extraRefs', []);
+    if (ref && done.indexOf(ref) >= 0) return { usage: await this.usage(), duplicate: true };   // the same purchase twice
+    const e = await this._get('extra', { seconds: 0 });
+    await this.ctx.storage.put('extra', { seconds: Math.max(0, (e.seconds || 0) + seconds) });
+    if (ref) { done.push(ref); await this.ctx.storage.put('extraRefs', done.slice(-200)); }
+    return { usage: await this.usage() };
+  }
+  async setUnlimited(on) { await this.ctx.storage.put('unlimited', !!on); }
+  // Can a clip of this many seconds be added? A clip may run up to a minute past what is left.
+  async canUse(sec) {
+    const u = await this.usage();
+    if (u.unlimited) return { ok: true };
+    const left = u.leftSeconds;
+    const freeMin = Math.round(u.freeSeconds / 60);
+    if (left < 5) return { ok: false, error: 'You have used your ' + freeMin + ' free minutes this month' + (u.extraSeconds ? '' : ' and have no extra minutes') + '. Buy more minutes, or your free minutes come back on the 1st.', out: true };
+    if (sec > left + 60) return { ok: false, error: 'This clip is ' + Math.ceil(sec / 60) + ' minutes and you have ' + Math.floor(left / 60) + ' left. Trim it, or buy more minutes.', out: true };
+    return { ok: true };
   }
 
   async _mark(pid, mid, patch) {
@@ -530,11 +566,41 @@ export default {
     if (!proxy && allowed.indexOf(who.email) < 0) return out({ ok: false, error: 'Nest Studio is not switched on for your account yet.' }, 403);
 
     const ag = env.AGENT.getByName(uid); await ag.init(uid);
+    // Accounts with no minutes limit (the owner's, for testing).
+    if (!proxy && who.email) {
+      const unl = String(env.STUDIO_UNLIMITED || '').toLowerCase().split(',').map(s => s.trim()).filter(Boolean);
+      await ag.setUnlimited(unl.indexOf(who.email) >= 0);
+    }
     const seg = path.split('/').slice(2);        // after /v1
     const body = (req.method === 'POST' || req.method === 'DELETE') && (req.headers.get('Content-Type') || '').indexOf('json') >= 0
       ? await req.json().catch(() => ({})) : {};
     try {
       if (seg[0] === 'usage') return out({ ok: true, usage: await ag.usage(), brand: await ag.brand() });
+      // Bought minutes, added by the main NestTrack worker after a paid checkout (proxy only, never the browser).
+      if (seg[0] === 'credit' && req.method === 'POST') {
+        if (!proxy) return out({ ok: false, error: 'Not allowed.' }, 403);
+        const sec = Math.round(Number(body.minutes) * 60);
+        if (!(sec > 0 && sec <= 6000 * 60)) return out({ ok: false, error: 'Bad minutes.' }, 400);
+        return out(Object.assign({ ok: true }, await ag.addExtra(sec, String(body.ref || '').slice(0, 120))));
+      }
+      // Minutes packs ($5 for 30, $10 for 90). Payment runs through the main NestTrack worker, which holds
+      // the Stripe key; this worker has checked who the agent is and vouches for them with STUDIO_KEY.
+      if (seg[0] === 'minutes' && (seg[1] === 'checkout' || seg[1] === 'confirm') && req.method === 'POST' && !proxy) {
+        const action = seg[1] === 'checkout' ? 'studio-minutes-checkout' : 'studio-minutes-confirm';
+        const payload = seg[1] === 'checkout'
+          ? { pack: String(body.pack || ''), successUrl: body.successUrl, cancelUrl: body.cancelUrl, email: who.email || undefined }
+          : { sessionId: String(body.sessionId || '') };
+        let j = null;
+        try {
+          const rr = await fetch(MAIN_URL, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Action': action,
+            'X-Studio-Key': env.STUDIO_KEY || '', 'X-Studio-Uid': uid }, body: JSON.stringify(payload) });
+          j = await rr.json().catch(() => null);
+        } catch (e) { j = null; }
+        if (!j || !j.ok) return out({ ok: false, pending: !!(j && j.pending), error: (j && j.error) || 'Payments did not answer. Try again in a minute.' }, 400);
+        if (seg[1] === 'checkout') return out({ ok: true, url: j.url });
+        const added = await ag.addExtra(Math.round(Number(j.minutes) * 60), String(j.ref || ''));
+        return out({ ok: true, minutes: j.minutes, duplicate: !!added.duplicate, usage: added.usage });
+      }
       if (seg[0] === 'brand' && req.method === 'GET') return out({ ok: true, brand: await ag.brand(), presets: BRAND_PRESETS });
       if (seg[0] === 'brand' && req.method === 'POST') return out({ ok: true, brand: await ag.setBrand(body) });
       if (seg[0] === 'guide') return out({ ok: true, guide: GUIDE });
@@ -591,7 +657,7 @@ export default {
           const m = await ag.addMedia(pid, body); if (!m) return out({ ok: false, error: 'Project not found.' }, 404);
           // wake the editing server while the file uploads, so transcription starts the moment it lands
           if (ctx && !m.error) ctx.waitUntil(engine(env, uid).fetch(new Request('http://engine/health')).catch(() => {}));
-          if (m.error) return out({ ok: false, error: m.error }, 400);
+          if (m.error) return out({ ok: false, error: m.error, outOfMinutes: !!m.out, usage: m.out ? await ag.usage() : undefined }, 400);
           const mp = await env.STUDIO.createMultipartUpload(mediaKey(uid, pid, m.id), { httpMetadata: { contentType: m.type || 'application/octet-stream' } });
           return out({ ok: true, media: m, uploadId: mp.uploadId, partSize: PART });
         }

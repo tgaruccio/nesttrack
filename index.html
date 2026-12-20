@@ -2829,6 +2829,16 @@ setTimeout(function(){
 .nst-caprow{display:flex;align-items:center;gap:8px;flex-wrap:wrap;}
 .nst-capseg button{font-size:12px;}
 .nst-brandseg{flex-wrap:wrap;}
+.nst-buylink{background:none;border:0;padding:0;color:var(--accent,#3d8a6e);font:inherit;font-weight:600;cursor:pointer;text-decoration:underline;}
+.nst-buyov{position:fixed;inset:0;background:rgba(15,18,22,.45);z-index:10050;display:flex;align-items:center;justify-content:center;padding:16px;}
+.nst-buybox{background:var(--surface,#fff);color:var(--text);border-radius:16px;max-width:420px;width:100%;padding:20px;box-shadow:0 20px 60px rgba(0,0,0,.25);}
+.nst-buyt{font-size:18px;font-weight:700;margin-bottom:6px;}
+.nst-buywhy{background:#FFF4E5;color:#7A4A00;border-radius:10px;padding:10px 12px;font-size:13px;margin-bottom:10px;}
+.nst-buyrow{display:flex;gap:10px;}
+.nst-buyopt{flex:1;display:flex;flex-direction:column;align-items:flex-start;gap:2px;border:1px solid var(--border);border-radius:12px;padding:12px 14px;background:var(--surface2,#f6f5f1);cursor:pointer;text-align:left;font:inherit;color:inherit;}
+.nst-buyopt b{font-size:15px;} .nst-buyopt span{font-size:20px;font-weight:700;}
+.nst-buyopt i{font-style:normal;font-size:11px;font-weight:700;color:var(--accent,#3d8a6e);text-transform:uppercase;letter-spacing:.04em;}
+.nst-buyopt.best{border-color:var(--accent,#3d8a6e);}
 .nst-brandseg button{font-size:12px;display:inline-flex !important;align-items:center;gap:6px;flex:0 0 auto !important;}
 .nst-sw{display:inline-block;width:14px !important;height:14px !important;max-height:14px;align-self:center;border-radius:50%;border:1px solid rgba(0,0,0,.15);flex:0 0 auto;}
 .nst-brandmine{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:8px;font-size:12.5px;}
@@ -25734,6 +25744,9 @@ window._applyMemberGate = _applyMemberGate;
       };
       _nbWhenReady();
     } else if (q.get('ntblock')) { history.replaceState(null,'',location.pathname); }
+    // Back from buying Nest Studio minutes.
+    if (q.get('nstbuy')==='done' && q.get('session_id')) { var _nsb=q.get('session_id'); history.replaceState(null,'',location.pathname); _nstBuyReturn(_nsb); }
+    else if (q.get('nstbuy')) { history.replaceState(null,'',location.pathname); }
   } catch(e){}
 })();
 
@@ -47987,10 +48000,53 @@ async function nstAiEdit(){
   _nstRedraw(); nstRefresh();
 }
 var NST_FREE_MIN = 45;
+// Free minutes reset each month; bought minutes sit on top and roll over until used.
 function _nstLeftLine(u){
-  var used=Math.ceil(((u&&u.seconds)||0)/60), left=Math.max(0, NST_FREE_MIN-used);
-  return 'Used '+used+' of '+NST_FREE_MIN+' free minutes this month · <b>'+left+' left</b>';
+  u=u||{};
+  if(u.unlimited) return 'Unlimited minutes on your account';
+  var free=Math.round((u.freeSeconds||NST_FREE_MIN*60)/60);
+  var left=u.freeLeft!=null ? Math.floor(u.freeLeft/60) : Math.max(0, free-Math.ceil((u.seconds||0)/60));
+  var used=Math.max(0, free-left), extra=Math.floor((u.extraSeconds||0)/60);
+  return 'Used '+used+' of '+free+' free minutes this month · <b>'+left+' left</b>'
+    + (extra ? ' · <b>'+extra+' extra</b> (never expire)' : '')
+    + ' · <button class="nst-buylink" onclick="nstBuyOpen()">Buy minutes</button>';
 }
+// Buying minutes: $5 for 30, $10 for 90. Paid on Stripe; added on top of the free minutes when they come back.
+function nstBuyOpen(why){
+  var old=document.getElementById('nst-buy'); if(old) old.remove();
+  var d=document.createElement('div'); d.id='nst-buy'; d.className='nst-buyov';
+  d.onclick=function(e){ if(e.target===d) d.remove(); };
+  d.innerHTML='<div class="nst-buybox" role="dialog" aria-label="Buy editing minutes">'
+    + '<div class="nst-buyt">Buy editing minutes</div>'
+    + (why ? '<div class="nst-buywhy">'+partnerEsc(why)+'</div>' : '')
+    + '<div class="nst-sub" style="margin-bottom:12px;">Bought minutes are added on top of your free minutes each month and never expire. Your free minutes are used first.</div>'
+    + '<div class="nst-buyrow"><button class="nst-buyopt" onclick="nstBuy(\'30\', this)"><b>30 minutes</b><span>$5</span></button>'
+    + '<button class="nst-buyopt best" onclick="nstBuy(\'90\', this)"><b>90 minutes</b><span>$10</span><i>Best value</i></button></div>'
+    + '<button class="btn btn-sm" style="margin-top:12px;" onclick="document.getElementById(\'nst-buy\').remove()">Not now</button></div>';
+  document.body.appendChild(d);
+}
+async function nstBuy(pack, btn){
+  if(btn){ btn.disabled=true; btn.style.opacity='.6'; }
+  var back=location.origin+location.pathname;
+  try {
+    var j=await _nstApi('/v1/minutes/checkout','POST',{ pack:pack, successUrl:back+'?nstbuy=done&session_id={CHECKOUT_SESSION_ID}', cancelUrl:back+'?nstbuy=cancel' });
+    location.href=j.url;
+  } catch(e){ if(btn){ btn.disabled=false; btn.style.opacity=''; } _socToast(e.message); }
+}
+// Back from Stripe: add the minutes (the payment can take a moment to show as paid).
+async function _nstBuyReturn(sid, tries){
+  tries=tries||0;
+  if(!currentUser){ if(tries<40) setTimeout(function(){ _nstBuyReturn(sid, tries+1); }, 500); return; }
+  try {
+    var j=await _nstApi('/v1/minutes/confirm','POST',{ sessionId:sid });
+    if(typeof _nst!=='undefined'){ _nst.usage=j.usage; try { _nstRedraw(); } catch(e){} }
+    setTimeout(function(){ alert(j.duplicate ? 'Those minutes are already on your account.' : j.minutes+' editing minutes were added to Nest Studio. They never expire.'); }, 300);
+  } catch(e){
+    if(e.data && e.data.pending && tries<12){ setTimeout(function(){ _nstBuyReturn(sid, tries+1); }, 2000); return; }
+    setTimeout(function(){ alert('Your payment went through, but the minutes have not shown up yet. Open Nest Studio in a minute; if they are still missing, contact support.'); }, 300);
+  }
+}
+window.nstBuyOpen=nstBuyOpen; window.nstBuy=nstBuy;
 // One line at the top that says what is happening right now, with a bar.
 function _nstStatusBar(pr, items){
   var ups=Object.keys(_nst.ups).filter(function(id){ return pr.media[id]; });
@@ -48118,7 +48174,7 @@ async function _nstUpload(file){
   var pr=_nst.pr; if(!pr) return;
   var prep=await _nstPrep(file), j;
   try { j=await _nstApi('/v1/projects/'+pr.id+'/media','POST',{ name:file.name, type:file.type, size:file.size, kind:/^image\//.test(file.type)?'photo':(/^audio\//.test(file.type)?'audio':'video'), thumb:prep.thumb, duration:prep.duration }); }
-  catch(e){ _socToast(e.message); return; }
+  catch(e){ if(e.data && e.data.outOfMinutes){ if(e.data.usage) _nst.usage=e.data.usage; _nstRedraw(); nstBuyOpen(e.message); } else _socToast(e.message); return; }
   var mid=j.media.id, size=j.partSize||10485760, n=Math.max(1, Math.ceil(file.size/size)), parts=[], sent=0, next=1;
   _nst.ups[mid]={ pct:0 }; await nstRefresh();
   var tok=await currentUser.getIdToken();
