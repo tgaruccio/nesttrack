@@ -36,10 +36,23 @@ export class AgentStudio extends DurableObject {
 
   async list() {
     const ids = await this._ids(); const out = [];
+    const run = await this._get('running', null), q = await this._get('queue', []);
+    // One job runs at a time per agent: each card says where its video stands.
+    const state = (x) => {
+      if (run && run.job.pid === x.id) return run.job.type === 'render' ? 'editing' : run.job.type === 'check' ? 'checking' : 'transcribing';
+      const qj = q.find(j => j.pid === x.id && j.type !== 'check');
+      if (qj) return qj.type === 'render' ? 'waiting_edit' : 'waiting';
+      const ms = x.order.map(i => x.media[i]).filter(Boolean);
+      if (ms.some(m => m.status === 'uploading')) return 'uploading';
+      if (ms.some(m => m.status === 'error') || (x.render && x.render.status === 'error')) return 'attention';
+      if (x.render && x.render.status === 'ready') return 'complete';
+      if (ms.some(m => m.kind === 'video') && ms.every(m => m.kind !== 'video' || m.status === 'ready')) return 'ready';
+      return 'empty';
+    };
     for (const id of ids) {
       const x = await this.ctx.storage.get('p:' + id); if (!x) continue;
       out.push({ id: x.id, title: x.title, cardId: x.cardId || '', updatedAt: x.updatedAt, count: x.order.length,
-        thumb: (x.media[x.order[0]] || {}).thumb || '', rendered: !!(x.render && x.render.status === 'ready') });
+        thumb: (x.media[x.order[0]] || {}).thumb || '', rendered: !!(x.render && x.render.status === 'ready'), state: state(x) });
     }
     return out.sort((a, b) => b.updatedAt - a.updatedAt);
   }
