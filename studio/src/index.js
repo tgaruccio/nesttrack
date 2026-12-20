@@ -590,12 +590,17 @@ export default {
         const payload = seg[1] === 'checkout'
           ? { pack: String(body.pack || ''), successUrl: body.successUrl, cancelUrl: body.cancelUrl, email: who.email || undefined }
           : { sessionId: String(body.sessionId || '') };
-        let j = null;
+        let j = null, why = '';
         try {
-          const rr = await fetch(MAIN_URL, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Action': action,
+          // Through the service binding to the main worker (a Worker cannot reach another Worker on the
+          // same account by its workers.dev address); the public address only if the binding is missing.
+          const rq = new Request(MAIN_URL, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Action': action,
             'X-Studio-Key': env.STUDIO_KEY || '', 'X-Studio-Uid': uid }, body: JSON.stringify(payload) });
-          j = await rr.json().catch(() => null);
-        } catch (e) { j = null; }
+          const rr = env.MAIN ? await env.MAIN.fetch(rq) : await fetch(rq);
+          const txt = await rr.text();
+          try { j = JSON.parse(txt); } catch (e) { why = rr.status + ' ' + txt.slice(0, 120); }
+        } catch (e) { why = String(e && e.message || e); }
+        if (!j) console.log('minutes ' + action + ' failed:', why);
         if (!j || !j.ok) return out({ ok: false, pending: !!(j && j.pending), error: (j && j.error) || 'Payments did not answer. Try again in a minute.' }, 400);
         if (seg[1] === 'checkout') return out({ ok: true, url: j.url });
         const added = await ag.addExtra(Math.round(Number(j.minutes) * 60), String(j.ref || ''));
