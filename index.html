@@ -3369,7 +3369,7 @@ textarea.pln-in.short{min-height:140px;}
         <input type="text" id="nl-subject" placeholder="e.g. Local Market Update — May 2026" style="font-size:14px;width:100%;box-sizing:border-box;"/>
         <div class="nl-subrow">
           <span data-ai-show="on" style="display:inline-flex;"><button class="btn btn-sm btn-g" style="margin:0;" onclick="nlDraftWithAi()" data-ai-key="email" data-ai="✨ Write it with {AI}">Write it with AI</button></span>
-          <span class="nl-hint"><b>{first}</b> becomes each person's first name. <b>{last}</b> and <b>{name}</b> work too. "Hi {first}," is added for you.</span>
+          <span class="nl-hint"><b>{first}</b> becomes each person's first name. <b>{last}</b> and <b>{name}</b> work too.</span>
         </div>
       </div>
     </div>
@@ -3950,9 +3950,9 @@ textarea.pln-in.short{min-height:140px;}
           <input type="text" id="ap-license"/>
         </div>
         <div style="grid-column:1 / -1;">
-          <label class="flabel" style="color:var(--text2);font-weight:600;">Business Mailing Address <span style="font-weight:400;color:var(--text3);">(NestTracker email footer)</span></label>
+          <label class="flabel" style="color:var(--text2);font-weight:600;">Business Mailing Address <span style="font-weight:400;color:var(--text3);">(email footer)</span></label>
           <input type="text" id="ap-mailaddress" placeholder="123 Main St, Suite 100, Anytown, ST 12345"/>
-          <div style="font-size:12px;color:var(--text3);margin-top:5px;line-height:1.5;">Anti-spam law requires a physical mailing address on marketing emails, so this appears at the bottom of the home-value updates NestTracker sends for you. A P.O. Box or your brokerage office address works &mdash; you don't have to use your home address.</div>
+          <div style="font-size:12px;color:var(--text3);margin-top:5px;line-height:1.5;">Anti-spam law requires a physical mailing address on marketing emails, so this appears at the bottom of your newsletters and the home-value updates NestTracker sends for you. A P.O. Box or your brokerage office address works &mdash; you don't have to use your home address.</div>
         </div>
       </div>
 
@@ -10735,7 +10735,7 @@ function _gsItems(){
   var subs = [];
   if (!v('photoUrl') && !v('photo')) subs.push({ t:'Add your photo', card:'profile-card-profile', help:'profile' });
   if (!v('signature') && !v('bio')) subs.push({ t:'Signature — optional, NestTrack already signs with your name & contact', card:'profile-card-signature', help:'signature' });
-  if (!v('mailingAddress')) subs.push({ t:'Mailing address — only needed for Thanks.io mailers', card:'profile-card-profile', help:'profile' });
+  if (!v('mailingAddress')) subs.push({ t:'Mailing address — shows on your newsletters and Thanks.io mailers', card:'profile-card-profile', help:'profile' });
   var out = [
     { t:'Set up your profile', help:'profile', done: !!(v('name') && (v('photoUrl') || v('photo'))),
       nav:'gsGoProfile()', subs: subs },
@@ -21368,7 +21368,7 @@ function renderNlBlocks() {
   container.innerHTML = _nlBlocks.map(function(block, idx) {
     var inner = '';
     if (block.type === 'text') {
-      inner = '<textarea id="nl-block-'+block.id+'" placeholder="Write your message here..." rows="4" style="width:100%;box-sizing:border-box;font-size:13px;border:1px solid var(--border);border-radius:6px;padding:8px;font-family:inherit;resize:vertical;">'+(block.value||'')+'</textarea>'
+      inner = '<textarea id="nl-block-'+block.id+'" placeholder="Hi {first},&#10;&#10;Write your message here..." rows="4" style="width:100%;box-sizing:border-box;font-size:13px;border:1px solid var(--border);border-radius:6px;padding:8px;font-family:inherit;resize:vertical;">'+(block.value||'')+'</textarea>'
         + '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:6px;">'
           + '<span class="nl-fmt"><button type="button" title="Bold" onclick="nlWrapSel(' + block.id + ',\'<b>\',\'</b>\')"><b>B</b></button><button type="button" title="Italic" onclick="nlWrapSel(' + block.id + ',\'<i>\',\'</i>\')"><i>I</i></button><button type="button" title="Link" onclick="nlLinkSel(' + block.id + ')">Link</button></span>'
           + '<span style="font-size:11px;color:var(--text3);">Insert:</span>'
@@ -21479,14 +21479,23 @@ function nlLinkSel(id){
 }
 var _nlLiveT = null, _nlPvSize = 'desk';
 function _nlLiveSoon(){ clearTimeout(_nlLiveT); _nlLiveT = setTimeout(nlLiveRender, 250); }
+// The agent's business mailing address (Profile) goes in the newsletter footer when they've
+// filled it in; marketing email should carry one. Left out when empty, nothing is blocked.
+function _nlAddAddress(html){
+  var a = String((userProfile && userProfile.mailingAddress) || '').trim();
+  if (!a) return html;
+  var line = '<p style="font-size:11px;color:#A8AFAB;margin:4px 0 0;">' + partnerEsc(a) + '</p>';
+  var k = '<p style="font-size:11px;color:#B5BBB7;margin:6px 0 0;">Sent with NestTrack</p>';
+  return html.indexOf(k) >= 0 ? html.replace(k, line + k) : html;
+}
 function _nlEmailHtml(firstName, unsubText){
   var subject = (document.getElementById('nl-subject')||{}).value || '';
   var agentName = ((userProfile && userProfile.firstName)||'') + ' ' + ((userProfile && userProfile.lastName)||'');
   agentName = agentName.trim() || (userProfile && userProfile.name) || 'Your Agent';
   var who = { firstName: firstName };
-  var body = '<p style="font-size:16px;font-weight:300;margin:0 0 10px;">Hi ' + partnerEsc(firstName || 'there') + ',</p>' + _nlMerge(buildNlBodyHtml(true), who);
-  var html = nsEmailWrap(agentName, _nlMerge(subject, who), body, userProfile);
-  var sig = agentSignatureHtml(); if (sig && String(sig).trim()) html = html + sig;
+  var body = _nlMerge(buildNlBodyHtml(true), who);
+  var sig = agentSignatureHtml(); if (sig && String(sig).trim()) body = body + sig;   // signature right under the message, above the footer
+  var html = _nlAddAddress(nsEmailWrap(agentName, _nlMerge(subject, who), body, userProfile));
   var foot = '<div style="font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif;max-width:560px;margin:0 auto;padding:6px 12px 22px;text-align:center;font-size:11.5px;color:#8A938E;">You are getting this email from ' + partnerEsc(agentName) + '. <u>' + (unsubText || 'Unsubscribe') + '</u></div>';
   var i = html.lastIndexOf('</body>');
   return i >= 0 ? html.slice(0, i) + foot + html.slice(i) : html + foot;
@@ -21740,10 +21749,10 @@ async function sendNewsletter() {
   // marked spam, counts the monthly cap, and pauses a send that starts bouncing.
   var agentName = ((userProfile && userProfile.firstName)||'') + ' ' + ((userProfile && userProfile.lastName)||'');
   agentName = agentName.trim() || (userProfile && userProfile.name) || 'Your Agent';
-  var tplBody = '<p style="font-size:16px;font-weight:300;margin:0 0 10px;">Hi {first},</p>' + body;
-  var tplHtml = nsEmailWrap(agentName, subject, tplBody, userProfile);
+  // No greeting is added: the agent writes their own ("Hey {first}," / "Bonjour {first}," / none).
+  // The signature goes inside the email, right under the message; the footer and Unsubscribe stay last.
   var sig = agentSignatureHtml();
-  if (sig && String(sig).trim()) tplHtml = tplHtml + sig;
+  var tplHtml = _nlAddAddress(nsEmailWrap(agentName, subject, (sig && String(sig).trim()) ? body + sig : body, userProfile));
   var list = recipients.map(function(c){ return { to: clientToList(c), f: c.firstName||'', l: c.lastName||'' }; })
                        .filter(function(r){ return r.to.length; });
   var j;
@@ -46049,7 +46058,7 @@ function nlDraftWithAi(){
   var subj = ((document.getElementById('nl-subject') || {}).value || '').trim();
   var text = 'Help me write an email to my contacts in NestTrack. It goes to ' + who + '.'
     + (subj ? ' I was thinking of the subject "' + subj + '".' : '')
-    + ' Ask me what I want to say if I have not told you yet. Then write it in my voice: a short subject line and a friendly, plain message — no greeting line, NestTrack adds "Hi {first}," for me. Use {first} if you want their first name in the message.'
+    + ' Ask me what I want to say if I have not told you yet. Then write it in my voice: a short subject line and a friendly, plain message. Start the message with a short greeting line that uses {first} (for example "Hi {first},"), since NestTrack does not add one. Use {first} wherever you want their first name.'
     + ' As soon as you have written it, save it right away with NestTrack\'s draft_email tool (audience ' + (aud === 'one' ? 'all' : aud) + (seg ? ', segment "' + seg + '"' : '') + ') — do not wait for me to approve it first, it is only a draft and it fills in my Email Compose screen. If I ask for changes, save it again with draft_email. Do not send anything.';
   _nlAiWait = { since: Date.now(), until: Date.now() + 40 * 60 * 1000, snap: _nlComposeSnap() };
   _nlAiWatch();
