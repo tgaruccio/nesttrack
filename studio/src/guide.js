@@ -45,7 +45,8 @@ SEGMENTS (cut by splitting segments; the transcript is never edited)
 
 OVERLAYS (anchor each with "src" + "atWord" (a spoken word; if cut, the next kept word), or "atSeg" + "offsetMs", or "atMs" only for 0)
 - headline: props { text, size, y, accent } — every video opens with one (Nest Studio adds the agent's headline; replace it with a better one if needed). Fully visible on frame 0, ~5 s ("atMs": 0, "durMs": 5000). A plain sentence of what the video is about, only what the speaker says. No keyword pops in the first 5 s.
-- keyword: props { text, color: mint | lime | red | white | yellow, y (0.2), size, upper } — a 1–3 word pop on the word that matters.
+- keyword: props { text, color: accent | white | red | yellow, y (0.2), size, upper } — a 1–3 word pop on the word that matters.
+- Colours: the agent's brand colours are applied for you (caption highlight, pops, panels, maps, animated scenes). Use color "accent" for their brand colour; never name other hex colours or try to change their brand.
 - stat: props { value, label } — a number reveal. Only figures the speaker says or the agent gave you.
 - circle: props { rect: [x, y, w, h] } (fractions of the frame) — a hand-drawn ring around something.
 - highlight: props { rect } — a highlighter swipe behind text in the picture.

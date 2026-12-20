@@ -16,6 +16,14 @@ export const T = {
   serif: "'EdSerif', Georgia, serif",
   mono: "'EdMono', 'DejaVu Sans Mono', monospace",
 };
+// The agent's brand colours: accent (bright: pops on dark screens) and base (dark: the accent on light screens).
+// Without them the kit keeps its own greens.
+export const setBrand = (b) => {
+  const ok = (h) => typeof h === 'string' && /^#[0-9A-Fa-f]{6}$/.test(h);
+  if (!b) return;
+  if (ok(b.accent)) T.dark.accent = b.accent;
+  if (ok(b.base)) T.light.accent = b.base;
+};
 const clamp = { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' };
 const ease = Easing.bezier(0.33, 0, 0.2, 1);
 

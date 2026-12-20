@@ -2,7 +2,7 @@
 // The app signs in with Firebase; every request carries the Firebase ID token.
 import { Container } from '@cloudflare/containers';
 import { DurableObject } from 'cloudflare:workers';
-import { autoKeep, buildDoc, defaultEdit, LOOKS, STYLES } from './edit.js';
+import { autoKeep, buildDoc, cleanBrand, BRAND_PRESETS, defaultEdit, LOOKS, STYLES } from './edit.js';
 import { GUIDE } from './guide.js';
 
 // Cloudflare Containers rates (standard-3: 2 vCPU, 8 GiB, 16 GB disk), used to show what each job cost.
@@ -235,6 +235,13 @@ export class AgentStudio extends DurableObject {
     return pr;
   }
 
+  // The agent's brand colours, used in every video they make (captions, pops, panels, animated scenes).
+  async brand() { return cleanBrand(await this._get('brand', null)); }
+  async setBrand(b) {
+    const v = cleanBrand(b && typeof b === 'object' ? { preset: b.preset, accent: b.preset === 'custom' ? b.accent : undefined, base: b.preset === 'custom' ? b.base : undefined } : null);
+    await this.ctx.storage.put('brand', v); return v;
+  }
+
   async usage() {
     const month = new Date().toISOString().slice(0, 7);
     const u = await this._get('usage', { month, seconds: 0, jobs: 0, cost: 0 });
@@ -339,7 +346,7 @@ export class AgentStudio extends DurableObject {
 
   async _startRender(uid, job) {
     const pr = await this._p(job.pid); if (!pr) return null;
-    const edit = Object.assign(defaultEdit(pr), pr.edit || {});
+    const edit = Object.assign(defaultEdit(pr), pr.edit || {}, { brand: await this.brand() });
     const { doc, media, compiled, scenes, shorts } = buildDoc(pr, edit, await this._transcripts(pr));
     job.shortPosts = shorts.map(s => s.post);
     const est = Math.round(compiled.durationMs / 1000);
@@ -527,7 +534,9 @@ export default {
     const body = (req.method === 'POST' || req.method === 'DELETE') && (req.headers.get('Content-Type') || '').indexOf('json') >= 0
       ? await req.json().catch(() => ({})) : {};
     try {
-      if (seg[0] === 'usage') return out({ ok: true, usage: await ag.usage() });
+      if (seg[0] === 'usage') return out({ ok: true, usage: await ag.usage(), brand: await ag.brand() });
+      if (seg[0] === 'brand' && req.method === 'GET') return out({ ok: true, brand: await ag.brand(), presets: BRAND_PRESETS });
+      if (seg[0] === 'brand' && req.method === 'POST') return out({ ok: true, brand: await ag.setBrand(body) });
       if (seg[0] === 'guide') return out({ ok: true, guide: GUIDE });
       if (seg[0] !== 'projects') return out({ ok: false, error: 'Not found.' }, 404);
       if (seg.length === 1 && req.method === 'GET') return out({ ok: true, projects: await ag.list() });
@@ -535,7 +544,7 @@ export default {
 
       const pid = seg[1];
       if (seg.length === 2 && req.method === 'GET') {
-        const pr = await ag.getProject(pid); return pr ? out({ ok: true, project: pr, usage: await ag.usage() }) : out({ ok: false, error: 'Project not found.' }, 404);
+        const pr = await ag.getProject(pid); return pr ? out({ ok: true, project: pr, usage: await ag.usage(), brand: await ag.brand() }) : out({ ok: false, error: 'Project not found.' }, 404);
       }
       if (seg.length === 2 && req.method === 'POST') { const pr = await ag.rename(pid, body.title); return pr ? out({ ok: true, project: pr }) : out({ ok: false, error: 'Project not found.' }, 404); }
       if (seg.length === 2 && req.method === 'DELETE') {

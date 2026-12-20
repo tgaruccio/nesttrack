@@ -25,8 +25,13 @@ function ytTime(ms) { const s = Math.floor(ms / 1000), h = Math.floor(s / 3600),
 function esc(t) { return String(t).replace(/\\/g, '\\\\').replace(/{/g, '(').replace(/}/g, ')'); }
 
 // ---------- graphics + captions (ASS) ----------
-const PINE = '&H00566E0F', MINT = '&H00CFF09F', IVORY = '&H00E6EFF4', WHITE = '&H00FFFFFF';
+const PINE0 = '&H00566E0F', MINT0 = '&H00CFF09F', IVORY = '&H00E6EFF4', WHITE = '&H00FFFFFF';
 function buildAss(compiled, edit) {
+  // The agent's brand colours (edit.brand: accent = highlight/pop colour, base = panel colour). Without one, the original greens.
+  const BR = edit.brand && typeof edit.brand === 'object' ? edit.brand : {};
+  const okHex = h => typeof h === 'string' && /^#[0-9A-Fa-f]{6}$/.test(h);
+  const ACC = okHex(BR.accent) ? BR.accent : null, BASE = okHex(BR.base) ? BR.base : null;
+  const PINE = BASE ? hexToAss(BASE) : PINE0, MINT = ACC ? hexToAss(ACC) : MINT0;
   const C = edit.captions || {}, F = edit.format;
   const W = F.width, H = F.height, horiz = W > H;
   const u = Math.min(W, H) / 1080;                         // 1.0 for 1080p landscape and 1080x1920 portrait
@@ -42,7 +47,7 @@ function buildAss(compiled, edit) {
   if (CL === 'outline') out += `Style: Cap,${FONT.black},${capSize},${WHITE},${WHITE},&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,${Math.round(capSize * 0.09)},${Math.round(capSize * 0.03)},7,${side},${side},0,1\n`;
   else if (CL === 'minimal') out += `Style: Cap,${FONT.heavy},${Math.round(capSize * 0.82)},${WHITE},${WHITE},&H60000000,&H96000000,0,0,0,0,100,100,0,0,1,${Math.max(1, Math.round(capSize * 0.02))},${Math.round(capSize * 0.05)},7,${side},${side},0,1\n`;
   else if (CL === 'caps') out += `Style: Cap,${FONT.black},${Math.round(capSize * 1.12)},${WHITE},${WHITE},&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,${Math.round(capSize * 0.1)},0,7,${side},${side},0,1\n`;
-  else out += S('Cap', FONT.heavy, capSize, WHITE, '&H20566E0F', capSize * 0.21) + '\n';
+  else out += S('Cap', FONT.heavy, capSize, WHITE, '&H20' + PINE.slice(4), capSize * 0.21) + '\n';
   out += S('LTName', FONT.black, 58 * u, WHITE, PINE, 16 * u) + '\n';
   out += S('LTRole', FONT.heavy, 34 * u, PINE, IVORY, 12 * u) + '\n';
   out += S('ChNum', FONT.heavy, 26 * u, MINT, PINE, 10 * u) + '\n';
@@ -97,6 +102,8 @@ function buildAss(compiled, edit) {
   function gfx(o, s, e) {
     const P = o.props || {};
     const C = { mint: '#9FF0CF', pine: '#0F6E56', green: '#1D9E75', ivory: '#F4EFE6', white: '#FFFFFF', red: '#E0452F', lime: '#CCFF00', yellow: '#FFE14D', charcoal: '#12151B' };
+    if (ACC) { C.mint = C.lime = C.green = ACC; } if (BASE) C.pine = BASE;
+    C.accent = C.brand = C.lime;
     const c = (n, d) => hexToAss(C[n] || n || C[d] || d);
     const px = (fx, dim) => Math.round(fx * dim);
     const base = (fs_, font) => `\\fn${font || FONT.black}\\fs${Math.round(fs_)}\\bord0\\shad0`;
@@ -140,7 +147,7 @@ function buildAss(compiled, edit) {
           const done = i < st;
           drawEv(5, s, e, `\\1c${c(done ? 'mint' : 'white')}\\1a${done ? '&H00&' : '&H99&'}\\bord0${i === st - 1 ? `\\t(0,250,\\1c${c('mint')})` : ''}\\fad(150,200)`, rrect(x0 + i * (sw + gap), y0, sw, sh, sh / 2));
         }
-        if (P.label) ev(5, s, e, 'Gfx', `{\\an8\\pos(${W / 2},${Math.round(y0 + sh + 18 * u)})${base(54 * u, FONT.heavy)}\\c&H00FFFFFF\\3c&H00566E0F\\bord${Math.round(10 * u)}\\fad(150,200)}${esc(`${st}/${n}  ${P.label}`)}`);
+        if (P.label) ev(5, s, e, 'Gfx', `{\\an8\\pos(${W / 2},${Math.round(y0 + sh + 18 * u)})${base(54 * u, FONT.heavy)}\\c&H00FFFFFF\\3c${PINE}\\bord${Math.round(10 * u)}\\fad(150,200)}${esc(`${st}/${n}  ${P.label}`)}`);
         break;
       }
       case 'listing': {          // listing card: props.price, beds, baths, sqft, address (only Tom's numbers / the MLS sheet)
@@ -386,7 +393,7 @@ function main() {
       for (const sp of scr.spotlight || []) {      // dim everything except one panel/button, with a green outline
         const E = win(sp); if (!E) continue; const [x, y, w, h] = R4(sp.rect); n++;
         pre += `[${sc}]split=3[sA${n}][sB${n}][sC${n}];[sB${n}]eq=brightness=-0.22:saturation=0.5[sD${n}];[sA${n}][sD${n}]overlay=0:0:enable='${E}'[sE${n}];`
-          + `[sC${n}]crop=${w}:${h}:${x}:${y}[sF${n}];[sE${n}][sF${n}]overlay=${x}:${y}:enable='${E}',drawbox=x=${x - 4}:y=${y - 4}:w=${w + 8}:h=${h + 8}:color=0x1D9E75:t=6:enable='${E}'[sc${n}];`; sc = `sc${n}`;
+          + `[sC${n}]crop=${w}:${h}:${x}:${y}[sF${n}];[sE${n}][sF${n}]overlay=${x}:${y}:enable='${E}',drawbox=x=${x - 4}:y=${y - 4}:w=${w + 8}:h=${h + 8}:color=0x${String((edit.brand && /^#[0-9A-Fa-f]{6}$/.test(edit.brand.accent || '') ? edit.brand.accent : '#1D9E75')).slice(1)}:t=6:enable='${E}'[sc${n}];`; sc = `sc${n}`;
       }
       // Zoom expressions in output-frame index 'on' (mirrors compiler.screenView so click ripples land on target).
       const fms = 1000 / fps, T = `(${pin}+on*${(fms * spd).toFixed(4)})`;

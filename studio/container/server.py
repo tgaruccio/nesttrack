@@ -332,9 +332,15 @@ def _add_scenes(ep, out_dir, scenes, args, name="out"):
         raise RuntimeError("The clean pass for the animated scenes did not finish.")
     comp = json.load(open(os.path.join(out_dir, name, "compiled.json")))
     F = comp["format"]
+    try:
+        brand = json.load(open(ep)).get("brand")
+    except Exception:
+        brand = None
     done = []
     for k, sc in enumerate(scenes):
         props, a, b = _scene_props(sc, comp, F["fps"], F["width"], F["height"])
+        if isinstance(brand, dict):
+            props["brand"] = {k: brand[k] for k in ("accent", "base") if isinstance(brand.get(k), str) and re.match(r"^#[0-9A-Fa-f]{6}$", brand[k])}
         jd = os.path.join(out_dir, "%s_scene%d" % (name, k))
         os.makedirs(jd, exist_ok=True)
         subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", "%.4f" % (a / 1000.0), "-i", os.path.join(clean, "render.mp4"),

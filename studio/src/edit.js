@@ -2,6 +2,28 @@
 
 const FILLER = /^(u+m+|u+h+|uhm+|e+r+m+|a+h+|h+m+|m+h*m+)$/i;
 export const LOOKS = ['bold', 'clean', 'minimal', 'cinematic'];
+// Brand colours: each agent picks a preset or their own two colours. Neutral (no brand) by default.
+// accent = the bright colour (caption highlight, pops, numbers on dark), base = the dark colour (panels, plates).
+export const BRAND_PRESETS = {
+  neutral: { accent: '#FFD84D', base: '#1C1F26' },
+  green: { accent: '#9FF0CF', base: '#0F6E56' },
+  blue: { accent: '#8FD3FF', base: '#123B6B' },
+  red: { accent: '#FF8A7A', base: '#7A1F17' },
+  purple: { accent: '#D6B8FF', base: '#3D2466' },
+  gold: { accent: '#F3D38A', base: '#3A2E12' },
+};
+function lum(h) { const n = parseInt(h.slice(1), 16), c = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map(v => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }); return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; }
+// Any saved brand -> a safe pair: the brighter colour is the accent, the darker the base, with enough contrast between them.
+export function cleanBrand(b) {
+  const ok = h => typeof h === 'string' && /^#[0-9A-Fa-f]{6}$/.test(h);
+  const p = BRAND_PRESETS[b && b.preset] || BRAND_PRESETS.neutral;
+  let a = b && ok(b.accent) ? b.accent.toUpperCase() : p.accent, d = b && ok(b.base) ? b.base.toUpperCase() : p.base;
+  if (lum(a) < lum(d)) { const t = a; a = d; d = t; }
+  if (lum(a) < 0.3) a = BRAND_PRESETS.neutral.accent;      // too dark to read on a dark screen
+  if (lum(d) > 0.12) d = BRAND_PRESETS.neutral.base;       // too light to carry white text
+  return { preset: b && BRAND_PRESETS[b.preset] ? b.preset : (b && (ok(b.accent) || ok(b.base)) ? 'custom' : 'neutral'), accent: a, base: d };
+}
+
 // Caption looks on the page -> the editor's captions.look, with the highlight colour that suits each.
 const CAPTION_LOOK = { bold: ['plate', '#9FF0CF'], clean: ['outline', '#FFE14D'], minimal: ['minimal', '#9FF0CF'], cinematic: ['caps', '#FFE14D'] };
 // Edit styles the agent picks (the AI is told what each one means in the editor guide).
@@ -178,7 +200,9 @@ export function buildDoc(project, edit, transcripts, override) {
   }
   // The page's Captions switch and caption look always win over the AI's edit.
   const cl = CAPTION_LOOK[edit.look] || CAPTION_LOOK.bold;
-  doc.captions = Object.assign({}, doc.captions, { look: cl[0], highlight: cl[1] });
+  const brand = cleanBrand(edit.brand);
+  doc.brand = { accent: brand.accent, base: brand.base };
+  doc.captions = Object.assign({}, doc.captions, { look: cl[0], highlight: brand.accent || cl[1] });
   if (edit.captions === false) doc.captions.enabled = false;
   if (!aiDoc && edit.style === 'clean') { doc.reframe = Object.assign({}, doc.reframe, { punchIn: 1 }); doc.audio = Object.assign({}, doc.audio, { autoSfx: false }); }
   const head = String(edit.headline || '').trim();

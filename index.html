@@ -2828,6 +2828,12 @@ setTimeout(function(){
 .nst-style i{font-style:normal;font-size:11.5px;line-height:1.35;color:var(--text3);display:block;margin-top:2px;}
 .nst-caprow{display:flex;align-items:center;gap:8px;flex-wrap:wrap;}
 .nst-capseg button{font-size:12px;}
+.nst-brandseg{flex-wrap:wrap;}
+.nst-brandseg button{font-size:12px;display:inline-flex !important;align-items:center;gap:6px;flex:0 0 auto !important;}
+.nst-sw{display:inline-block;width:14px !important;height:14px !important;max-height:14px;align-self:center;border-radius:50%;border:1px solid rgba(0,0,0,.15);flex:0 0 auto;}
+.nst-brandmine{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:8px;font-size:12.5px;}
+.nst-brandmine label{display:inline-flex;align-items:center;gap:6px;}
+.nst-brandmine input[type=color]{width:34px;height:26px;border:1px solid var(--border);border-radius:6px;padding:0;background:none;cursor:pointer;}
 .nst-post{margin-top:12px;border-top:1px solid var(--border);padding-top:10px;}
 .nst-short{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:7px 0;border-bottom:1px solid var(--border);font-size:13px;flex-wrap:wrap;}
 .nst-short:last-child{border-bottom:0;}
@@ -47796,7 +47802,31 @@ function _nstHtml(){
 }
 // Edit styles: each is a whole look your AI follows (previews are short neutral loops in /studio-previews).
 var NST_STYLES=[['clean','Clean','Tight cuts and captions. Nothing extra.'],['punchy','Punchy','Punch-ins, word pops, photos where you talk about them, sound effects.'],['editorial','Animated','Your face moves between layouts, big headlines, stat cards, section screens.'],['listing','Listing','Listing card, Just Listed / Just Sold stamp, drive-time card, photo push-ins.']];
-var NST_CAPLOOKS=[['bold','Green plate'],['clean','Outline'],['minimal','Minimal'],['cinematic','Big caps']];
+var NST_CAPLOOKS=[['bold','Plate'],['clean','Outline'],['minimal','Minimal'],['cinematic','Big caps']];
+// Brand colours: one setting for all of the agent's videos (captions, pops, panels, animated scenes).
+var NST_BRANDS=[['neutral','Neutral','#FFD84D','#1C1F26'],['green','Green','#9FF0CF','#0F6E56'],['blue','Blue','#8FD3FF','#123B6B'],['red','Red','#FF8A7A','#7A1F17'],['purple','Purple','#D6B8FF','#3D2466'],['gold','Gold','#F3D38A','#3A2E12']];
+function _nstBrandHtml(){
+  var b=_nst.brand||{ preset:'neutral', accent:'#FFD84D', base:'#1C1F26' };
+  var sw=function(a,d){ return '<i class="nst-sw" style="background:linear-gradient(135deg,'+d+' 0 50%,'+a+' 50% 100%);"></i>'; };
+  var hex=function(h){ return /^#[0-9A-Fa-f]{6}$/.test(h||'')?h:'#000000'; };
+  return '<div class="nst-lbl" style="margin-top:12px;">Your colors</div><div class="nst-sub" style="margin:-4px 0 8px;">Used in all your videos: caption highlight, word pops, panels and animated scenes.</div>'
+    + '<div class="nst-seg nst-brandseg">'+NST_BRANDS.map(function(B){ return '<button class="'+(b.preset===B[0]?'on':'')+'" onclick="nstBrand(\''+B[0]+'\')">'+sw(B[2],B[3])+B[1]+'</button>'; }).join('')
+    + '<button class="'+(b.preset==='custom'?'on':'')+'" onclick="nstBrand(\'custom\')">'+sw(hex(b.accent),hex(b.base))+'Mine</button></div>'
+    + (b.preset==='custom' ? '<div class="nst-brandmine"><label>Bright color <input type="color" value="'+hex(b.accent)+'" onchange="nstBrandMine(this.value,null)"></label><label>Dark color <input type="color" value="'+hex(b.base)+'" onchange="nstBrandMine(null,this.value)"></label><span class="nst-sub">The bright one highlights words; the dark one sits behind white text.</span></div>' : '');
+}
+async function nstBrand(preset){
+  var b=_nst.brand||{};
+  var body = preset==='custom' ? { preset:'custom', accent:b.accent||'#FFD84D', base:b.base||'#1C1F26' } : { preset:preset };
+  _nst.brand=Object.assign({}, b, { preset:preset }); _nstRedraw();
+  try { var j=await _nstApi('/v1/brand','POST',body); _nst.brand=j.brand; _nstRedraw(); } catch(e){ _socToast('Could not save your colors. Try again.'); }
+}
+async function nstBrandMine(accent, base){
+  var b=_nst.brand||{};
+  try { var j=await _nstApi('/v1/brand','POST',{ preset:'custom', accent:accent||b.accent, base:base||b.base }); _nst.brand=j.brand; _nstRedraw();
+    if((accent && j.brand.accent.toLowerCase()!==accent.toLowerCase()) || (base && j.brand.base.toLowerCase()!==base.toLowerCase())) _socToast('Adjusted so captions stay easy to read.');
+  } catch(e){ _socToast('Could not save your colors. Try again.'); }
+}
+window.nstBrand=nstBrand; window.nstBrandMine=nstBrandMine;
 function _nstEditHtml(pr, items){
   if(!items.some(function(m){ return m.kind==='video'; })) return '';
   var e=pr.edit||{}, busy=(pr.render&&(pr.render.status==='queued'||pr.render.status==='rendering'));
@@ -47816,7 +47846,7 @@ function _nstEditHtml(pr, items){
     + '<div class="nst-lbl" style="margin-top:12px;">Size</div><div class="nst-seg">'
     + ['9:16','16:9'].map(function(a){ return '<button class="'+((e.aspect||'9:16')===a?'on':'')+'" onclick="nstEditSet({aspect:\''+a+'\'})">'+(a==='9:16'?'Vertical 9:16 (Reels, TikTok, Shorts)':'Wide 16:9 (YouTube)')+'</button>'; }).join('')+'</div></div>'
     + '<div class="nst-box"><div class="nst-lbl">Style</div><div class="nst-sub" style="margin:-4px 0 8px;">Your AI edits in this style. Add anything else in the box.</div><div class="nst-styles">'+styles+'</div>'
-    + '<div class="nst-lbl" style="margin-top:12px;">Captions</div>'+caps+'</div></div>'
+    + '<div class="nst-lbl" style="margin-top:12px;">Captions</div>'+caps+_nstBrandHtml()+'</div></div>'
     + _nstStatusBar(pr, items)
     + '<div class="nst-go">'+_nstAiBtn(pr, busy||!ready)
     + '<span class="nst-sub">'+(ready?'Opens your AI (Claude, ChatGPT or Grok) with everything filled in. It reads your transcript and what you typed, makes the edit, and the video shows up here.':'Waiting for your videos to finish transcribing.')+'</span></div>';
@@ -48005,7 +48035,7 @@ async function nstDeleteId(id){
 }
 async function nstLoad(){
   if(_nst.loading) return; _nst.loading=true;
-  try { var j=await _nstApi('/v1/projects'); _nst.list=j.projects||[]; _nst.err=''; try { _nst.usage=(await _nstApi('/v1/usage')).usage; } catch(e){} }
+  try { var j=await _nstApi('/v1/projects'); _nst.list=j.projects||[]; _nst.err=''; try { var ju=await _nstApi('/v1/usage'); _nst.usage=ju.usage; if(ju.brand) _nst.brand=ju.brand; } catch(e){} }
   catch(e){ _nst.err=e.message; }
   _nst.loading=false; _nstRedraw();
   // While anything is uploading, transcribing or editing, the cards keep themselves up to date.
@@ -48027,7 +48057,7 @@ function nstClose(){ _nst.open=null; _nst.pr=null; if(_nst.timer){ clearTimeout(
 async function nstRefresh(){
   if(!_nst.open) return;
   if(_nst.timer){ clearTimeout(_nst.timer); _nst.timer=null; }
-  try { var j=await _nstApi('/v1/projects/'+_nst.open); _nst.pr=j.project; _nst.usage=j.usage; }
+  try { var j=await _nstApi('/v1/projects/'+_nst.open); _nst.pr=j.project; _nst.usage=j.usage; if(j.brand) _nst.brand=j.brand; }
   catch(e){ _socToast(e.message); }
   var pr=_nst.pr; if(!pr) return;
   if(!_nst.sel || !pr.media[_nst.sel]){ var fv=pr.order.map(function(i){ return pr.media[i]; }).filter(function(m){ return m && m.kind==='video'; })[0]; _nst.sel=fv?fv.id:''; }
@@ -48231,7 +48261,7 @@ function socCompose(post, slotMs, seed){
       if(x.type==='google' && x.google) c.gb[x.id]=Object.assign({}, x.google);
     });
     c.media=(post.media||[]).map(function(m){ return { key:m.key, kind:m.kind, url:m.url }; });
-    if(post.cover && (post.cover.image || post.cover.ms>=0)) c.cover={ ms:post.cover.ms>=0?post.cover.ms:-1, key:post.cover.image||'', own:post.cover.own===true, url:post.cover.url||'' };
+    if(post.cover && (post.cover.image || post.cover.ms>=0)) c.cover={ ms:post.cover.ms>=0?post.cover.ms:-1, key:post.cover.image||'', own:post.cover.own===true, url:post.cover.url||'', done:true };
     if(post.status==='scheduled' && post.scheduledAt){ c.mode='time'; c.at=post.scheduledAt; }
   } else if(_soc.filter){
     c.channels[_soc.filter]=true;
@@ -48393,17 +48423,25 @@ function socDropMedia(i){ var c=_soc.c; if(!c||_soc.busy) return; var m=c.media.
 function _socCoverHtml(c){
   var v=c.media.length===1 && c.media[0].kind==='video' ? c.media[0] : null; if(!v) return '';
   var cv=c.cover, src=v.preview||v.url||'';
+  var keep=' It is saved with the post when you post, schedule or save the draft.';
   if(!cv) return '<div class="soc-cov"><div class="soc-lab">Cover</div><div class="soc-covrow"><span class="soc-covtxt">Each app picks its own cover (Reels and TikTok use the first frame).</span>'
     + '<button class="btn btn-sm" onclick="socCoverStart()">Pick a frame</button> <label class="btn btn-sm" style="cursor:pointer;">Upload an image<input type="file" accept="image/*" style="display:none;" onchange="socCoverFile(this)"/></label></div></div>';
   if(cv.own) return '<div class="soc-cov"><div class="soc-lab">Cover</div><div class="soc-covrow">'
-    + '<img class="soc-covimg" src="'+partnerEsc(cv.img||cv.url||'')+'" alt="Cover"/><span class="soc-covtxt">Your image is the cover on YouTube (verified channels), Instagram and Facebook. TikTok uses '+(cv.ms>=0?'the frame you picked':'the first frame')+'.</span>'
+    + '<img class="soc-covimg" src="'+partnerEsc(cv.img||cv.url||'')+'" alt="Cover"/><span class="soc-covtxt">Your image is the cover on YouTube (verified channels), Instagram and Facebook. TikTok uses '+(cv.ms>=0?'the frame you picked':'the first frame')+'.'+keep+'</span>'
     + '<button class="btn btn-sm" onclick="socCoverStart()">Use a frame instead</button> <button class="btn btn-sm" onclick="socCoverClear()">Remove</button></div></div>';
-  return '<div class="soc-cov"><div class="soc-lab">Cover <span style="font-weight:400;text-transform:none;letter-spacing:0;color:var(--text3);">· slide to the frame you want</span></div><div class="soc-covrow">'
+  if(cv.done) return '<div class="soc-cov"><div class="soc-lab">Cover</div><div class="soc-covrow">'
+    + (src ? '<video class="soc-covimg" src="'+partnerEsc(src)+'#t='+(Math.max(0,cv.ms)/1000+0.01).toFixed(2)+'" muted playsinline preload="auto"></video>' : '')
+    + '<span class="soc-covtxt" style="flex:1;min-width:160px;"><b style="color:var(--text);">✓ Cover set</b>: the frame at '+(Math.max(0,cv.ms)/1000).toFixed(1)+' s.'+keep+'</span>'
+    + '<button class="btn btn-sm" onclick="socCoverEdit()">Change</button> <button class="btn btn-sm" onclick="socCoverClear()">Remove</button></div></div>';
+  return '<div class="soc-cov"><div class="soc-lab">Cover <span style="font-weight:400;text-transform:none;letter-spacing:0;color:var(--text3);">· slide to the frame you want, then tap Use this frame</span></div><div class="soc-covrow">'
     + '<video id="soc-covvid" class="soc-covimg" src="'+partnerEsc(src)+'" muted playsinline preload="auto" onloadedmetadata="socCoverReady(this)"></video>'
     + '<div style="flex:1;min-width:180px;"><input id="soc-covrange" type="range" min="0" max="1000" step="1" value="0" oninput="socCoverSeek(this.value)" style="width:100%;"/>'
     + '<div class="soc-covtxt" id="soc-covat">'+(cv.ms>=0?(cv.ms/1000).toFixed(1)+' s':'')+'</div></div>'
-    + '<label class="btn btn-sm" style="cursor:pointer;">Upload an image<input type="file" accept="image/*" style="display:none;" onchange="socCoverFile(this)"/></label> <button class="btn btn-sm" onclick="socCoverClear()">Remove</button></div></div>';
+    + '<button class="btn btn-sm btn-g" onclick="socCoverDone()">Use this frame</button> <label class="btn btn-sm" style="cursor:pointer;">Upload an image<input type="file" accept="image/*" style="display:none;" onchange="socCoverFile(this)"/></label> <button class="btn btn-sm" onclick="socCoverClear()">Remove</button></div></div>';
 }
+function socCoverDone(){ var c=_soc.c; if(!c||!c.cover) return; c.cover.done=true; _socCoverDraw(); }
+function socCoverEdit(){ var c=_soc.c; if(!c||!c.cover) return; c.cover.done=false; _socCoverDraw(); }
+window.socCoverDone=socCoverDone; window.socCoverEdit=socCoverEdit;
 function _socCoverDraw(){ var c=_soc.c, el=document.getElementById('soc-cover'); if(c && el) el.innerHTML=_socCoverHtml(c); }
 function socCoverStart(){ var c=_soc.c; if(!c) return; c.cover={ ms:0, key:'', own:false }; _socCoverDraw(); }
 function socCoverClear(){ var c=_soc.c; if(!c) return; c.cover=null; _socCoverDraw(); }

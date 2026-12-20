@@ -5,7 +5,7 @@
 //     focus, beats: [{ at, face, canvas, pieces: [{ type, text, value, prefix, suffix, label, titles, at }] }] }
 import React from 'react';
 import { registerRoot, Composition, getInputProps } from 'remotion';
-import { Kit, Face, Canvas, Captions, Kicker, Headline, Tag, StatCard, DocStack, BigWords, RouteMap, Steps, Icons, ICON_NAMES, useFmt } from './editorial.jsx';
+import { setBrand, Kit, Face, Canvas, Captions, Kicker, Headline, Tag, StatCard, DocStack, BigWords, RouteMap, Steps, Icons, ICON_NAMES, useFmt } from './editorial.jsx';
 
 const FACES = ['full', 'bubble', 'card', 'boxed'];
 const CANVASES = ['face', 'light', 'dark', 'black'];
@@ -70,6 +70,7 @@ const Scene = (props) => {
 };
 
 const P = getInputProps();
+setBrand(P.brand);
 registerRoot(() => (
   <Composition id="Scene" component={Scene} defaultProps={P}
     durationInFrames={Math.max(1, P.durationInFrames || 30)} fps={P.fps || 30} width={P.width || 1080} height={P.height || 1920} />
