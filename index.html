@@ -33851,253 +33851,292 @@ function showOpenHouseQR(listingId) {
     + '</div>';
   document.body.appendChild(overlay);
 }
+// ── Open House: the agent's setup panel ──
+// The visitor page (openhouse.html) reads the home itself from the listing landing page, so
+// there is nothing to type here. This panel only holds what is open-house-specific (disclosures,
+// the drawing, which tools show, the visitor segment) and, on Save, copies the agent's own
+// public details onto the open house so the visitor page never needs the agent's private data.
+var _oh = { id:'', l:null, docs:[], tools:{}, home:null, deal:null, partners:[], pick:{} };
+var OH_TOOLS = [
+  ['docs','Property disclosures','The PDFs below'],
+  ['calc','Payment calculator','Monthly payment for this home'],
+  ['preapproval','Get pre-approved','Your lender\u2019s pre-approval link'],
+  ['showing','Request a showing','This home or any other'],
+  ['buyer','Home buyer\u2019s journey','Your Home Buyers Trail, step by step'],
+  ['seller','Home seller\u2019s journey','Your Home Sellers Trail, step by step'],
+  ['contact','Save my contact','Adds you to their phone, plus your business card'],
+  ['website','Website and blog','Your NestTrack website'],
+  ['socials','Social links','From your business card'],
+  ['posts','Latest social posts','The posts on your website'],
+  ['partners','Preferred partners','The people you recommend']
+];
+var OH_DEFAULTS = { docs:true, calc:true, preapproval:true, showing:true, buyer:true, seller:true, contact:true, website:true, socials:true, posts:true, partners:false };
+var OH_BUYER_NOTE = 'Has anyone walked you through the home buying process yet? I\u2019d be glad to.';
+var OH_SELLER_NOTE = 'Curious what your home could sell for? Let\u2019s talk it through, no pressure.';
+
+function _ohE(s){ return (typeof partnerEsc==='function') ? partnerEsc(String(s==null?'':s)) : String(s==null?'':s).replace(/[&<>"']/g,function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
+function _ohUrl(id){ return 'https://app.nesttrack.io/openhouse.html?id='+encodeURIComponent(id); }
+
 async function showOpenHouseQRFromListing(listingId, address) {
-  // Load fresh listing data
   var l = (_listings||[]).find(function(x){ return x.id===listingId; });
   if (!l) {
-    try {
-      var snap = await fb.getDoc(fb.doc(fb.db,'offer_listings',listingId));
-      if (snap.exists()) l = {id:snap.id,...snap.data()};
-    } catch(e){}
+    try { var snap = await fb.getDoc(fb.doc(fb.db,'offer_listings',listingId)); if (snap.exists()) l = Object.assign({id:snap.id}, snap.data()); } catch(e){}
   }
-  if (!l) { alert('Could not load listing.'); return; }
+  if (!l) { alert('Could not load this listing.'); return; }
+  _oh = { id:listingId, l:l, docs:(l.documents||[]).slice(), tools:Object.assign({}, OH_DEFAULTS, l.ohTools||{}), home:null, deal:null, partners:[], pick:{} };
+  (l.ohPartnerIds||[]).forEach(function(id){ _oh.pick[id]=1; });
 
-  var url = 'https://app.nesttrack.io/openhouse.html?id='+listingId;
-  var photos = l.photos || (l.photoUrl ? [l.photoUrl] : []);
-  var hasSaved = !!(l.beds || l.baths || l.sqft || l.description);
+  var old = document.getElementById('oh-setup-overlay'); if (old) old.remove();
+  var ov = document.createElement('div');
+  ov.id = 'oh-setup-overlay';
+  ov.style.cssText = 'position:fixed;inset:0;background:rgba(20,24,22,0.4);z-index:9999;display:flex;align-items:flex-end;justify-content:center;';
+  ov.onclick = function(e){ if (e.target===ov) ov.remove(); };
+  ov.innerHTML = '<style>'
+    + '#oh-p{background:var(--bg);width:100%;max-width:560px;max-height:94vh;border-radius:20px 20px 0 0;display:flex;flex-direction:column;overflow:hidden;font-family:inherit;color:var(--text);}'
+    + '@media(min-width:700px){#oh-setup-overlay{align-items:center!important;} #oh-p{border-radius:20px;max-height:90vh;}}'
+    + '#oh-p .oh-hd{display:flex;align-items:center;gap:10px;padding:16px 18px;background:var(--surface);border-bottom:0.5px solid var(--border);}'
+    + '#oh-p .oh-bd{overflow-y:auto;-webkit-overflow-scrolling:touch;padding:14px 14px 18px;flex:1;}'
+    + '#oh-p .oh-c{background:var(--surface);border:0.5px solid var(--border);border-radius:var(--r);padding:16px;margin-bottom:12px;}'
+    + '#oh-p .oh-h{font-size:11.5px;font-weight:600;letter-spacing:0.07em;text-transform:uppercase;color:var(--text3);margin-bottom:10px;}'
+    + '#oh-p .oh-row{display:flex;align-items:center;gap:12px;padding:10px 0;border-top:0.5px solid var(--border);}'
+    + '#oh-p .oh-h + .oh-row{border-top:none;}'
+    + '#oh-p .oh-row .t{flex:1;min-width:0;} #oh-p .oh-row .t b{display:block;font-size:14px;font-weight:500;} #oh-p .oh-row .t span{display:block;font-size:12px;color:var(--text3);margin-top:1px;}'
+    + '#oh-p .oh-sw{position:relative;flex:0 0 42px;height:24px;} #oh-p .oh-sw input{opacity:0;width:0;height:0;position:absolute;}'
+    + '#oh-p .oh-sw i{position:absolute;inset:0;background:var(--surface2);border:0.5px solid var(--border2);border-radius:24px;transition:.2s;cursor:pointer;}'
+    + '#oh-p .oh-sw i:before{content:"";position:absolute;width:18px;height:18px;left:3px;top:2.5px;background:#fff;border-radius:50%;box-shadow:0 1px 2px rgba(0,0,0,.2);transition:.2s;}'
+    + '#oh-p .oh-sw input:checked + i{background:var(--green);border-color:var(--green);} #oh-p .oh-sw input:checked + i:before{transform:translateX(17px);}'
+    + '#oh-p .oh-sw input:disabled + i{opacity:.45;cursor:default;}'
+    + '#oh-p input[type=text],#oh-p textarea{width:100%;box-sizing:border-box;font:inherit;font-size:14px;color:var(--text);background:var(--surface);border:0.5px solid var(--border2);border-radius:var(--r-sm);padding:9px 11px;}'
+    + '#oh-p textarea{min-height:58px;resize:vertical;line-height:1.45;}'
+    + '#oh-p .oh-sub{margin:2px 0 6px 0;padding:0 0 4px 0;}'
+    + '#oh-p .oh-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;font:inherit;font-size:13.5px;font-weight:500;border-radius:var(--r-sm);padding:9px 13px;cursor:pointer;border:0.5px solid var(--border2);background:var(--surface);color:var(--text);text-decoration:none;}'
+    + '#oh-p .oh-go{background:var(--green);border-color:var(--green);color:#fff;}'
+    + '#oh-p .oh-doc{display:flex;align-items:center;gap:10px;background:var(--surface2);border-radius:var(--r-sm);padding:8px 10px;margin-bottom:6px;font-size:13px;}'
+    + '#oh-p .oh-doc span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}'
+    + '#oh-p .oh-x{background:none;border:none;color:var(--text3);font-size:17px;cursor:pointer;padding:0 2px;}'
+    + '#oh-p .oh-ft{padding:12px 14px calc(12px + env(safe-area-inset-bottom,0px));background:var(--surface);border-top:0.5px solid var(--border);display:flex;gap:8px;}'
+    + '</style>'
+    + '<div id="oh-p">'
+    +   '<div class="oh-hd"><div style="flex:1;min-width:0;"><div style="font-size:11px;font-weight:600;letter-spacing:0.08em;text-transform:uppercase;color:var(--green);">Open house</div>'
+    +     '<div style="font-size:16px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">'+_ohE((l.address||address||'').split(',')[0])+'</div></div>'
+    +     '<button class="oh-x" style="font-size:22px;" onclick="document.getElementById(\'oh-setup-overlay\').remove()" aria-label="Close">×</button></div>'
+    +   '<div class="oh-bd" id="oh-bd"><div style="padding:30px;text-align:center;color:var(--text3);font-size:13px;">Loading…</div></div>'
+    +   '<div class="oh-ft"><button class="oh-btn" style="flex:1;" onclick="ohOpenKiosk()">📱 Open sign-in here</button><button class="oh-btn oh-go" id="oh-save-btn" style="flex:1;" onclick="ohSave()">Save</button></div>'
+    + '</div>';
+  document.body.appendChild(ov);
 
-  var overlay = document.createElement('div');
-  overlay.id = 'oh-setup-overlay';
-  overlay.style.cssText = 'position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.88);z-index:9999;display:flex;align-items:flex-end;justify-content:center;';
-
-  overlay.innerHTML = '<div style="background:#111;border-top:1px solid rgba(201,168,76,0.2);border-radius:20px 20px 0 0;width:100%;max-width:520px;max-height:92vh;display:flex;flex-direction:column;overflow:hidden;">'
-    // Header
-    + '<div style="padding:16px 20px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid rgba(255,255,255,0.07);flex-shrink:0;">'
-    + '<div><div style="font-size:10px;letter-spacing:0.18em;text-transform:uppercase;color:#C9A84C;margin-bottom:2px;">Open House</div>'
-    + '<div style="font-size:15px;font-weight:600;color:#F0EDE8;">'+partnerEsc((address||'').split(',')[0])+'</div></div>'
-    + '<button onclick="document.getElementById(\'oh-setup-overlay\').remove()" style="background:none;border:none;color:#4A4641;font-size:22px;cursor:pointer;line-height:1;">×</button>'
-    + '</div>'
-    // Scrollable body
-    + '<div style="flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:20px;">'
-
-    // SECTION 1 — Details
-    + '<div style="font-size:10px;font-weight:700;letter-spacing:0.18em;text-transform:uppercase;color:#C9A84C;margin-bottom:14px;display:flex;align-items:center;gap:8px;"><span style="width:12px;height:1px;background:#C9A84C;display:block;"></span>Property Details</div>'
-
-    // Photos
-    + '<div style="margin-bottom:14px;">'
-    + '<div style="font-size:11px;color:#4A4641;margin-bottom:8px;text-transform:uppercase;letter-spacing:0.08em;">Photos</div>'
-    + '<div id="oh-photo-list" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px;">'
-    + photos.map(function(p,i){ return '<div style="position:relative;"><img src="'+partnerEsc(p)+'" style="width:72px;height:72px;object-fit:cover;border-radius:8px;border:1px solid rgba(255,255,255,0.08);"/><button onclick="ohRemovePhoto('+i+')" style="position:absolute;top:-4px;right:-4px;background:#E24B4A;border:none;border-radius:50%;width:18px;height:18px;color:#fff;font-size:11px;cursor:pointer;display:flex;align-items:center;justify-content:center;line-height:1;">×</button></div>'; }).join('')
-    + '</div>'
-    + '<label style="display:inline-flex;align-items:center;gap:6px;background:#1A1A1A;border:1px solid rgba(255,255,255,0.08);border-radius:8px;padding:7px 12px;font-size:12px;color:#8C877E;cursor:pointer;">Add Photo<input type="file" accept="image/*" multiple style="display:none;" onchange="ohAddPhotos(event)"/></label>'
-    + '</div>'
-
-    // Fields grid
-    + '<div style="display:grid;grid-template-columns:1fr 1fr 1fr 1fr 1fr;gap:8px;margin-bottom:10px;">'
-    + ohField('oh-beds','Beds','number',l.beds||'','4')
-    + ohField('oh-baths','Baths','number',l.baths||'','2.5')
-    + ohField('oh-sqft','Sq Ft','number',l.sqft||'','2400')
-    + ohField('oh-year','Year','number',l.yearBuilt||'','2005')
-    + ohField('oh-taxes','Ann. Taxes ($)','number',l.taxes||'','6400')
-    + '</div>'
-
-    // Description
-    + '<div style="margin-bottom:14px;">'
-    + '<div style="font-size:11px;color:#4A4641;margin-bottom:6px;text-transform:uppercase;letter-spacing:0.08em;">Description</div>'
-    + '<textarea id="oh-desc" placeholder="Beautiful 4-bedroom colonial..." style="width:100%;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.07);border-radius:10px;padding:12px;font-size:13px;color:#F0EDE8;font-family:inherit;height:80px;resize:vertical;outline:none;">'+partnerEsc(l.description||'')+'</textarea>'
-    + '</div>'
-
-    // Giveaway
-    + '<div style="background:rgba(201,168,76,0.05);border:1px solid rgba(201,168,76,0.15);border-radius:10px;padding:12px 14px;margin-bottom:16px;">'
-    + '<label style="display:flex;align-items:center;gap:10px;cursor:pointer;margin-bottom:'+(l.giveawayEnabled?'10':'0')+'px;">'
-    + '<input type="checkbox" id="oh-giveaway" style="width:18px;height:18px;" '+(l.giveawayEnabled?'checked':'')+' onchange="document.getElementById(\'oh-prize-wrap\').style.display=this.checked?\'block\':\'none\'"/>'
-    + '<div><div style="font-size:13px;font-weight:600;color:#C9A84C;">Enable Giveaway</div><div style="font-size:11px;color:#8C877E;">Show entry form on open house page</div></div>'
-    + '</label>'
-    + '<div id="oh-prize-wrap" style="display:'+(l.giveawayEnabled?'block':'none')+';">'
-    + '<input type="text" id="oh-prize" value="'+partnerEsc(l.giveawayPrize||'$100 Amazon Gift Card')+'" placeholder="Prize description" style="width:100%;background:rgba(255,255,255,0.04);border:1px solid rgba(201,168,76,0.2);border-radius:8px;padding:9px 12px;font-size:13px;color:#F0EDE8;font-family:inherit;outline:none;"/>'
-    + '</div></div>'
-
-    // PDF Documents
-    + '<div style="margin-bottom:16px;">'
-    + '<div style="font-size:11px;color:#4A4641;margin-bottom:8px;text-transform:uppercase;letter-spacing:0.08em;">Documents (Disclosures, Inspection, HOA)</div>'
-    + '<div id="oh-pdf-list" style="display:flex;flex-direction:column;gap:6px;margin-bottom:8px;">'
-    + ((l.documents||[]).map(function(d,i){
-        return '<div style="display:flex;align-items:center;justify-content:space-between;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.07);border-radius:8px;padding:8px 12px;">'
-          + '<span style="font-size:12px;color:#F0EDE8;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;">'+partnerEsc(d.name)+'</span>'
-          + '<button onclick="ohRemoveDoc('+i+')" style="background:none;border:none;color:#E24B4A;cursor:pointer;font-size:14px;padding:0 4px;">×</button>'
-          + '</div>';
-      }).join(''))
-    + '</div>'
-    + '<label style="display:inline-flex;align-items:center;gap:6px;background:#1A1A1A;border:1px solid rgba(255,255,255,0.08);border-radius:8px;padding:7px 12px;font-size:12px;color:#8C877E;cursor:pointer;">Upload PDF<input type="file" accept="application/pdf" multiple style="display:none;" onchange="ohAddDocs(event)"/></label>'
-    + '<div style="font-size:10px;color:#4A4641;margin-top:6px;">Buyers enter their info to receive these documents by email</div>'
-    + '</div>'
-
-    // Save button
-    + '<button onclick="ohSaveDetails(\''+listingId+'\')" id="oh-save-btn" style="width:100%;background:#3E8A71;color:#fff;border:none;border-radius:10px;padding:14px;font-size:14px;font-weight:600;cursor:pointer;font-family:inherit;margin-bottom:20px;">Save & Generate QR →</button>'
-
-    // SECTION 2 — QR
-    + '<div style="font-size:10px;font-weight:700;letter-spacing:0.18em;text-transform:uppercase;color:#C9A84C;margin-bottom:14px;display:flex;align-items:center;gap:8px;"><span style="width:12px;height:1px;background:#C9A84C;display:block;"></span>Your QR Code</div>'
-    + '<div id="oh-qr-section">'
-    + (hasSaved ? ohQRHTML(url) : '<div style="text-align:center;padding:20px;color:#4A4641;font-size:13px;">Fill in the details above and tap Save to generate your QR code.</div>')
-    + '</div>'
-
-    + '</div></div>';
-
-  document.body.appendChild(overlay);
-
-  // Store photos and docs in memory for this session
-  window._ohPhotos = photos.slice();
-  window._ohDocs = (l.documents||[]).slice();
+  // The home as visitors will see it, and its deal (for disclosures already uploaded there).
+  try { _oh.home = await _homeFind({ offerListingId: listingId, address: l.address }); } catch(e) { _oh.home = null; }
+  _oh.deal = (_oh.home && _oh.home.deal) || ((_deals||[]).find(function(d){ return d.offerListingId===listingId; }) || null);
+  try { await loadAgentPartners((userProfile&&userProfile.agentId)||''); _oh.partners = (agentPartners||[]).slice(); } catch(e) { _oh.partners = []; }
+  if (!(l.ohPartnerIds||[]).length) _oh.partners.forEach(function(p,i){ _oh.pick[p.id||('p'+i)]=1; });
+  ohDraw();
+  ohCountVisitors();
 }
 window.showOpenHouseQRFromListing = showOpenHouseQRFromListing;
 
-function ohField(id, label, type, value, placeholder) {
-  return '<div><div style="font-size:10px;color:#4A4641;margin-bottom:5px;text-transform:uppercase;letter-spacing:0.08em;">'+label+'</div>'
-    + '<input type="'+type+'" id="'+id+'" value="'+partnerEsc(String(value||''))+'" placeholder="'+placeholder+'" style="width:100%;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.07);border-radius:8px;padding:10px 10px;font-size:13px;color:#F0EDE8;font-family:inherit;outline:none;"/></div>';
-}
-window.ohField = ohField;
+function ohDraw(){
+  var b = document.getElementById('oh-bd'); if (!b) return;
+  var l = _oh.l, pg = (_oh.home && _oh.home.page) || null, t = _oh.tools;
+  var photo = (pg && pg.photos && pg.photos[0]) || (l.photos && l.photos[0]) || l.photoUrl || '';
+  var price = (pg && pg.price) || l.listPrice || '';
+  var facts = [];
+  if (pg && pg.beds) facts.push(pg.beds+' bd'); if (pg && pg.baths) facts.push(pg.baths+' ba'); if (pg && pg.sqft) facts.push(Number(String(pg.sqft).replace(/[^0-9.]/g,'')).toLocaleString('en-US')+' sq ft');
+  var pa = (typeof agentPreApproval==='function') ? agentPreApproval() : '';
+  var h = '';
 
-function ohQRHTML(url) {
-  var qrUrl = 'https://api.qrserver.com/v1/create-qr-code/?size=240x240&data='+encodeURIComponent(url)+'&bgcolor=111111&color=C9A84C&margin=8';
-  return '<div style="display:flex;flex-direction:column;align-items:center;gap:14px;">'
-    + '<div style="background:#080808;border-radius:14px;padding:14px;border:1px solid rgba(201,168,76,0.12);">'
-    + '<img src="'+qrUrl+'" width="180" height="180" style="display:block;border-radius:6px;"/>'
-    + '</div>'
-    + '<div style="font-size:11px;color:#4A4641;text-align:center;word-break:break-all;padding:0 10px;">'+url+'</div>'
-    + '<div style="display:flex;gap:8px;width:100%;">'
-    + '<button onclick="navigator.clipboard.writeText(\''+url+'\').then(function(){showDealToast(\'✓ Link copied\',null,null)})" style="flex:1;background:#1A1A1A;border:1px solid #2A2A2A;border-radius:10px;padding:11px;font-size:13px;color:#F0EDE8;cursor:pointer;font-family:inherit;">Copy Link</button>'
-    + '<button onclick="ohPrintFlyer()" style="flex:1;background:#C9A84C;border:none;border-radius:10px;padding:11px;font-size:13px;font-weight:700;color:#000;cursor:pointer;font-family:inherit;">Print Flyer</button>'
-    + '</div>'
-    + '<a href="'+url+'" target="_blank" style="font-size:12px;color:#C9A84C;text-decoration:none;letter-spacing:0.04em;">Preview Open House Page in New Tab →</a>'
-    + '</div>';
-}
-window.ohQRHTML = ohQRHTML;
+  // What visitors see
+  h += '<div class="oh-c"><div class="oh-h">What visitors see</div><div style="display:flex;gap:12px;align-items:center;">'
+    + (photo ? '<img src="'+_ohE(photo)+'" style="width:64px;height:64px;object-fit:cover;border-radius:10px;flex:none;"/>' : '<div style="width:64px;height:64px;border-radius:10px;background:var(--surface2);flex:none;"></div>')
+    + '<div style="min-width:0;flex:1;"><div style="font-size:15px;font-weight:500;">'+(price?'$'+Number(String(price).replace(/[^0-9.]/g,'')||0).toLocaleString('en-US'):'No price yet')+'</div>'
+    + '<div style="font-size:12.5px;color:var(--text3);margin-top:2px;">'+(facts.length?_ohE(facts.join(' \u00b7 ')):'No details yet')+'</div>'
+    + '<div style="font-size:12px;color:var(--text3);margin-top:4px;">'+(pg?'From your listing page. Edit it there and this updates too.':'Make a listing page for this home and its photos and details show here.')+'</div></div></div>'
+    + '<div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap;"><a class="oh-btn" href="'+_ohE(_ohUrl(_oh.id))+'" target="_blank" rel="noopener">👀 Preview</a>'
+    + '<button class="oh-btn" onclick="ohShowQR()">QR code</button><button class="oh-btn" onclick="showOHFlyerById(\''+_ohE(_oh.id)+'\')">Print flyer</button>'
+    + '<button class="oh-btn" onclick="ohCopyLink()">Copy link</button></div></div>';
 
-async function ohAddPhotos(event) {
-  var files = Array.from(event.target.files);
-  if (!files.length) return;
-  var btn = event.target.closest('label');
-  if (btn) btn.textContent = 'Uploading...';
-  try {
-    for (var i=0; i<files.length; i++) {
-      var file = files[i];
-      var path = 'oh_photos/'+(userProfile.agentId|| '')+'/'+Date.now()+'_'+i+'_'+file.name.replace(/[^a-zA-Z0-9.]/g,'_');
-      var sRef = fb.storageRef(fb.storage, path);
-      var snap = await fb.uploadBytes(sRef, file);
-      var url = await fb.getDownloadURL(snap.ref);
-      window._ohPhotos = window._ohPhotos || [];
-      window._ohPhotos.push(url);
-    }
-    // Re-render photo list
-    var list = document.getElementById('oh-photo-list');
-    if (list) {
-      list.innerHTML = (window._ohPhotos||[]).map(function(p,i){
-        return '<div style="position:relative;"><img src="'+partnerEsc(p)+'" style="width:72px;height:72px;object-fit:cover;border-radius:8px;border:1px solid rgba(255,255,255,0.08);"/>'
-          + '<button onclick="ohRemovePhoto('+i+')" style="position:absolute;top:-4px;right:-4px;background:#E24B4A;border:none;border-radius:50%;width:18px;height:18px;color:#fff;font-size:11px;cursor:pointer;display:flex;align-items:center;justify-content:center;line-height:1;">×</button></div>';
-      }).join('');
-    }
-  } catch(e) { alert('Upload failed: '+e.message); }
-  if (btn) { btn.innerHTML = '📷 Add Photo<input type="file" accept="image/*" multiple style="display:none;" onchange="ohAddPhotos(event)"/>'; }
-}
-window.ohAddPhotos = ohAddPhotos;
+  // Disclosures
+  var have = {}; _oh.docs.forEach(function(d){ have[d.url]=1; });
+  var dealDocs = ((_oh.deal && _oh.deal.documents) || []).filter(function(d){ return d && d.url && !have[d.url] && d.kind !== 'contract'; });
+  h += '<div class="oh-c"><div class="oh-h">Disclosures</div>'
+    + (_oh.docs.length ? _oh.docs.map(function(d,i){ return '<div class="oh-doc">📄<span>'+_ohE(d.name||'Document')+'</span><button class="oh-x" onclick="ohDocRemove('+i+')" aria-label="Remove">×</button></div>'; }).join('') : '<div style="font-size:13px;color:var(--text3);margin-bottom:8px;">Visitors open these on their phone after they sign in.</div>')
+    + (dealDocs.length ? '<div style="font-size:12px;color:var(--text3);margin:8px 0 6px;">From the deal:</div><div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px;">'
+        + dealDocs.map(function(d){ var i=(_oh.deal.documents||[]).indexOf(d); return '<button class="oh-btn" style="font-size:12.5px;padding:7px 10px;" onclick="ohDocFromDeal('+i+')">+ '+_ohE(d.name||'Document')+'</button>'; }).join('') + '</div>' : '')
+    + '<label class="oh-btn" style="margin-top:4px;">Upload PDF<input type="file" accept="application/pdf" multiple style="display:none;" onchange="ohAddDocs(event)"/></label></div>';
 
-function ohRemovePhoto(idx) {
-  window._ohPhotos = (window._ohPhotos||[]).filter(function(_,i){ return i!==idx; });
-  var list = document.getElementById('oh-photo-list');
-  if (list) {
-    list.innerHTML = (window._ohPhotos||[]).map(function(p,i){
-      return '<div style="position:relative;"><img src="'+partnerEsc(p)+'" style="width:72px;height:72px;object-fit:cover;border-radius:8px;border:1px solid rgba(255,255,255,0.08);"/>'
-        + '<button onclick="ohRemovePhoto('+i+')" style="position:absolute;top:-4px;right:-4px;background:#E24B4A;border:none;border-radius:50%;width:18px;height:18px;color:#fff;font-size:11px;cursor:pointer;display:flex;align-items:center;justify-content:center;line-height:1;">×</button></div>';
-    }).join('');
-  }
-}
-window.ohRemovePhoto = ohRemovePhoto;
+  // Drawing
+  h += '<div class="oh-c"><div class="oh-h">Drawing</div>'
+    + '<div class="oh-row"><div class="t"><b>Prize drawing</b><span>Everyone who signs in is entered</span></div>'+_ohSw('oh-giveaway', !!l.giveawayEnabled, false, 'ohDrawToggle(this.checked)')+'</div>'
+    + '<div id="oh-prize-wrap" style="'+(l.giveawayEnabled?'':'display:none;')+'"><input type="text" id="oh-prize" value="'+_ohE(l.giveawayPrize||'')+'" placeholder="e.g. a $100 Amazon gift card"/>'
+    + '<div style="display:flex;align-items:center;gap:10px;margin-top:10px;"><button class="oh-btn" onclick="ohPickWinner()">🎉 Pick a winner</button><span id="oh-winner" style="font-size:13px;color:var(--text2);"></span></div></div></div>';
 
-async function ohSaveDetails(listingId) {
-  var btn = document.getElementById('oh-save-btn');
-  if (btn) { btn.disabled=true; btn.textContent='Saving...'; }
-  var beds = parseFloat(document.getElementById('oh-beds').value)||null;
-  var baths = parseFloat(document.getElementById('oh-baths').value)||null;
-  var sqft = parseFloat(document.getElementById('oh-sqft').value)||null;
-  var yearBuilt = parseInt(document.getElementById('oh-year').value)||null;
-  var taxes = parseFloat(document.getElementById('oh-taxes').value)||null;
-  var description = document.getElementById('oh-desc').value.trim()||null;
-  var giveawayEnabled = document.getElementById('oh-giveaway').checked;
-  var giveawayPrize = document.getElementById('oh-prize') ? document.getElementById('oh-prize').value.trim()||'$100 Amazon Gift Card' : '$100 Amazon Gift Card';
-  var photos = window._ohPhotos||[];
-  var photoUrl = photos[0]||null;
-  try {
-    await fb.updateDoc(fb.doc(fb.db,'offer_listings',listingId), {
-      beds, baths, sqft, yearBuilt, taxes, description,
-      giveawayEnabled, giveawayPrize,
-      photos: photos,
-      photoUrl: photoUrl,
-      documents: window._ohDocs || []
-    });
-    // Update local listing cache
-    var local = (_listings||[]).find(function(x){ return x.id===listingId; });
-    if (local) Object.assign(local, {beds,baths,sqft,yearBuilt,taxes,description,giveawayEnabled,giveawayPrize,photos,photoUrl});
-    // Show QR section
-    var qrSection = document.getElementById('oh-qr-section');
-    var url = 'https://app.nesttrack.io/openhouse.html?id='+listingId;
-    if (qrSection) qrSection.innerHTML = ohQRHTML(url);
-    if (btn) { btn.disabled=false; btn.textContent='Saved ✓ — Update anytime'; btn.style.background='#157A5A'; }
-    showDealToast('✓ Open house page updated!', null, null);
-  } catch(e) {
-    if (btn) { btn.disabled=false; btn.textContent='Save & Generate QR →'; }
-    alert('Save failed: '+e.message);
-  }
-}
-async function ohAddDocs(event) {
-  var files = Array.from(event.target.files);
-  if (!files.length) return;
-  var label = event.target.closest('label');
-  if (label) { label.style.opacity='0.5'; label.querySelector('span') && (label.querySelector('span').textContent='Uploading...'); }
-  window._ohDocs = window._ohDocs || [];
-  try {
-    for (var i=0; i<files.length; i++) {
-      var file = files[i];
-      var path = 'oh_docs/'+(userProfile.agentId|| '')+'/'+Date.now()+'_'+file.name.replace(/[^a-zA-Z0-9._-]/g,'_');
-      var sRef = fb.storageRef(fb.storage, path);
-      var snap = await fb.uploadBytes(sRef, file);
-      var url = await fb.getDownloadURL(snap.ref);
-      window._ohDocs.push({name:file.name, url:url});
-    }
-    ohRenderDocList();
-  } catch(e) { alert('Upload failed: '+e.message); }
-  if (label) { label.style.opacity='1'; }
-}
-window.ohAddDocs = ohAddDocs;
-
-function ohRenderDocList() {
-  var list = document.getElementById('oh-pdf-list');
-  if (!list) return;
-  list.innerHTML = (window._ohDocs||[]).map(function(d,i){
-    return '<div style="display:flex;align-items:center;justify-content:space-between;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.07);border-radius:8px;padding:8px 12px;">'
-      + '<span style="font-size:12px;color:#F0EDE8;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;">'+partnerEsc(d.name)+'</span>'
-      + '<button onclick="ohRemoveDoc('+i+')" style="background:none;border:none;color:#E24B4A;cursor:pointer;font-size:14px;padding:0 4px;">×</button>'
+  // Tools
+  h += '<div class="oh-c"><div class="oh-h">Tools after sign-in</div>';
+  OH_TOOLS.forEach(function(x){
+    var k=x[0], dis=false, hint=x[2];
+    if (k==='preapproval' && !pa) { dis=true; hint='Add your pre-approval link in your profile first'; }
+    if (k==='docs' && !_oh.docs.length) { hint='Upload disclosures above'; }
+    h += '<div class="oh-row"><div class="t"><b>'+_ohE(x[1])+'</b><span>'+_ohE(hint)+'</span></div>'+_ohSw('oh-t-'+k, !!t[k] && !dis, dis, 'ohTool(\''+k+'\',this.checked)')+'</div>';
+    if (k==='buyer') h += '<div class="oh-sub" id="oh-bn-wrap" style="'+(t.buyer?'':'display:none;')+'"><textarea id="oh-bnote" placeholder="'+_ohE(OH_BUYER_NOTE)+'">'+_ohE(l.ohBuyerNote||'')+'</textarea><div style="font-size:11.5px;color:var(--text3);margin-top:4px;">Your note under the journey, with a Let\u2019s talk button. Leave blank for the one shown.</div></div>';
+    if (k==='seller') h += '<div class="oh-sub" id="oh-sn-wrap" style="'+(t.seller?'':'display:none;')+'"><textarea id="oh-snote" placeholder="'+_ohE(OH_SELLER_NOTE)+'">'+_ohE(l.ohSellerNote||'')+'</textarea></div>';
+    if (k==='partners') h += '<div class="oh-sub" id="oh-pt-wrap" style="'+(t.partners?'':'display:none;')+'">'
+      + (_oh.partners.length ? _oh.partners.map(function(p,i){ var id=p.id||('p'+i); return '<label style="display:flex;align-items:center;gap:8px;font-size:13px;padding:4px 0;"><input type="checkbox" '+(_oh.pick[id]?'checked':'')+' onchange="ohPartnerPick(\''+_ohE(id)+'\',this.checked)"/><span>'+_ohE(p.name)+(p.co?' <span style="color:var(--text3);">\u00b7 '+_ohE(p.co)+'</span>':'')+'</span></label>'; }).join('')
+         : '<div style="font-size:12.5px;color:var(--text3);">No partners yet. Add them in Preferred Partners.</div>')
       + '</div>';
-  }).join('');
-}
-window.ohRenderDocList = ohRenderDocList;
+  });
+  h += '</div>';
 
-function ohRemoveDoc(idx) {
-  window._ohDocs = (window._ohDocs||[]).filter(function(_,i){ return i!==idx; });
-  ohRenderDocList();
-}
-window.ohRemoveDoc = ohRemoveDoc;
+  // Visitors
+  var segs = {}; (typeof allBuyers!=='undefined' && allBuyers || typeof myBuyers!=='undefined' && myBuyers || []).forEach(function(x){ if (x && x.segment) segs[x.segment]=1; });
+  h += '<div class="oh-c"><div class="oh-h">Visitors</div>'
+    + '<div style="font-size:13px;color:var(--text2);margin-bottom:6px;">Add everyone who signs in to a segment (optional)</div>'
+    + '<input type="text" id="oh-seg" list="oh-seg-list" value="'+_ohE(l.ohSegment||'')+'" placeholder="e.g. Open House"/>'
+    + '<datalist id="oh-seg-list">'+Object.keys(segs).sort().map(function(s){ return '<option value="'+_ohE(s)+'"></option>'; }).join('')+'</datalist>'
+    + '<div style="font-size:11.5px;color:var(--text3);margin-top:5px;">A segment with a Smart Plan on it starts that plan for them.</div>'
+    + '<div id="oh-count" style="font-size:13px;color:var(--text2);margin-top:12px;"></div></div>';
 
-window.ohSaveDetails = ohSaveDetails;
-
-function ohPrintFlyer() {
-  // Find listingId stored on the save button
-  var saveBtn = document.getElementById('oh-save-btn');
-  if (!saveBtn) return;
-  var match = saveBtn.getAttribute('onclick').match(/'([^']+)'/);
-  if (!match) return;
-  showOHFlyerById(match[1]);
+  b.innerHTML = h;
 }
-window.ohPrintFlyer = ohPrintFlyer;
+function _ohSw(id, on, dis, fn){ return '<label class="oh-sw"><input type="checkbox" id="'+id+'" '+(on?'checked':'')+(dis?' disabled':'')+' onchange="'+fn+'"/><i></i></label>'; }
+function ohTool(k, on){
+  _oh.tools[k] = !!on;
+  var w = {buyer:'oh-bn-wrap', seller:'oh-sn-wrap', partners:'oh-pt-wrap'}[k];
+  if (w && document.getElementById(w)) document.getElementById(w).style.display = on ? '' : 'none';
+}
+function ohDrawToggle(on){ _oh.l.giveawayEnabled = !!on; var w=document.getElementById('oh-prize-wrap'); if (w) w.style.display = on ? '' : 'none'; }
+function ohPartnerPick(id, on){ if (on) _oh.pick[id]=1; else delete _oh.pick[id]; }
+function _ohKeepNotes(){
+  ['oh-bnote','oh-snote','oh-prize','oh-seg'].forEach(function(id){ var el=document.getElementById(id); if (!el) return;
+    if (id==='oh-bnote') _oh.l.ohBuyerNote=el.value; else if (id==='oh-snote') _oh.l.ohSellerNote=el.value; else if (id==='oh-prize') _oh.l.giveawayPrize=el.value; else _oh.l.ohSegment=el.value; });
+}
+function ohDocRemove(i){ _ohKeepNotes(); _oh.docs.splice(i,1); ohDraw(); ohCountVisitors(); }
+function ohDocFromDeal(i){ var d=((_oh.deal&&_oh.deal.documents)||[])[i]; if (!d) return; _ohKeepNotes(); _oh.docs.push({ name:d.name||'Document', url:d.url }); _oh.tools.docs=true; ohDraw(); ohCountVisitors(); }
+async function ohAddDocs(event) {
+  var files = Array.from(event.target.files||[]); if (!files.length) return;
+  var label = event.target.closest('label'); if (label) { label.style.opacity='0.5'; label.firstChild.textContent='Uploading…'; }
+  _ohKeepNotes();
+  try {
+    for (var i=0; i<files.length; i++) {
+      var file = files[i];
+      var path = 'oh_docs/'+((userProfile&&userProfile.agentId)||'')+'/'+Date.now()+'_'+file.name.replace(/[^a-zA-Z0-9._-]/g,'_');
+      var snap = await fb.uploadBytes(fb.storageRef(fb.storage, path), file);
+      _oh.docs.push({ name:file.name, url: await fb.getDownloadURL(snap.ref) });
+    }
+    _oh.tools.docs = true;
+  } catch(e) { alert('Upload failed: '+(e&&e.message)); }
+  ohDraw(); ohCountVisitors();
+}
+
+// The trail stops, with the agent's name and lender filled in, and only their first sentence:
+// a visitor skims these on a phone, so each stop is a title and one line.
+function _ohTok(s){
+  var p = userProfile || {}, first = p.firstName || '', full = ((p.firstName||'')+' '+(p.lastName||'')).trim();
+  var lender = (typeof lenderBrandName==='function') ? lenderBrandName() : 'your lender';
+  return String(s||'').replace(/\{agentFirst\}/g, first || 'your agent').replace(/\{agentFull\}/g, full || 'your agent')
+    .replace(/\{agentPossessive\}/g, first ? (/s$/.test(first)? first+'\u2019' : first+'\u2019s') : 'your agent\u2019s')
+    .replace(/\{lender\}/g, lender).replace(/\{[A-Za-z]+\}/g, '');
+}
+function _ohFirst(s){ s=_ohTok(s).trim(); var parts=s.match(/[^.!?]+[.!?]+(\s|$)/g)||[s], out=''; for (var i=0;i<parts.length && i<2;i++){ out+=parts[i]; if (out.trim().length>=60) break; } return out.trim(); }
+function _ohTrails(){
+  var buyer = (typeof TRAIL_STAGES!=='undefined' ? TRAIL_STAGES : []).map(function(s){ return { icon:s.emoji||'', title:_ohTok(s.title||s.label||''), body:_ohFirst(s.body||'') }; });
+  var seller = (typeof SELLER_STEPS!=='undefined' ? SELLER_STEPS : []).map(function(s){ return { icon:s.icon||'', title:_ohTok(s.title||''), body:_ohFirst(s.body||'') }; });
+  return { buyer:buyer, seller:seller };
+}
+
+async function ohSave(){
+  var btn = document.getElementById('oh-save-btn'); if (btn) { btn.disabled=true; btn.textContent='Saving…'; }
+  _ohKeepNotes();
+  var p = userProfile || {}, agentId = p.agentId || '';
+  // The agent's public face: profile, business card, website, lender.
+  var card = null; try { var cs = await fb.getDoc(fb.doc(fb.db,'card_config',agentId)); if (cs.exists()) card = cs.data(); } catch(e){}
+  var site = null; try { site = await _socialApi('/api/v1/site'); } catch(e){}
+  var siteUrl = (site && site.site && site.site.url) || '';
+  var so = (site && site.config && site.config.social) || {};
+  var socials = {};
+  ['instagram','facebook','tiktok','youtube','linkedin'].forEach(function(k){ var v=(card&&card[k]) || so[k] || ''; if (v) socials[k]=v; });
+  var lenderName = (typeof lenderBrandName==='function') ? lenderBrandName() : '';
+  var agent = {
+    name: ((p.firstName||'')+' '+(p.lastName||'')).trim() || (card&&card.name) || '',
+    phone: p.phone || (card&&card.phone) || '', email: p.email || (card&&card.email) || '',
+    photo: p.photoUrl || (card&&card.photo) || '', brokerage: p.brokerage || (card&&card.brokerage) || '',
+    website: siteUrl, cardUrl: card ? 'https://app.nesttrack.io/card.html?id='+encodeURIComponent(agentId) : '',
+    preapprovalUrl: (typeof agentPreApproval==='function') ? (agentPreApproval()||'') : '',
+    lenderName: (lenderName && lenderName!=='your lender') ? lenderName : '',
+    socials: socials
+  };
+  // The newest posts on the agent's website.
+  var posts = [];
+  try {
+    var fd = await _socialApi('/api/v1/site/feed/mine');
+    posts = (fd.items||[]).slice(0,6).map(function(x){
+      var m=(x.media||[])[0]||{}, img=m.thumb||m.url||x.still||'';
+      var link = x.url || x.link || ((x.channels||[]).filter(function(c){ return c && c.link; })[0]||{}).link || (siteUrl ? siteUrl.replace(/\/?$/,'/')+'social/' : '');
+      return { img:img, url:link, video: x.kind==='video' };
+    }).filter(function(x){ return /^https:\/\//.test(x.img) && /^https:\/\//.test(x.url); });
+  } catch(e){}
+  var partners = _oh.partners.filter(function(x,i){ return _oh.pick[x.id||('p'+i)]; }).map(function(x){
+    return { name:x.name||'', company:x.co||'', cat:x.cat||'', phone:x.phone||'', email:x.email||'', url:x.web?(/^https?:\/\//.test(x.web)?x.web:'https://'+x.web):'' };
+  });
+  var trails = _ohTrails();
+  var patch = {
+    documents: _oh.docs, giveawayEnabled: !!_oh.l.giveawayEnabled, giveawayPrize: String(_oh.l.giveawayPrize||'').trim(),
+    ohTools: _oh.tools, ohSegment: String(_oh.l.ohSegment||'').trim(),
+    ohBuyerNote: String(_oh.l.ohBuyerNote||'').trim(), ohSellerNote: String(_oh.l.ohSellerNote||'').trim(),
+    ohAgent: agent, ohPosts: posts, ohPartners: partners, ohPartnerIds: Object.keys(_oh.pick),
+    ohBuyerTrail: trails.buyer, ohSellerTrail: trails.seller, ohUpdatedAt: Date.now()
+  };
+  try {
+    await fb.updateDoc(fb.doc(fb.db,'offer_listings',_oh.id), patch);
+    Object.assign(_oh.l, patch);
+    var local = (_listings||[]).find(function(x){ return x.id===_oh.id; }); if (local) Object.assign(local, patch);
+    // Link the listing page to this listing, so the visitor page finds the home by id.
+    if (_oh.home && _oh.home.page && _oh.home.page.offerListingId !== _oh.id) { try { await fb.updateDoc(fb.doc(fb.db,'listing_pages',_oh.home.page.id), { offerListingId:_oh.id }); } catch(e){} }
+    if (btn) { btn.disabled=false; btn.textContent='Saved ✓'; setTimeout(function(){ if (btn) btn.textContent='Save'; }, 1800); }
+    if (typeof showDealToast==='function') showDealToast('✓ Open house saved', null, null);
+  } catch(e) {
+    if (btn) { btn.disabled=false; btn.textContent='Save'; }
+    alert('Save failed: '+(e&&e.message));
+  }
+}
+
+async function _ohVisits(){
+  var out = [];
+  try {
+    var snap = await fb.getDocs(fb.query(fb.collection(fb.db,'open_house_leads'), fb.where('agentId','==',(userProfile&&userProfile.agentId)||'')));
+    snap.forEach(function(d){ var x=d.data(); if (x.listingId===_oh.id) out.push(x); });
+  } catch(e){}
+  return out;
+}
+async function ohCountVisitors(){
+  var el = document.getElementById('oh-count'); if (!el) return;
+  var v = await _ohVisits();
+  el.textContent = v.length ? v.length+' signed in so far. They\u2019re in your contacts as Open House leads.' : 'No one has signed in yet.';
+}
+async function ohPickWinner(){
+  var w = document.getElementById('oh-winner'); if (!w) return;
+  w.textContent = 'Picking…';
+  var seen = {}, pool = (await _ohVisits()).filter(function(x){ var k=String(x.email||x.phone||x.name||'').toLowerCase(); if (!k || seen[k]) return false; seen[k]=1; return true; });
+  if (!pool.length) { w.textContent = 'No entries yet.'; return; }
+  var x = pool[Math.floor(Math.random()*pool.length)];
+  w.innerHTML = '🎉 <b>'+_ohE(x.name||'Winner')+'</b>'+(x.phone?' \u00b7 '+_ohE(x.phone):'')+(x.email?' \u00b7 '+_ohE(x.email):'')+' <span style="color:var(--text3);">(of '+pool.length+')</span>';
+}
+function ohOpenKiosk(){ window.open(_ohUrl(_oh.id)+'&kiosk=1', '_blank'); }
+function ohCopyLink(){ var u=_ohUrl(_oh.id); try { navigator.clipboard.writeText(u).then(function(){ if (typeof showDealToast==='function') showDealToast('✓ Link copied', null, null); }); } catch(e) { prompt('Open house link:', u); } }
+function ohShowQR(){
+  var u=_ohUrl(_oh.id), q='https://api.qrserver.com/v1/create-qr-code/?size=480x480&margin=10&color=2F6B57&data='+encodeURIComponent(u);
+  var ov=document.createElement('div');
+  ov.style.cssText='position:fixed;inset:0;background:rgba(20,24,22,0.5);z-index:10000;display:flex;align-items:center;justify-content:center;padding:20px;';
+  ov.onclick=function(e){ if (e.target===ov) ov.remove(); };
+  ov.innerHTML='<div style="background:var(--surface);border-radius:20px;padding:22px;text-align:center;max-width:320px;width:100%;">'
+    + '<div style="font-size:15px;font-weight:500;margin-bottom:12px;">Scan to sign in</div>'
+    + '<img src="'+_ohE(q)+'" style="width:240px;height:240px;border-radius:12px;"/>'
+    + '<div style="font-size:12px;color:var(--text3);margin-top:10px;">Show this at the door, or print the flyer.</div>'
+    + '<button class="btn" style="margin-top:14px;width:100%;" onclick="this.closest(\'div\').parentNode.remove()">Done</button></div>';
+  document.body.appendChild(ov);
+}
+window.ohDraw=ohDraw; window.ohTool=ohTool; window.ohDrawToggle=ohDrawToggle; window.ohPartnerPick=ohPartnerPick;
+window.ohDocRemove=ohDocRemove; window.ohDocFromDeal=ohDocFromDeal; window.ohAddDocs=ohAddDocs; window.ohSave=ohSave;
+window.ohPickWinner=ohPickWinner; window.ohOpenKiosk=ohOpenKiosk; window.ohCopyLink=ohCopyLink; window.ohShowQR=ohShowQR;
 
 async function showOHFlyerById(listingId) {
   // Open window FIRST (synchronous) before any async — prevents popup blocker
