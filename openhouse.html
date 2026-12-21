@@ -291,11 +291,28 @@ input[type=range]::-moz-range-thumb{width:24px;height:24px;border-radius:50%;bac
       + '<div><div class="nm">'+esc(AG.name)+'</div><div class="br">'+esc(AG.brokerage||'Your host today')+'</div></div></div>';
   }
 
+  // ?preview=1 is the agent looking at their own page: both screens, nothing saved.
+  var PREVIEW = qs.get('preview')==='1';
+  function previewBar(on){
+    if(!PREVIEW) return '';
+    return '<div style="position:sticky;top:0;z-index:20;margin:0 -16px;padding:calc(8px + env(safe-area-inset-top,0px)) 16px 8px;background:rgba(246,245,241,0.96);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);border-bottom:1px solid var(--border);">'
+      + '<div style="font-size:12px;color:var(--text3);text-align:center;margin-bottom:6px;">Preview \u00b7 nothing is saved</div>'
+      + '<div class="seg"><button data-pv="in" class="'+(on==='in'?'on':'')+'">Sign-in</button><button data-pv="home" class="'+(on==='home'?'on':'')+'">After sign-in</button></div></div>';
+  }
+  function bindPreview(){
+    Array.prototype.forEach.call(document.querySelectorAll('[data-pv]'),function(b){ b.onclick=function(){ if(b.getAttribute('data-pv')==='in') renderSignIn(); else renderHome(false); window.scrollTo(0,0); }; });
+  }
   function start(){
     document.title=(addrParts().st||'Open House')+' \u00b7 Open House';
-    var unlocked = !KIOSK && (qs.get('u')==='1' || read('oh_in_'+ID)==='1');
+    var unlocked = !KIOSK && !PREVIEW && (qs.get('u')==='1' || read('oh_in_'+ID)==='1');
     if(unlocked) renderHome(false); else renderSignIn();
   }
+
+  // What the sign-in asks for is the agent's choice: off, optional or required for each.
+  var F_DEF={ last:'opt', phone:'opt', email:'opt', address:'off', agent:'off', timeline:'off' };
+  function F(k){ var f=(L.ohFields&&typeof L.ohFields==='object')?L.ohFields:{}; var v=f[k]===undefined?F_DEF[k]:f[k]; return (v==='req'||v==='opt')?v:'off'; }
+  function lbl(t,k){ return t+(F(k)==='opt'?' <span style="color:var(--text3);font-weight:400;">(optional)</span>':''); }
+  var TIMES=['0\u20133 months','3\u20136 months','6\u201312 months','Just looking'];
 
   /* ---------- Sign-in ---------- */
   function renderSignIn(){
@@ -303,16 +320,21 @@ input[type=range]::-moz-range-thumb{width:24px;height:24px;border-radius:50%;bac
     var perks='<li><div class="ic">🏡</div><div><b>Everything on this home</b><span>Photos, details and price.</span></div></li>';
     if(T.docs) perks+='<li><div class="ic">📄</div><div><b>Property disclosures</b><span>'+(d.length===1?'Ready to open on your phone.':d.length+' documents, ready to open.')+'</span></div></li>';
     if(pz) perks+='<li><div class="ic warm">🎁</div><div><b>Today\u2019s drawing</b><span>You\u2019re entered to win '+esc(pz)+'.</span></div></li>';
-    app.innerHTML = heroHTML()
+    app.innerHTML = previewBar('in') + heroHTML()
       + '<div class="card lift">'
       +   '<h1 class="title">Welcome! Please sign in.</h1>'
       +   '<p class="sub">Signing in gets you:</p>'
       +   '<ul class="perks">'+perks+'</ul>'
       +   '<form id="f" novalidate>'
-      +     '<div class="row2"><div class="fld"><label for="f-first">First name</label><input id="f-first" autocomplete="given-name" autocapitalize="words"></div>'
-      +     '<div class="fld"><label for="f-last">Last name</label><input id="f-last" autocomplete="family-name" autocapitalize="words"></div></div>'
-      +     '<div class="fld"><label for="f-phone">Phone</label><input id="f-phone" type="tel" inputmode="tel" autocomplete="tel"></div>'
-      +     '<div class="fld"><label for="f-email">Email</label><input id="f-email" type="email" inputmode="email" autocomplete="email" autocapitalize="off"></div>'
+      +     (F('last')!=='off'
+              ? '<div class="row2"><div class="fld"><label for="f-first">First name</label><input id="f-first" autocomplete="given-name" autocapitalize="words"></div>'
+                + '<div class="fld"><label for="f-last">'+lbl('Last name','last')+'</label><input id="f-last" autocomplete="family-name" autocapitalize="words"></div></div>'
+              : '<div class="fld"><label for="f-first">First name</label><input id="f-first" autocomplete="given-name" autocapitalize="words"></div>')
+      +     (F('phone')!=='off'?'<div class="fld"><label for="f-phone">'+lbl('Phone','phone')+'</label><input id="f-phone" type="tel" inputmode="tel" autocomplete="tel"></div>':'')
+      +     (F('email')!=='off'?'<div class="fld"><label for="f-email">'+lbl('Email','email')+'</label><input id="f-email" type="email" inputmode="email" autocomplete="email" autocapitalize="off"></div>':'')
+      +     (F('address')!=='off'?'<div class="fld"><label for="f-addr">'+lbl('Your home address','address')+'</label><input id="f-addr" autocomplete="street-address"></div>':'')
+      +     (F('agent')!=='off'?'<div class="fld"><label>'+lbl('Working with an agent?','agent')+'</label><div class="seg" id="f-agent"><button type="button" data-v="No">No</button><button type="button" data-v="Yes">Yes</button></div></div>':'')
+      +     (F('timeline')!=='off'?'<div class="fld"><label>'+lbl('When are you looking to move?','timeline')+'</label><div class="seg" id="f-time" style="flex-wrap:wrap;">'+TIMES.map(function(t){ return '<button type="button" style="flex:1 1 40%;" data-v="'+esc(t)+'">'+esc(t)+'</button>'; }).join('')+'</div></div>':'')
       +     '<div class="err" id="err"></div>'
       +     '<button class="btn btn-go" id="go" type="submit">Sign in</button>'
       +   '</form>'
@@ -320,6 +342,27 @@ input[type=range]::-moz-range-thumb{width:24px;height:24px;border-radius:50%;bac
       +   '<p class="fine">Your info goes only to '+esc(AG.name||'the listing agent')+'.'+(pz?' No purchase necessary.':'')+'</p>'
       + '</div>';
     document.getElementById('f').addEventListener('submit', submitSignIn);
+    Array.prototype.forEach.call(document.querySelectorAll('#f-agent button,#f-time button'),function(b){ b.onclick=function(){
+      Array.prototype.forEach.call(b.parentNode.children,function(x){ x.classList.toggle('on', x===b); });
+    }; });
+    bindPreview();
+  }
+  function val(id){ var el=document.getElementById(id); return el?el.value.trim():''; }
+  function pickVal(id){ var el=document.querySelector('#'+id+' button.on'); return el?el.getAttribute('data-v'):''; }
+  function checkSignIn(c, er){
+    var digits=String(c.phone||'').replace(/\D/g,''), msg='';
+    if(!c.first) msg='Please enter your first name.';
+    else if(F('last')==='req' && !c.last) msg='Please enter your last name.';
+    else if(F('phone')==='req' && !c.phone) msg='Please enter your phone number.';
+    else if(F('email')==='req' && !c.email) msg='Please enter your email.';
+    else if(F('phone')==='opt' && F('email')==='opt' && !c.phone && !c.email) msg='Please add your phone or email.';
+    else if(c.phone && digits.length<10) msg='Please check your phone number.';
+    else if(c.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(c.email)) msg='Please check your email address.';
+    else if(F('address')==='req' && !c.home) msg='Please enter your home address.';
+    else if(F('agent')==='req' && !c.agent) msg='Are you working with an agent?';
+    else if(F('timeline')==='req' && !c.time) msg='When are you looking to move?';
+    if(msg){ er.textContent=msg; er.style.display='block'; }
+    return !msg;
   }
 
   function checkContact(c, errEl){
@@ -334,31 +377,35 @@ input[type=range]::-moz-range-thumb{width:24px;height:24px;border-radius:50%;bac
   // Every visitor action is one lead into the agent's NestTrack. The intake matches an existing
   // contact by email or phone and adds to their notes, so the same visitor is never doubled up.
   // The home goes in as propertyAddress (what they asked about), never as where they live.
-  function sendLead(c, notes){
+  function sendLead(c, notes, home){
     var lead={ firstName:c.first, lastName:c.last||'', email:c.email||'', phone:c.phone||'', agentId:L.agentId||'',
       source:'Open House', propertyAddress:String(L.address||''), notes:notes, leadStatus:'pipeline', leadSegment:L.ohSegment||'' };
+    if(home) lead.address=home;   // the visitor's own home, only when the agent asked for it
     return fetch(WORKER_URL,{method:'POST',headers:{'Content-Type':'application/json','X-Action':'inbound-lead'},body:JSON.stringify(lead)})
       .then(function(r){ if(!r.ok) throw new Error('lead'); });
   }
 
   function submitSignIn(ev){
     ev.preventDefault();
-    var c={ first:document.getElementById('f-first').value.trim(), last:document.getElementById('f-last').value.trim(),
-            phone:document.getElementById('f-phone').value.trim(), email:document.getElementById('f-email').value.trim() };
+    var c={ first:val('f-first'), last:val('f-last'), phone:val('f-phone'), email:val('f-email'), home:val('f-addr'), agent:pickVal('f-agent'), time:pickVal('f-time') };
     var er=document.getElementById('err'); er.style.display='none';
-    if(!checkContact(c,er)) return;
+    if(!checkSignIn(c,er)) return;
+    if(PREVIEW){ renderHome(true, c.first); window.scrollTo(0,0); return; }
     var btn=document.getElementById('go'); btn.disabled=true; btn.textContent='Signing you in\u2026';
+    var extra=[];
+    if(c.agent) extra.push('Working with an agent: '+c.agent);
+    if(c.time) extra.push('Looking to move: '+c.time);
     var visit={ fields:{
       listingId:{stringValue:ID}, agentId:{stringValue:L.agentId||''}, address:{stringValue:String(L.address||'')},
       name:{stringValue:(c.first+' '+c.last).trim()}, firstName:{stringValue:c.first}, lastName:{stringValue:c.last},
       email:{stringValue:c.email}, phone:{stringValue:c.phone}, source:{stringValue:KIOSK?'open_house_kiosk':'open_house_qr'},
       drawing:{booleanValue:!!T.drawing}, createdAt:{timestampValue:new Date().toISOString()} } };
-    var p1=sendLead(c, 'Signed in at the open house'+(T.drawing?' and entered the drawing':'')+'.');
+    var p1=sendLead(c, 'Signed in at the open house'+(T.drawing?' and entered the drawing':'')+'.'+(extra.length?' '+extra.join('. ')+'.':''), c.home);
     var p2=fetch('https://firestore.googleapis.com/v1/projects/'+FB_PROJECT+'/databases/(default)/documents/open_house_leads?key='+FB_KEY,
       {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(visit)}).catch(function(){});
     Promise.all([p1,p2]).then(function(){
       if(KIOSK){ renderKioskThanks(c.first); return; }
-      store('oh_in_'+ID,'1'); store('oh_me',c);
+      store('oh_in_'+ID,'1'); store('oh_me',{ first:c.first, last:c.last, phone:c.phone, email:c.email });
       renderHome(true, c.first); window.scrollTo(0,0);
     }).catch(function(){
       btn.disabled=false; btn.textContent='Sign in';
@@ -397,7 +444,7 @@ input[type=range]::-moz-range-thumb{width:24px;height:24px;border-radius:50%;bac
     if(baths) facts.push('<div><b>'+baths+'</b><span>Baths</span></div>');
     if(sqft) facts.push('<div><b>'+Math.round(sqft).toLocaleString('en-US')+'</b><span>Sq ft</span></div>');
     if(yr) facts.push('<div><b>'+yr+'</b><span>Built</span></div>');
-    var h=heroHTML();
+    var h=previewBar('home')+heroHTML();
 
     h+='<div class="card lift">'
       + (justIn?'<div class="done"><div class="ck">✓</div><div>Thanks'+(first?', '+esc(first):'')+'! Here\u2019s everything on this home.</div></div>':'')
@@ -458,7 +505,7 @@ input[type=range]::-moz-range-thumb{width:24px;height:24px;border-radius:50%;bac
     }
     h+='<p class="foot">Information deemed reliable but not guaranteed.</p>';
     app.innerHTML=h;
-    bindHome();
+    bindHome(); bindPreview();
   }
 
   function journeyHTML(kind, icon, title, sub, steps, note){
@@ -550,6 +597,7 @@ input[type=range]::-moz-range-thumb{width:24px;height:24px;border-radius:50%;bac
   }
   function submitFrom(sh, btn, notes, done){
     var er=sh.el.querySelector('.err'); er.style.display='none';
+    if(PREVIEW){ sh.close(); toast('Preview: this would send to you.'); return; }
     var c=readContact(sh, er); if(!c) return;
     var label=btn.textContent; btn.disabled=true; btn.textContent='Sending\u2026';
     sendLead(c, notes).then(function(){ sh.close(); toast(done); })
