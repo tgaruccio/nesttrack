@@ -33837,7 +33837,7 @@ var _oh = { id:'', l:null, docs:[], tools:{}, home:null, deal:null, partners:[],
 var OH_TOOLS = [
   ['docs','Property disclosures','The PDFs below'],
   ['calc','Payment calculator','Monthly payment for this home'],
-  ['preapproval','Get pre-approved','Your lender\u2019s pre-approval link'],
+  ['preapproval','Pre-approval button','In the payment calculator, with your lender\u2019s link'],
   ['showing','Request a showing','This home or any other'],
   ['buyer','Home buyer\u2019s journey','Your Home Buyers Trail, step by step'],
   ['seller','Home seller\u2019s journey','Your Home Sellers Trail, step by step'],
@@ -33845,7 +33845,7 @@ var OH_TOOLS = [
   ['website','Website and blog','Your NestTrack website'],
   ['socials','Social links','From your business card'],
   ['posts','Latest social posts','The posts on your website'],
-  ['partners','Preferred partners','The people you recommend']
+  ['partners','Recommended professionals','Your preferred partners, folded by category']
 ];
 var OH_FIELDS = [
   ['last','Last name',''],
@@ -33946,6 +33946,11 @@ function ohDraw(){
   // Disclosures
   var have = {}; _oh.docs.forEach(function(d){ have[d.url]=1; });
   var dealDocs = ((_oh.deal && _oh.deal.documents) || []).filter(function(d){ return d && d.url && !have[d.url] && d.kind !== 'contract'; });
+  var sh = _oh.l.ohListingSheet;
+  h += '<div class="oh-c"><div class="oh-h">Listing sheet</div>'
+    + (sh && sh.url ? '<div class="oh-doc">📄<span>'+_ohE(sh.name||'Listing sheet')+'</span><button class="oh-x" onclick="ohSheetRemove()" aria-label="Remove">×</button></div>'
+       : '<div style="font-size:13px;color:var(--text3);margin-bottom:8px;">Optional. Shows as \u201cListing sheet\u201d under Documents. Use the customer version, not agent-full.</div>')
+    + '<label class="oh-btn">'+(sh && sh.url ? 'Replace PDF' : 'Upload PDF')+'<input type="file" accept="application/pdf" style="display:none;" onchange="ohSheetAdd(event)"/></label></div>';
   h += '<div class="oh-c"><div class="oh-h">Disclosures</div>'
     + (_oh.docs.length ? _oh.docs.map(function(d,i){ return '<div class="oh-doc">📄<span>'+_ohE(d.name||'Document')+'</span><button class="oh-x" onclick="ohDocRemove('+i+')" aria-label="Remove">×</button></div>'; }).join('') : '<div style="font-size:13px;color:var(--text3);margin-bottom:8px;">Visitors open these on their phone after they sign in.</div>')
     + (dealDocs.length ? '<div style="font-size:12px;color:var(--text3);margin:8px 0 6px;">From the deal:</div><div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px;">'
@@ -34009,6 +34014,19 @@ function _ohKeepNotes(){
   ['oh-bnote','oh-snote','oh-prize','oh-seg'].forEach(function(id){ var el=document.getElementById(id); if (!el) return;
     if (id==='oh-bnote') _oh.l.ohBuyerNote=el.value; else if (id==='oh-snote') _oh.l.ohSellerNote=el.value; else if (id==='oh-prize') _oh.l.giveawayPrize=el.value; else _oh.l.ohSegment=el.value; });
 }
+async function ohSheetAdd(event){
+  var file = (event.target.files||[])[0]; if (!file) return;
+  var label = event.target.closest('label'); if (label) { label.style.opacity='0.5'; label.firstChild.textContent='Uploading…'; }
+  _ohKeepNotes();
+  try {
+    var path = 'oh_docs/'+((userProfile&&userProfile.agentId)||'')+'/'+Date.now()+'_sheet_'+file.name.replace(/[^a-zA-Z0-9._-]/g,'_');
+    var snap = await fb.uploadBytes(fb.storageRef(fb.storage, path), file);
+    _oh.l.ohListingSheet = { name:file.name, url: await fb.getDownloadURL(snap.ref) };
+  } catch(e) { alert('Upload failed: '+(e&&e.message)); }
+  ohDraw(); ohCountVisitors();
+}
+function ohSheetRemove(){ _ohKeepNotes(); _oh.l.ohListingSheet = null; ohDraw(); ohCountVisitors(); }
+window.ohSheetAdd = ohSheetAdd; window.ohSheetRemove = ohSheetRemove;
 function ohDocRemove(i){ _ohKeepNotes(); _oh.docs.splice(i,1); ohDraw(); ohCountVisitors(); }
 function ohDocFromDeal(i){ var d=((_oh.deal&&_oh.deal.documents)||[])[i]; if (!d) return; _ohKeepNotes(); _oh.docs.push({ name:d.name||'Document', url:d.url }); _oh.tools.docs=true; ohDraw(); ohCountVisitors(); }
 async function ohAddDocs(event) {
@@ -34080,7 +34098,7 @@ async function ohSave(){
   var trails = _ohTrails();
   var patch = {
     documents: _oh.docs, giveawayEnabled: !!_oh.l.giveawayEnabled, giveawayPrize: String(_oh.l.giveawayPrize||'').trim(),
-    ohTools: _oh.tools, ohFields: _oh.fields, ohSegment: String(_oh.l.ohSegment||'').trim(),
+    ohTools: _oh.tools, ohFields: _oh.fields, ohListingSheet: _oh.l.ohListingSheet || null, ohSegment: String(_oh.l.ohSegment||'').trim(),
     ohBuyerNote: String(_oh.l.ohBuyerNote||'').trim(), ohSellerNote: String(_oh.l.ohSellerNote||'').trim(),
     ohAgent: agent, ohPosts: posts, ohPartners: partners, ohPartnerIds: Object.keys(_oh.pick),
     ohBuyerTrail: trails.buyer, ohSellerTrail: trails.seller, ohUpdatedAt: Date.now()
