@@ -40082,7 +40082,16 @@ function _sgeChrome(){
       + '.sge-chipb i{width:10px;height:10px;border-radius:50%;display:inline-block;flex-shrink:0}'
       + '#sge-sheet{background:var(--surface);border-top:1px solid var(--border);padding:8px 14px calc(8px + env(safe-area-inset-bottom,0px));display:none;gap:8px;align-items:center;flex-wrap:wrap;font-size:12.5px}'
       + '#sge-sheet .b{background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:6px 10px;font:600 12.5px DM Sans,sans-serif;cursor:pointer;color:var(--text);white-space:nowrap}'
-      + '#sge-sheet select,#sge-sheet input[type=text]{font-size:13px;padding:6px;border:1px solid var(--border);border-radius:8px;background:var(--surface);color:var(--text)}';
+      + '#sge-sheet select,#sge-sheet input[type=text]{font-size:13px;padding:6px;border:1px solid var(--border);border-radius:8px;background:var(--surface);color:var(--text)}'
+      + '#sge-people{display:none;width:236px;flex:none;background:var(--surface);border-right:1px solid var(--border);overflow-y:auto;padding:14px 10px;box-sizing:border-box}'
+      + '#sge-people .sp-h{font:600 11px DM Sans,sans-serif;letter-spacing:.07em;text-transform:uppercase;color:var(--text3);padding:0 6px 8px}'
+      + '#sge-people .sp-r{display:flex;align-items:center;gap:10px;width:100%;text-align:left;border:1.5px solid transparent;background:none;border-radius:10px;padding:9px 10px;margin-bottom:4px;cursor:pointer;font:inherit;color:var(--text)}'
+      + '#sge-people .sp-r:hover{background:var(--surface2)} #sge-people .sp-r i{width:12px;height:12px;border-radius:50%;flex:none}'
+      + '#sge-people .sp-r b{display:block;font-size:13.5px;font-weight:600} #sge-people .sp-r span{display:block;font-size:11.5px;color:var(--text3);margin-top:1px}'
+      + '#sge-people .sp-tag{margin-left:auto;font:600 10.5px DM Sans,sans-serif;color:#fff;border-radius:999px;padding:2px 7px;flex:none}'
+      + '#sge-people select{width:100%;margin-top:6px;font-size:13px;padding:7px;border:1px dashed var(--border2);border-radius:10px;background:var(--surface);color:var(--text2)}'
+      + '#sge-sheet select{width:auto!important;max-width:100%} .sgs-own-wrap{display:none!important}'
+      + '@media(min-width:821px){#sge-people{display:block} #sge-chips{display:none!important}}';
     document.head.appendChild(st); }
   var ov=document.getElementById('sg-ed'), d=SGE.doc;
   // Fill-in boxes (yours, or a signer's) | what only a signer can do | deal facts.
@@ -40102,14 +40111,15 @@ function _sgeChrome(){
     + (SGE.dealId ? '<button class="btn btn-sm sge-tool" data-tool="bind" onclick="sgeAutofillOpen()" style="background:#FBF1E4;color:#8A5A2B;">Autofill</button><span class="sge-sep"></span>' : '')
     + '<button class="btn btn-sm sge-tool" onclick="sgeZoom(-1)" title="Zoom out">\u2212</button><span id="sge-zl" style="font-size:11px;color:var(--text3);min-width:34px;text-align:center;flex-shrink:0;">100%</span><button class="btn btn-sm sge-tool" onclick="sgeZoom(1)" title="Zoom in">+</button></div>'
     + '<div id="sge-hint" style="font-size:11.5px;color:var(--text3);padding:0 14px 7px;"></div></div>'
-    + '<div id="sge-scroll" style="flex:1;overflow:auto;-webkit-overflow-scrolling:touch;touch-action:pan-x pan-y;"><div id="sge-pages" style="display:flex;flex-direction:column;align-items:center;gap:14px;padding:16px 8px 90px;width:max-content;min-width:100%;box-sizing:border-box;"></div></div>'
+    + '<div style="flex:1;display:flex;min-height:0;"><div id="sge-people"></div>'
+    + '<div id="sge-scroll" style="flex:1;min-width:0;overflow:auto;-webkit-overflow-scrolling:touch;touch-action:pan-x pan-y;"><div id="sge-pages" style="display:flex;flex-direction:column;align-items:center;gap:14px;padding:16px 8px 90px;width:max-content;min-width:100%;box-sizing:border-box;"></div></div></div>'
     + '<div id="sge-sheet"></div>';
   _sgeToolbar();
 }
 // Who the next box is for. "Me" = you fill it in now (and sign as your side); a person = they fill it in or sign.
 function _sgeChipsHtml(){
   var deal=_sgeDeal();
-  var cur=SGE.owner;   // the chips are for the next box; the selected box changes in the bar at the bottom
+  var cur=_sgeCurOwner();   // the picked box's person, or who the next box is for
   if (cur===_ptMySide(deal)) cur='me';
   var roster=_ptRoster(deal), roles=[];
   roster.forEach(function(r){ if (roles.indexOf(r.role)===-1) roles.push(r.role); });
@@ -40126,6 +40136,40 @@ function _sgeChipsHtml(){
   return html;
 }
 function sgeOwner(v){ SGE.owner=v; if (v!=='me') SGE.role=v; _sgeToolbar(); }
+// A box is picked: tapping a person moves it to them. Nothing picked: it sets who the next box is for.
+function _sgeMovable(i){ return !!i && !i.locked && !i.signedAt && !i.auto && i.kind!=='strike'; }
+function _sgeCurOwner(){
+  var i=_sgeSel(); if (!_sgeMovable(i)) return SGE.owner;
+  var mine=_ptMySide(_sgeDeal());
+  return _sgeSignerOnly(i) ? (i.role===mine?'me':i.role) : (i.role||'me');
+}
+function _sgePick(v){ var i=_sgeSel(); if (_sgeMovable(i)) _sgeSetOwner(i, v); else sgeOwner(v); }
+window._sgePick = _sgePick;
+// The people panel (computers): everyone on this document, their color, and how many spots each has.
+function _sgePeopleHtml(){
+  var deal=_sgeDeal(), mine=_ptMySide(deal), cur=_sgeCurOwner(); if (cur===mine) cur='me';
+  var sel=_sgeSel(), moving=_sgeMovable(sel);
+  var roles=[]; _ptRoster(deal).forEach(function(r){ if (roles.indexOf(r.role)===-1) roles.push(r.role); });
+  SGE.items.forEach(function(i){ if (_sgIsSigner(i) && roles.indexOf(i.role)===-1) roles.push(i.role); });
+  if (SGE.owner && SGE.owner!=='me' && roles.indexOf(SGE.owner)===-1) roles.push(SGE.owner);
+  roles=roles.filter(function(r){ return r!==mine; });
+  var count=function(v){ var n={sig:0,init:0,fill:0};
+    SGE.items.forEach(function(i){ var o=_sgeSignerOnly(i)?(i.role===mine?'me':i.role):(i.role||'me'); if (o!==v || i.kind==='strike') return;
+      if (i.kind==='sig') n.sig++; else if (i.kind==='init') n.init++; else n.fill++; });
+    var t=[]; if (n.sig) t.push(n.sig+' signature'+(n.sig>1?'s':'')); if (n.init) t.push(n.init+' initial'+(n.init>1?'s':'')); if (n.fill) t.push(n.fill+' to fill');
+    return t.join(', ') || 'Nothing yet'; };
+  var row=function(v, dot, title, sub){ var on=v===cur;
+    return '<button class="sp-r" data-p="'+partnerEsc(v)+'" style="'+(on?'border-color:'+dot+';background:'+dot+'14;':'')+'"><i style="background:'+dot+'"></i>'
+      + '<div style="min-width:0;"><b>'+partnerEsc(title)+'</b><span>'+partnerEsc(sub)+'</span></div>'
+      + (on?'<em class="sp-tag" style="background:'+dot+';font-style:normal;">'+(moving?'This box':'Next box')+'</em>':'')+'</button>'; };
+  var h='<div class="sp-h">'+(moving?'Who this box is for':'Who\u2019s it for')+'</div>'
+    + row('me', '#374151', 'Me', count('me'));
+  roles.forEach(function(r){ var p=_sgePerson(r); h+=row(r, _sgColor(r), p.name||r, (p.name?r+' \u00b7 ':'')+count(r)); });
+  var more=_sgStd().filter(function(r){ return roles.indexOf(r)===-1 && r!==mine; });
+  h+='<select id="sgp-more"><option value="">+ Add signer</option>'+more.map(function(r){ return '<option>'+partnerEsc(r)+'</option>'; }).join('')+'</select>';
+  h+='<div style="font-size:11.5px;color:var(--text3);line-height:1.45;padding:12px 6px 0;">'+(moving?'Tap a person to move this box to them.':'Tap a person, then tap the page to place their boxes. Click a box to see or change who it\u2019s for.')+'</div>';
+  return h;
+}
 // ── Who's signing: a name and email for each person the form has spots for ──
 // On a deal they come from Parties (new ones are saved there). On a one-off they stay with the
 // document (SGE.people). A row left blank means that person isn't signing this one: their spots
@@ -40244,9 +40288,15 @@ function _sgeToolbar(){
   var ch=document.getElementById('sge-chips');
   if (ch) {
     ch.innerHTML=_sgeChipsHtml();
-    ch.querySelectorAll('[data-owner]').forEach(function(b){ b.onclick=function(){ sgeOwner(b.dataset.owner); }; });
+    ch.querySelectorAll('[data-owner]').forEach(function(b){ b.onclick=function(){ _sgePick(b.dataset.owner); }; });
     // + Add signer: who they are (the role picked here), then their name and email.
     var mo=document.getElementById('sge-more'); if (mo) mo.onchange=function(){ if (mo.value) { var r=mo.value; sgeOwner(r); sgeWho({ add:r }); } };
+  }
+  var pp=document.getElementById('sge-people');
+  if (pp) {
+    pp.innerHTML=_sgePeopleHtml();
+    pp.querySelectorAll('[data-p]').forEach(function(b){ b.onclick=function(){ _sgePick(b.dataset.p); }; });
+    var pm=document.getElementById('sgp-more'); if (pm) pm.onchange=function(){ if (pm.value) { var r=pm.value; sgeOwner(r); sgeWho({ add:r }); } };
   }
   var zl=document.getElementById('sge-zl'); if (zl) zl.textContent=Math.round((SGE.zoom||1)*100)+'%';
   var wb=document.getElementById('sge-who'); if (wb) wb.style.display=_sgeWhoRoles().length?'':'none';
@@ -40284,7 +40334,7 @@ function _sgeSheet(){
     + _sgeRoles().filter(function(r){ return r!==mySide; }).map(function(r){ return '<option value="'+partnerEsc(r)+'"'+(r===own?' selected':'')+'>'+partnerEsc(_sgeRoleName(r))+'</option>'; }).join('');
   var texty=i.kind==='text'||i.kind==='number'||i.kind==='date'||i.kind==='name'||i.kind==='email';
   var h='<b style="color:'+(own==='me'?'var(--text)':_sgColor(own))+'">'+names[i.kind]+'</b>'
-    + (i.kind!=='strike' ? '<select id="sgs-own">'+opts+'</select>' : '')
+    + (i.kind!=='strike' ? '<span class="sgs-own-wrap"><select id="sgs-own">'+opts+'</select></span>' : '')
     + (_sgIsFillOwned(i) ? '<label style="display:flex;align-items:center;gap:4px;"><input type="checkbox" id="sgs-req"'+(i.required?' checked':'')+'/> Required</label>' : '')
     + (_sgIsFillOwned(i) || (i.field && !i.role) ? '<input type="text" id="sgs-lbl" placeholder="Label (what goes here)" value="'+partnerEsc(i.label||'')+'" style="width:150px;"/>' : '')
     + (texty ? '<span style="display:inline-flex;align-items:center;gap:3px;"><button class="b" id="sgs-fm">A\u2212</button><span style="min-width:24px;text-align:center;">'+(i.fs||10)+'</span><button class="b" id="sgs-fp">A+</button></span>' : '')
