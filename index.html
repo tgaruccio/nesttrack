@@ -29872,7 +29872,7 @@ async function viewOffers(listingId) {
       fb.orderBy('submittedAt','desc')
     ));
     var offers = [];
-    snap.forEach(function(d){ offers.push(Object.assign({id:d.id},d.data())); });
+    snap.forEach(function(d){ offers.push(Object.assign({id:d.id,_listingId:listingId},d.data())); });
     window._currentOffers = offers;
 
     var html = '<div style="display:flex;gap:8px;align-items:center;margin-bottom:14px;">'
@@ -29958,32 +29958,68 @@ async function updateOfferStatus(listingId, offerId, status) {
 window.updateOfferStatus = updateOfferStatus;
 
 // ── Counter offers: tracked on the SAME offer (no reject-and-recreate) ──
+// ── Counters: every term on the offer, change only what moves. A counter can be sent to the
+// buyer's agent as a page (counter.html) showing just the changed terms, with Reply / Text / Call.
+var _CTR_LEGACY = { price:'offerPrice', closingCosts:'closingCosts', closingDate:'closingDate', buyerAgentComm:'buyerAgentComm' };
+function _ctrFields(listing){
+  return _offerFormFields(listing).filter(function(f){ return f && f.key && !_OFFER_CONTACT[f.key] && f.key!=='notes' && f.key!=='expiration'; });
+}
+// The terms as they stand now: the offer, with every counter's changes laid over it in order.
+function _offerCurTerms(o){
+  var t = {};
+  Object.keys(o||{}).forEach(function(k){ t[k]=o[k]; });
+  (o.counters||[]).forEach(function(c){
+    if (c.changes) Object.keys(c.changes).forEach(function(k){ t[k]=c.changes[k]; });
+    else Object.keys(_CTR_LEGACY).forEach(function(k){ if (c[k]) t[_CTR_LEGACY[k]]=c[k]; });
+  });
+  return t;
+}
 function _offerLatestTerms(o){
-  var base = { price:o.offerPrice||'', closingCosts:o.closingCosts||'', closingDate:o.closingDate||'', buyerAgentComm:o.buyerAgentComm||'' };
-  if (o.counters && o.counters.length){
-    var last = o.counters[o.counters.length-1];
-    if (last.price) base.price = last.price;
-    if (last.closingCosts) base.closingCosts = last.closingCosts;
-    if (last.closingDate) base.closingDate = last.closingDate;
-    if (last.buyerAgentComm) base.buyerAgentComm = last.buyerAgentComm;
-  }
-  return base;
+  var t=_offerCurTerms(o);
+  return { price:t.offerPrice||'', closingCosts:t.closingCosts||'', closingDate:t.closingDate||'', buyerAgentComm:t.buyerAgentComm||'' };
+}
+// One term, written for people: $ and commas on money, a % on commission, dates spelled out.
+function _ctrShow(f, v){
+  v = (v===undefined||v===null) ? '' : String(Array.isArray(v)?v.join(', '):v).trim();
+  if (!v) return '';
+  if ((f.type==='currency' || f.key==='closingCosts') && /^\$?\s*[\d,]+(\.\d+)?$/.test(v)){ var n=parseFloat(v.replace(/[^0-9.]/g,'')); return isFinite(n) ? '$'+Math.round(n).toLocaleString('en-US') : v; }
+  if (f.key==='buyerAgentComm' && v.indexOf('%')<0) return v+'%';
+  if (f.key==='inspectionDays' && /^\d+$/.test(v)) return v+' days';
+  if (f.type==='date' && /^\d{4}-\d{2}-\d{2}$/.test(v)){ var d=new Date(v+'T12:00:00'); if(!isNaN(d)) return d.toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'}); }
+  return v;
+}
+function _ctrClean(f){ return f.key==='offerPrice' ? 'Price' : String(f.label||f.key).replace(/\s*\((\$|%)\)\s*$/,''); }
+function _ctrLabel(key, listing){
+  var f=_offerFormFields(listing).concat(DEFAULT_OFFER_FIELDS).find(function(x){ return x && x.key===key; });
+  return f ? _ctrClean(f) : key;
 }
 
 function _counterHistoryHtml(o){
   if (!o.counters || !o.counters.length) return '';
+  var listing = (typeof _listings!=='undefined' && _listings || []).find(function(l){ return l.id===o._listingId; }) || null;
   var rows = o.counters.map(function(c){
     var who = (c.by==='buyer') ? 'Buyer' : 'Seller';
     var color = (c.by==='buyer') ? '#1D4ED8' : '#8A5A2B';
     var when = c.at ? new Date(c.at).toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}) : '';
     var bits = [];
-    if (c.price) bits.push('<strong>'+partnerEsc(String(c.price))+'</strong>');
-    if (c.closingCosts) bits.push(partnerEsc(String(c.closingCosts))+' credit');
-    if (c.closingDate) bits.push('close '+partnerEsc(String(c.closingDate)));
-    if (c.buyerAgentComm) bits.push(partnerEsc(String(c.buyerAgentComm))+'% BA');
+    if (c.changes) {
+      Object.keys(c.changes).forEach(function(k){
+        var f=_offerFormFields(listing).concat(DEFAULT_OFFER_FIELDS).find(function(x){ return x && x.key===k; }) || { key:k };
+        var v=_ctrShow(f, c.changes[k]) || 'none';
+        bits.push(k==='offerPrice' ? '<strong>'+partnerEsc(v)+'</strong>' : partnerEsc(_ctrLabel(k, listing))+' '+partnerEsc(v));
+      });
+    } else {
+      if (c.price) bits.push('<strong>'+partnerEsc(String(c.price))+'</strong>');
+      if (c.closingCosts) bits.push(partnerEsc(String(c.closingCosts))+' credit');
+      if (c.closingDate) bits.push('close '+partnerEsc(String(c.closingDate)));
+      if (c.buyerAgentComm) bits.push(partnerEsc(String(c.buyerAgentComm))+'% BA');
+    }
+    var sent = c.sentAt ? '<div style="font-size:11px;color:#3E8A71;margin-top:2px;">\u2709 Sent to '+partnerEsc(c.sentTo||'the buyer\u2019s agent')+(c.pageUrl?' \u00b7 <a href="'+partnerEsc(c.pageUrl)+'" target="_blank" rel="noopener" style="color:#3E8A71;">View page</a>':'')+'</div>' : '';
+    var pdf = c.pdfUrl ? ' \u00b7 <a href="'+partnerEsc(c.pdfUrl)+'" target="_blank" rel="noopener" style="color:#8A5A2B;">Counter PDF</a>' : '';
     return '<div style="padding:6px 0;border-bottom:0.5px solid var(--border);font-size:12px;">'
-      +'<span style="font-weight:700;color:'+color+';">'+who+' countered</span>'+(bits.length?' '+bits.join(' \u00b7 '):'')
+      +'<span style="font-weight:700;color:'+color+';">'+who+' countered</span>'+(bits.length?' '+bits.join(' \u00b7 '):'')+pdf
       +(c.note?'<div style="color:var(--text2);font-style:italic;margin-top:2px;">\u201c'+partnerEsc(c.note)+'\u201d</div>':'')
+      +sent
       +'<div style="color:var(--text3);font-size:10.5px;margin-top:1px;">'+when+'</div>'
       +'</div>';
   }).join('');
@@ -29992,71 +30028,166 @@ function _counterHistoryHtml(o){
     +rows+'</div>';
 }
 
+function _ctrInput(f, v){
+  var id='ctr-f-'+f.key, val=partnerEsc(String(v==null?'':v)), st='width:100%;box-sizing:border-box;font-size:13px;padding:6px 8px;';
+  if (f.type==='select' && Array.isArray(f.options)) {
+    var opts=f.options.slice(); if (v && opts.indexOf(String(v))<0) opts.unshift(String(v));
+    return '<select id="'+id+'" data-ck="'+f.key+'" style="'+st+'"><option value=""></option>'+opts.map(function(x){ return '<option'+(String(x)===String(v)?' selected':'')+'>'+partnerEsc(x)+'</option>'; }).join('')+'</select>';
+  }
+  if (f.type==='date') return '<input type="date" id="'+id+'" data-ck="'+f.key+'" value="'+val+'" style="'+st+'"/>';
+  return '<input type="text" id="'+id+'" data-ck="'+f.key+'" value="'+val+'" style="'+st+'"/>';
+}
+
 function openCounterModal(listingId, offerId){
   var o = (window._currentOffers||[]).find(function(x){ return x.id===offerId; });
   if (!o){ alert('Offer not found — reopen the offers list and try again.'); return; }
-  var t = _offerLatestTerms(o);
+  var listing = (_listings||[]).find(function(l){ return l.id===listingId; }) || null;
+  var cur = _offerCurTerms(o), fields = _ctrFields(listing);
+  window._ctr = { listingId:listingId, offerId:offerId, cur:cur, fields:fields };
+  var rows = fields.map(function(f){
+    return '<tr data-row="'+f.key+'" style="border-top:1px solid var(--border);">'
+      +'<td style="padding:7px 8px 7px 0;font-size:12.5px;color:var(--text2);vertical-align:middle;">'+partnerEsc(_ctrClean(f))+'</td>'
+      +'<td style="padding:7px 8px;font-size:12.5px;color:var(--text3);vertical-align:middle;">'+(partnerEsc(_ctrShow(f, cur[f.key]))||'\u2014')+'</td>'
+      +'<td style="padding:5px 0;vertical-align:middle;">'+_ctrInput(f, cur[f.key])+'</td></tr>';
+  }).join('');
+  var canSend = !!o.agentEmail;
   var ov = document.createElement('div');
   ov.id='counter-overlay';
   ov.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:99999;display:flex;align-items:center;justify-content:center;padding:18px;';
-  ov.innerHTML='<div style="background:var(--surface);border-radius:var(--r);max-width:420px;width:100%;max-height:90vh;overflow-y:auto;">'
-    +'<div style="display:flex;align-items:center;justify-content:space-between;padding:16px 18px 12px;border-bottom:1px solid var(--border);position:sticky;top:0;background:var(--surface);">'
-    +'<div style="font-size:15px;font-weight:700;">\u2194 Counter Offer</div>'
+  ov.innerHTML='<div style="background:var(--surface);border-radius:var(--r);max-width:560px;width:100%;max-height:92vh;overflow-y:auto;">'
+    +'<div style="display:flex;align-items:center;justify-content:space-between;padding:16px 18px 12px;border-bottom:1px solid var(--border);position:sticky;top:0;background:var(--surface);z-index:1;">'
+    +'<div><div style="font-size:15px;font-weight:700;">\u2194 Counter \u00b7 '+partnerEsc(o.agentName||'this offer')+'</div>'
+    +'<div style="font-size:12px;color:var(--text3);margin-top:2px;">Change only the terms that move. Everything else stays as offered.</div></div>'
     +'<button onclick="document.getElementById(\'counter-overlay\').remove()" style="background:none;border:none;font-size:20px;cursor:pointer;color:var(--text2);">\u2715</button>'
     +'</div>'
-    +'<div style="padding:16px 18px;display:flex;flex-direction:column;gap:10px;">'
-    +'<div style="font-size:12px;color:var(--text3);">'+partnerEsc(o.agentName||'This offer')+(o.offerPrice?' \u00b7 original '+partnerEsc(String(o.offerPrice)):'')+(o.counters&&o.counters.length?' \u00b7 '+o.counters.length+' prior counter'+(o.counters.length>1?'s':''):'')+'</div>'
-    +'<div><label class="flabel">Counter from</label><select id="ctr-by" style="width:100%;font-size:13px;"><option value="seller">Seller (you)</option><option value="buyer">Buyer\u2019s side</option></select></div>'
-    +'<div><label class="flabel">Counter Price</label><input type="text" id="ctr-price" value="'+partnerEsc(String(t.price))+'" placeholder="$000,000" style="width:100%;box-sizing:border-box;font-size:14px;"/></div>'
-    +'<div><label class="flabel">Closing Cost Assistance ($)</label><input type="text" id="ctr-cc" value="'+partnerEsc(String(t.closingCosts))+'" placeholder="0" style="width:100%;box-sizing:border-box;font-size:13px;"/></div>'
-    +'<div><label class="flabel">Requested Closing Date</label><input type="date" id="ctr-date" value="'+partnerEsc(String(t.closingDate))+'" style="width:100%;box-sizing:border-box;font-size:13px;"/></div>'
-    +'<div><label class="flabel">Buyer Agent Commission (%)</label><input type="text" id="ctr-bac" value="'+partnerEsc(String(t.buyerAgentComm))+'" placeholder="2.5" style="width:100%;box-sizing:border-box;font-size:13px;"/></div>'
-    +'<div><label class="flabel">Message / terms note</label><textarea id="ctr-note" rows="3" placeholder="e.g. Seller counters at $X, will credit $Y toward closing, close by [date]." style="width:100%;box-sizing:border-box;font-size:13px;"></textarea></div>'
-    +(o.agentEmail?'<label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;"><input type="checkbox" id="ctr-email" checked/> Open email to buyer\u2019s agent ('+partnerEsc(o.agentEmail)+')</label>':'')
-    +'<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:6px;">'
+    +'<div style="padding:12px 18px 16px;display:flex;flex-direction:column;gap:12px;">'
+    +'<div style="display:flex;align-items:center;gap:8px;font-size:13px;"><span style="color:var(--text2);">Counter from</span><select id="ctr-by" onchange="_ctrSync()" style="font-size:13px;width:auto;"><option value="seller">Seller (you)</option><option value="buyer">Buyer\u2019s side</option></select></div>'
+    +'<table style="width:100%;border-collapse:collapse;table-layout:fixed;">'
+    +'<colgroup><col style="width:34%"><col style="width:28%"><col></colgroup>'
+    +'<tr><td style="font-size:11px;color:var(--text3);padding-bottom:4px;">Term</td><td style="font-size:11px;color:var(--text3);padding:0 8px 4px;">Now</td><td style="font-size:11px;color:var(--text3);padding-bottom:4px;">Counter</td></tr>'
+    +rows+'</table>'
+    +'<div><label class="flabel">Note</label><textarea id="ctr-note" rows="2" placeholder="e.g. Seller needs a 30-day rent-back." style="width:100%;box-sizing:border-box;font-size:13px;"></textarea></div>'
+    +'<div id="ctr-sendbits" style="display:flex;flex-direction:column;gap:10px;">'
+    +'<div style="display:flex;gap:10px;flex-wrap:wrap;">'
+    +'<div style="flex:1;min-width:180px;"><label class="flabel">Respond by (optional)</label><input type="datetime-local" id="ctr-by-time" style="width:100%;box-sizing:border-box;font-size:13px;"/></div>'
+    +'<div style="flex:1;min-width:180px;"><label class="flabel">Counter PDF (optional)</label><input type="file" id="ctr-pdf" accept="application/pdf" style="width:100%;box-sizing:border-box;font-size:12px;"/></div>'
+    +'</div>'
+    +(canSend?'<label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;"><input type="checkbox" id="ctr-send" checked onchange="_ctrSync()"/> Send it to '+partnerEsc(o.agentName||'the buyer\u2019s agent')+' ('+partnerEsc(o.agentEmail)+')</label>'
+      :'<div style="font-size:12px;color:var(--text3);">No email on this offer, so it will be saved, and you can copy the counter link to send yourself.</div>')
+    +'</div>'
+    +'<div id="ctr-err" aria-live="polite" style="font-size:12.5px;color:#B42318;"></div>'
+    +'<div style="display:flex;gap:8px;justify-content:flex-end;">'
     +'<button class="btn btn-sm" onclick="document.getElementById(\'counter-overlay\').remove()">Cancel</button>'
-    +'<button class="btn btn-sm btn-g" onclick="submitCounter(\''+listingId+'\',\''+offerId+'\')">Save Counter</button>'
+    +'<button class="btn btn-sm btn-g" id="ctr-go" onclick="submitCounter(\''+listingId+'\',\''+offerId+'\')">Send counter</button>'
     +'</div></div></div>';
   document.body.appendChild(ov);
-  setTimeout(function(){ var el=document.getElementById('ctr-price'); if(el) el.focus(); },50);
+  ov.querySelectorAll('[data-ck]').forEach(function(el){ el.addEventListener('input', _ctrMark); el.addEventListener('change', _ctrMark); });
+  _ctrSync();
 }
 window.openCounterModal = openCounterModal;
+function _ctrChanged(el){ var k=el.dataset.ck, a=String(el.value||'').trim(), b=String((window._ctr.cur||{})[k]==null?'':window._ctr.cur[k]).trim(); return a!==b; }
+function _ctrMark(){
+  document.querySelectorAll('#counter-overlay [data-ck]').forEach(function(el){
+    var on=_ctrChanged(el); el.style.outline=on?'2px solid #3E8A71':''; el.style.fontWeight=on?'600':'';
+  });
+  var e=document.getElementById('ctr-err'); if (e) e.textContent='';
+}
+function _ctrSync(){
+  var by=(document.getElementById('ctr-by')||{}).value||'seller', sb=document.getElementById('ctr-sendbits'), go=document.getElementById('ctr-go'), s=document.getElementById('ctr-send');
+  if (sb) sb.style.display = by==='seller' ? 'flex' : 'none';
+  if (go) go.textContent = by==='buyer' ? 'Save their counter' : (s && s.checked ? 'Send counter' : 'Save counter');
+}
+window._ctrSync=_ctrSync;
 
 async function submitCounter(listingId, offerId){
   var o = (window._currentOffers||[]).find(function(x){ return x.id===offerId; });
   if (!o) return;
+  var listing = (_listings||[]).find(function(l){ return l.id===listingId; }) || {};
   var by = (document.getElementById('ctr-by')||{}).value || 'seller';
-  var price = ((document.getElementById('ctr-price')||{}).value||'').trim();
-  var cc    = ((document.getElementById('ctr-cc')||{}).value||'').trim();
-  var date  = ((document.getElementById('ctr-date')||{}).value||'').trim();
-  var bac   = ((document.getElementById('ctr-bac')||{}).value||'').trim();
-  var note  = ((document.getElementById('ctr-note')||{}).value||'').trim();
-  var emailEl = document.getElementById('ctr-email');
-  var doEmail = emailEl ? emailEl.checked : false;
-  if (!price && !cc && !date && !bac && !note){ alert('Enter at least one counter term or a note.'); return; }
-  var counter = { by:by, price:price, closingCosts:cc, closingDate:date, buyerAgentComm:bac, note:note, at:Date.now() };
-  var counters = (o.counters||[]).concat([counter]);
-  try{
+  var note = ((document.getElementById('ctr-note')||{}).value||'').trim();
+  var err = document.getElementById('ctr-err'), go=document.getElementById('ctr-go');
+  var changes = {}, rows = [];
+  document.querySelectorAll('#counter-overlay [data-ck]').forEach(function(el){
+    if (!_ctrChanged(el)) return;
+    var k=el.dataset.ck, f=(window._ctr.fields||[]).find(function(x){ return x.key===k; })||{key:k};
+    changes[k]=String(el.value||'').trim();
+    rows.push({ label:_ctrClean(f), theirs:_ctrShow(f, window._ctr.cur[k])||'\u2014', counter:_ctrShow(f, changes[k])||'None' });
+  });
+  if (!rows.length && !note){ if (err) err.textContent='Change at least one term or add a note.'; return; }
+  var seller = by==='seller', sendEl=document.getElementById('ctr-send'), send = seller && !!(sendEl ? sendEl.checked : false);
+  var respondBy = seller ? ((document.getElementById('ctr-by-time')||{}).value||'') : '';
+  var pdfIn = seller ? document.getElementById('ctr-pdf') : null, pdfFile = pdfIn && pdfIn.files && pdfIn.files[0];
+  if (go){ go.disabled=true; go.textContent='Saving\u2026'; }
+  var counter = { by:by, changes:changes, note:note, at:Date.now() };
+  Object.keys(_CTR_LEGACY).forEach(function(k){ var v=changes[_CTR_LEGACY[k]]; if (v) counter[k]=v; });
+  if (respondBy) counter.respondBy = new Date(respondBy).getTime();
+  try {
+    if (pdfFile) {
+      var path='offers/'+listingId+'/counter_'+Date.now()+'_'+pdfFile.name.replace(/[^a-zA-Z0-9.]/g,'_');
+      var up=await fb.uploadBytes(fb.storageRef(fb.storage, path), pdfFile);
+      counter.pdfUrl = await fb.getDownloadURL(up.ref);
+    }
+    // The page the other agent opens. Seller counters only; it shows just what changed.
+    if (seller) {
+      var p = userProfile || {}, agentId = (typeof _lpAgentId==='function' ? _lpAgentId() : '') || p.agentId || '';
+      var card = null; try { var cs=await fb.getDoc(fb.doc(fb.db,'card_config',agentId)); if (cs.exists()) card=cs.data(); } catch(e){}
+      var photo = ''; try { photo = _homePhotoOf(await _homeFind({ offerListingId:listingId, address:listing.address })); } catch(e){}
+      var pageId = agentId+'_counter_'+Date.now().toString(36)+Math.random().toString(36).slice(2,8);
+      var offerShown = _ctrShow({ key:'offerPrice', type:'currency' }, window._ctr.cur.offerPrice);
+      await fb.setDoc(fb.doc(fb.db,'landing_pages',pageId), {
+        template:'counter', agentId:agentId, createdAt:Date.now(), offerListingId:listingId,
+        address: listing.address||'', photo: photo||'', offerPrice: offerShown||'', buyerAgentName: o.agentName||'',
+        rows: rows, note: note, respondBy: counter.respondBy||0, pdfUrl: counter.pdfUrl||'',
+        agent: { name: ((p.firstName||'')+' '+(p.lastName||'')).trim() || (card&&card.name) || '', phone: p.phone || (card&&card.phone) || '',
+                 email: agentReplyTo() || p.email || (card&&card.email) || '', photo: p.photoUrl || (card&&card.photo) || '', brokerage: p.brokerage || (card&&card.brokerage) || '' }
+      });
+      counter.pageUrl = 'https://app.nesttrack.io/counter.html?id='+encodeURIComponent(pageId);
+    }
+    if (send) {
+      var me=(((p.firstName)||'')+' '+((p.lastName)||'')).trim()||'Your listing agent', addr=listing.address||'';
+      var subj='Counter offer'+(addr?' \u2014 '+addr:'');
+      var body='<p style="font-size:16px;font-weight:300;margin:0 0 10px;">Hi '+partnerEsc(String(o.agentName||'').split(' ')[0]||'there')+',</p>'
+        +'<p style="font-size:15px;line-height:1.6;margin:0 0 12px;">The seller has countered your offer'+(offerShown?' of '+partnerEsc(offerShown):'')+(addr?' on '+partnerEsc(addr):'')+'.'+(counter.pdfUrl?' The counter document is attached on the page.':'')+'</p>'
+        +'<p style="font-size:15px;line-height:1.6;margin:0 0 12px;">'+rows.map(function(r){ return partnerEsc(r.label)+': <b>'+partnerEsc(r.counter)+'</b>'; }).join('<br>')+'</p>'
+        +'<p style="margin:16px 0;"><a href="'+counter.pageUrl+'" style="background:#3E8A71;color:#fff;text-decoration:none;padding:11px 20px;border-radius:8px;font-weight:600;font-size:14px;">View the counter</a></p>'
+        +'<p style="font-size:13px;color:#777;margin:0;">Reply to this email to answer.</p>';
+      var res = await fetch(PROXY_URL, { method:'POST', headers:{'Content-Type':'application/json','X-Action':'email'},
+        body: JSON.stringify({ to:o.agentEmail, subject:subj, html: nsEmailWrap(me, subj, body, userProfile), from: agentFromField(), reply_to: agentReplyTo() }) });
+      if (!res.ok) throw new Error('The email didn\u2019t go out. Your counter was not saved, so nothing changed.');
+      counter.sentAt = Date.now(); counter.sentTo = o.agentName || o.agentEmail;
+    }
+    var counters = (o.counters||[]).concat([counter]);
     await fb.updateDoc(fb.doc(fb.db,'offer_listings',listingId,'offers',offerId), { status:'Countered', counters:counters, counterUpdatedAt:Date.now() });
     o.counters = counters; o.status = 'Countered';
-  }catch(e){ alert('Could not save counter: '+e.message); return; }
-  var ov=document.getElementById('counter-overlay'); if(ov) ov.remove();
-  if (typeof showDealToast==='function') showDealToast('\u2194 Counter saved \u00b7 offer marked Countered', null, null);
-  if (typeof viewOffers==='function') viewOffers(listingId);
-  if (doEmail && o.agentEmail){
-    var addr = ((_listings.find(function(l){ return l.id===listingId; })||{}).address)||'';
-    var subj = 'Counter Offer'+(addr?' \u2014 '+addr:'');
-    var lines = [];
-    if (price) lines.push('Price: '+price);
-    if (cc)    lines.push('Seller credit: '+cc);
-    if (date)  lines.push('Closing: '+date);
-    if (bac)   lines.push('Buyer agent commission: '+bac+'%');
-    var me = (((userProfile&&userProfile.firstName)||'')+' '+((userProfile&&userProfile.lastName)||'')).trim();
-    var body = 'Hi '+(o.agentName||'there')+',\n\nThe seller has countered'+(o.offerPrice?' your offer of '+o.offerPrice:'')+(addr?' on '+addr:'')+':\n\n'+lines.join('\n')+(note?'\n\n'+note:'')+'\n\nPlease let me know how your buyer would like to proceed.\n\nThanks,\n'+me;
-    window.location.href='mailto:'+o.agentEmail+'?subject='+encodeURIComponent(subj)+'&body='+encodeURIComponent(body);
+  } catch(e){
+    if (go){ go.disabled=false; _ctrSync(); }
+    if (err) err.textContent = (e && e.message) || 'Could not save the counter.';
+    return;
   }
+  var ov=document.getElementById('counter-overlay'); if(ov) ov.remove();
+  if (typeof viewOffers==='function') viewOffers(listingId);
+  if (counter.pageUrl) _ctrDone(o, counter); else if (typeof showDealToast==='function') showDealToast('\u2194 Counter saved \u00b7 offer marked Countered', null, null);
 }
 window.submitCounter = submitCounter;
+// After sending: the link, so it can also go by text.
+function _ctrDone(o, c){
+  var ov=document.createElement('div'); ov.id='ctr-done';
+  ov.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:99999;display:flex;align-items:center;justify-content:center;padding:18px;';
+  var ph=String(o.agentPhone||'').replace(/[^0-9+]/g,'');
+  var sms='sms:'+ph+'?&body='+encodeURIComponent('Here\u2019s our counter: '+c.pageUrl);
+  ov.innerHTML='<div style="background:var(--surface);border-radius:var(--r);max-width:400px;width:100%;padding:20px;text-align:center;">'
+    +'<div style="font-size:28px;color:#3E8A71;">\u2713</div>'
+    +'<div style="font-size:16px;font-weight:700;margin-top:4px;">'+(c.sentAt?'Counter sent to '+partnerEsc(c.sentTo):'Counter saved')+'</div>'
+    +'<div style="font-size:13px;color:var(--text2);margin-top:6px;line-height:1.5;">'+(c.sentAt?'They got an email with a link to the counter. Replies come to your email.':'Copy the link to send it yourself.')+'</div>'
+    +'<div style="display:flex;gap:8px;justify-content:center;margin-top:14px;flex-wrap:wrap;">'
+    +'<a class="btn btn-sm" style="text-decoration:none;" href="'+partnerEsc(c.pageUrl)+'" target="_blank" rel="noopener">View page</a>'
+    +'<button class="btn btn-sm" id="ctr-copy">Copy link</button>'
+    +(ph?'<a class="btn btn-sm" style="text-decoration:none;" href="'+partnerEsc(sms)+'">Text the link</a>':'')
+    +'<button class="btn btn-sm btn-g" onclick="document.getElementById(\'ctr-done\').remove()">Done</button>'
+    +'</div></div>';
+  document.body.appendChild(ov);
+  document.getElementById('ctr-copy').onclick=function(){ try { navigator.clipboard.writeText(c.pageUrl); this.textContent='Copied'; } catch(e){} };
+}
 
 // ── Accept offer → start the transaction (TC Slice 1: pour offer data into the deal) ──
 // Reads the accepted offer's structured fields and writes them onto the linked seller deal
