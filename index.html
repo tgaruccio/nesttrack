@@ -30072,8 +30072,9 @@ function openCounterModal(listingId, offerId){
     +'<div style="flex:1;min-width:180px;"><label class="flabel">Respond by (optional)</label><input type="datetime-local" id="ctr-by-time" style="width:100%;box-sizing:border-box;font-size:13px;"/></div>'
     +'<div style="flex:1;min-width:180px;"><label class="flabel">Counter PDF (optional)</label><input type="file" id="ctr-pdf" accept="application/pdf" style="width:100%;box-sizing:border-box;font-size:12px;"/></div>'
     +'</div>'
-    +(canSend?'<label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;"><input type="checkbox" id="ctr-send" checked onchange="_ctrSync()"/> Send it to '+partnerEsc(o.agentName||'the buyer\u2019s agent')+' ('+partnerEsc(o.agentEmail)+')</label>'
-      :'<div style="font-size:12px;color:var(--text3);">No email on this offer, so it will be saved, and you can copy the counter link to send yourself.</div>')
+    +(canSend?'<label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;"><input type="checkbox" id="ctr-send" checked onchange="_ctrSync()"/> Email it to '+partnerEsc(o.agentName||'the buyer\u2019s agent')+' ('+partnerEsc(o.agentEmail)+')</label>':'')
+    +(o.agentPhone?'<label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;"><input type="checkbox" id="ctr-text" onchange="_ctrSync()"/> Text it to '+partnerEsc(o.agentName||'the buyer\u2019s agent')+' ('+partnerEsc(o.agentPhone)+') from your phone</label>':'')
+    +(!canSend&&!o.agentPhone?'<div style="font-size:12px;color:var(--text3);">No email or phone on this offer. It will be saved, and you can copy the counter link to send yourself.</div>':'')
     +'</div>'
     +'<div id="ctr-err" aria-live="polite" style="font-size:12.5px;color:#B42318;"></div>'
     +'<div style="display:flex;gap:8px;justify-content:flex-end;">'
@@ -30095,11 +30096,12 @@ function _ctrMark(){
 function _ctrSync(){
   var by=(document.getElementById('ctr-by')||{}).value||'seller', sb=document.getElementById('ctr-sendbits'), go=document.getElementById('ctr-go'), s=document.getElementById('ctr-send');
   if (sb) sb.style.display = by==='seller' ? 'flex' : 'none';
-  if (go) go.textContent = by==='buyer' ? 'Save their counter' : (s && s.checked ? 'Send counter' : 'Save counter');
+  var tx=document.getElementById('ctr-text');
+  if (go) go.textContent = by==='buyer' ? 'Save their counter' : ((s && s.checked) || (tx && tx.checked) ? 'Send counter' : 'Save counter');
 }
 window._ctrSync=_ctrSync;
 
-async function submitCounter(listingId, offerId){
+async function submitCounter(listingId, offerId, confirmed){
   var o = (window._currentOffers||[]).find(function(x){ return x.id===offerId; });
   if (!o) return;
   var listing = (_listings||[]).find(function(l){ return l.id===listingId; }) || {};
@@ -30115,8 +30117,10 @@ async function submitCounter(listingId, offerId){
   });
   if (!rows.length && !note){ if (err) err.textContent='Change at least one term or add a note.'; return; }
   var seller = by==='seller', sendEl=document.getElementById('ctr-send'), send = seller && !!(sendEl ? sendEl.checked : false);
+  var txEl=document.getElementById('ctr-text'), wantText = seller && !!(txEl && txEl.checked);
   var respondBy = seller ? ((document.getElementById('ctr-by-time')||{}).value||'') : '';
   var pdfIn = seller ? document.getElementById('ctr-pdf') : null, pdfFile = pdfIn && pdfIn.files && pdfIn.files[0];
+  if (seller && (send || wantText) && !confirmed) { _ctrPreview(o, listing, rows, note, respondBy, pdfFile, send, wantText); return; }
   if (go){ go.disabled=true; go.textContent='Saving\u2026'; }
   var counter = { by:by, changes:changes, note:note, at:Date.now() };
   Object.keys(_CTR_LEGACY).forEach(function(k){ var v=changes[_CTR_LEGACY[k]]; if (v) counter[k]=v; });
@@ -30129,18 +30133,11 @@ async function submitCounter(listingId, offerId){
     }
     // The page the other agent opens. Seller counters only; it shows just what changed.
     if (seller) {
-      var p = userProfile || {}, agentId = (typeof _lpAgentId==='function' ? _lpAgentId() : '') || p.agentId || '';
-      var card = null; try { var cs=await fb.getDoc(fb.doc(fb.db,'card_config',agentId)); if (cs.exists()) card=cs.data(); } catch(e){}
-      var photo = ''; try { photo = _homePhotoOf(await _homeFind({ offerListingId:listingId, address:listing.address })); } catch(e){}
+      var p = userProfile || {};
+      var pd = await _ctrPageDoc(o, listing, rows, note, counter.respondBy||0, counter.pdfUrl||'');
+      var agentId = pd.agentId, offerShown = pd.doc.offerPrice;
       var pageId = agentId+'_counter_'+Date.now().toString(36)+Math.random().toString(36).slice(2,8);
-      var offerShown = _ctrShow({ key:'offerPrice', type:'currency' }, window._ctr.cur.offerPrice);
-      await fb.setDoc(fb.doc(fb.db,'landing_pages',pageId), {
-        template:'counter', agentId:agentId, createdAt:Date.now(), offerListingId:listingId,
-        address: listing.address||'', photo: photo||'', offerPrice: offerShown||'', buyerAgentName: o.agentName||'',
-        rows: rows, note: note, respondBy: counter.respondBy||0, pdfUrl: counter.pdfUrl||'',
-        agent: { name: ((p.firstName||'')+' '+(p.lastName||'')).trim() || (card&&card.name) || '', phone: p.phone || (card&&card.phone) || '',
-                 email: agentReplyTo() || p.email || (card&&card.email) || '', photo: p.photoUrl || (card&&card.photo) || '', brokerage: p.brokerage || (card&&card.brokerage) || '' }
-      });
+      await fb.setDoc(fb.doc(fb.db,'landing_pages',pageId), pd.doc);
       counter.pageUrl = 'https://app.nesttrack.io/counter.html?id='+encodeURIComponent(pageId);
     }
     if (send) {
@@ -30166,23 +30163,59 @@ async function submitCounter(listingId, offerId){
   }
   var ov=document.getElementById('counter-overlay'); if(ov) ov.remove();
   if (typeof viewOffers==='function') viewOffers(listingId);
-  if (counter.pageUrl) _ctrDone(o, counter); else if (typeof showDealToast==='function') showDealToast('\u2194 Counter saved \u00b7 offer marked Countered', null, null);
+  if (counter.pageUrl) _ctrDone(o, counter, wantText); else if (typeof showDealToast==='function') showDealToast('\u2194 Counter saved \u00b7 offer marked Countered', null, null);
 }
 window.submitCounter = submitCounter;
+async function _ctrPageDoc(o, listing, rows, note, respondByMs, pdfUrl){
+  var p = userProfile || {}, agentId = (typeof _lpAgentId==='function' ? _lpAgentId() : '') || p.agentId || '';
+  var card = null; try { var cs=await fb.getDoc(fb.doc(fb.db,'card_config',agentId)); if (cs.exists()) card=cs.data(); } catch(e){}
+  var photo = ''; try { photo = _homePhotoOf(await _homeFind({ offerListingId:listing.id, address:listing.address })); } catch(e){}
+  return { agentId:agentId, doc:{
+    template:'counter', agentId:agentId, createdAt:Date.now(), offerListingId:listing.id||'',
+    address: listing.address||'', photo: photo||'', offerPrice: _ctrShow({ key:'offerPrice', type:'currency' }, window._ctr.cur.offerPrice)||'', buyerAgentName: o.agentName||'',
+    rows: rows, note: note, respondBy: respondByMs||0, pdfUrl: pdfUrl||'',
+    agent: { name: ((p.firstName||'')+' '+(p.lastName||'')).trim() || (card&&card.name) || '', phone: p.phone || (card&&card.phone) || '',
+             email: agentReplyTo() || p.email || (card&&card.email) || '', photo: p.photoUrl || (card&&card.photo) || '', brokerage: p.brokerage || (card&&card.brokerage) || '' }
+  }};
+}
+// Preview: the exact page they'll open, in a phone frame, plus how it's going out. Nothing is saved yet.
+async function _ctrPreview(o, listing, rows, note, respondBy, pdfFile, send, wantText){
+  var co=document.getElementById('counter-overlay'); if (co) co.style.display='none';
+  var pd = await _ctrPageDoc(o, listing, rows, note, respondBy ? new Date(respondBy).getTime() : 0, pdfFile ? URL.createObjectURL(pdfFile) : '');
+  try { localStorage.setItem('ctr_preview', JSON.stringify(pd.doc)); } catch(e){}
+  var first=String(o.agentName||'them').split(' ')[0];
+  var how=[]; if (send) how.push('an email to '+partnerEsc(o.agentEmail)); if (wantText) how.push('a text from your phone to '+partnerEsc(o.agentPhone));
+  var ov=document.createElement('div'); ov.id='ctr-prev';
+  ov.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,0.55);z-index:99999;display:flex;align-items:center;justify-content:center;padding:14px;';
+  ov.innerHTML='<div style="background:var(--surface);border-radius:var(--r);max-width:460px;width:100%;max-height:94vh;display:flex;flex-direction:column;overflow:hidden;">'
+    +'<div style="padding:14px 18px 10px;border-bottom:1px solid var(--border);">'
+    +'<div style="font-size:15px;font-weight:700;">Preview · what '+partnerEsc(first)+' will see</div>'
+    +'<div style="font-size:12.5px;color:var(--text2);margin-top:3px;">Goes out as '+how.join(' and ')+'. Nothing has been sent yet.</div></div>'
+    +'<div style="flex:1;min-height:0;background:var(--surface2);display:flex;justify-content:center;padding:12px;overflow:auto;">'
+    +'<iframe src="/counter.html?preview=1" title="Counter preview" style="width:360px;max-width:100%;height:640px;border:6px solid #1f2937;border-radius:24px;background:#fff;flex:none;"></iframe></div>'
+    +'<div style="display:flex;gap:8px;justify-content:flex-end;padding:12px 18px;border-top:1px solid var(--border);">'
+    +'<button class="btn btn-sm" id="ctr-prev-back">Back to edit</button>'
+    +'<button class="btn btn-sm btn-g" id="ctr-prev-go">Send counter</button></div></div>';
+  document.body.appendChild(ov);
+  document.getElementById('ctr-prev-back').onclick=function(){ ov.remove(); if (co) co.style.display='flex'; };
+  document.getElementById('ctr-prev-go').onclick=function(){ ov.remove(); if (co) co.style.display='flex'; submitCounter(listing.id, o.id, true); };
+}
 // After sending: the link, so it can also go by text.
-function _ctrDone(o, c){
+function _ctrDone(o, c, wantText){
   var ov=document.createElement('div'); ov.id='ctr-done';
   ov.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:99999;display:flex;align-items:center;justify-content:center;padding:18px;';
   var ph=String(o.agentPhone||'').replace(/[^0-9+]/g,'');
-  var sms='sms:'+ph+'?&body='+encodeURIComponent('Here\u2019s our counter: '+c.pageUrl);
+  var lst=(_listings||[]).find(function(l){ return l.id===o._listingId; })||{}, street=String(lst.address||'').split(',')[0];
+  var sms='sms:'+ph+'?&body='+encodeURIComponent('Hi '+(String(o.agentName||'').split(' ')[0]||'there')+', here\u2019s the seller\u2019s counter'+(street?' on '+street:'')+': '+c.pageUrl);
   ov.innerHTML='<div style="background:var(--surface);border-radius:var(--r);max-width:400px;width:100%;padding:20px;text-align:center;">'
     +'<div style="font-size:28px;color:#3E8A71;">\u2713</div>'
-    +'<div style="font-size:16px;font-weight:700;margin-top:4px;">'+(c.sentAt?'Counter sent to '+partnerEsc(c.sentTo):'Counter saved')+'</div>'
-    +'<div style="font-size:13px;color:var(--text2);margin-top:6px;line-height:1.5;">'+(c.sentAt?'They got an email with a link to the counter. Replies come to your email.':'Copy the link to send it yourself.')+'</div>'
+    +'<div style="font-size:16px;font-weight:700;margin-top:4px;">'+(c.sentAt?'Counter emailed to '+partnerEsc(c.sentTo):'Counter saved')+'</div>'
+    +'<div style="font-size:13px;color:var(--text2);margin-top:6px;line-height:1.5;">'+(c.sentAt?'They got an email with a link to the counter. Replies come to your email.':'')+(wantText&&ph?' Tap below to text them the link from your phone; the message is written for you.':(c.sentAt?'':'Copy the link to send it yourself.'))+'</div>'
+    +(wantText&&ph?'<a href="'+partnerEsc(sms)+'" style="display:block;margin-top:14px;background:#3E8A71;color:#fff;text-decoration:none;border-radius:10px;padding:12px;font-weight:600;font-size:15px;">Text it to '+partnerEsc(String(o.agentName||'them').split(' ')[0])+'</a>':'')
     +'<div style="display:flex;gap:8px;justify-content:center;margin-top:14px;flex-wrap:wrap;">'
     +'<a class="btn btn-sm" style="text-decoration:none;" href="'+partnerEsc(c.pageUrl)+'" target="_blank" rel="noopener">View page</a>'
     +'<button class="btn btn-sm" id="ctr-copy">Copy link</button>'
-    +(ph?'<a class="btn btn-sm" style="text-decoration:none;" href="'+partnerEsc(sms)+'">Text the link</a>':'')
+    +(ph&&!wantText?'<a class="btn btn-sm" style="text-decoration:none;" href="'+partnerEsc(sms)+'">Text the link</a>':'')
     +'<button class="btn btn-sm btn-g" onclick="document.getElementById(\'ctr-done\').remove()">Done</button>'
     +'</div></div>';
   document.body.appendChild(ov);
