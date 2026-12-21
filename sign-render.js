@@ -88,6 +88,11 @@
           var by = Y + fs * 0.95 + l * lh;
           if (l > 0 && by > Y + H + fs * 0.5) break;
           var p = rotMap(R, mw, mh, X + 1, by);
+          // White behind the words only (like Dotloop), from the bottom of the letters to their top,
+          // so it hides form text under them; the rest of the line and the page stay showing.
+          var tw = font.widthOfTextAtSize(lines[l], fs);
+          var q = rotMap(R, mw, mh, X - 1, by + fs * 0.24);
+          page.drawRectangle({ x: q.x, y: q.y, width: tw + 5, height: fs * 1.26, color: P.rgb(1, 1, 1), rotate: P.degrees(q.rot) });
           page.drawText(lines[l], { x: p.x, y: p.y, size: fs, font: font, color: black, rotate: P.degrees(p.rot) });
         }
       } else if (it.kind === 'strike') {
