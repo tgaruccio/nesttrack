@@ -49698,6 +49698,7 @@ function _socStill(m, atSec){
         v.onloadeddata=function(){ try { v.currentTime=atSec!=null ? Math.min(Math.max(0, atSec)+0.01, Math.max(0,(v.duration||1)-0.05)) : Math.min(1, (v.duration||2)/2); } catch(e){ fin(null); } };
         v.onseeked=function(){ draw(v, v.videoWidth, v.videoHeight); };
         v.onerror=function(){ fin(null); };
+        if(/^https?:/.test(src)) v.crossOrigin='anonymous';   // a video already uploaded: read it without tainting the canvas
         v.src=src;
       } else {
         var im=new Image(); im.onload=function(){ draw(im, im.naturalWidth, im.naturalHeight); }; im.onerror=function(){ fin(null); }; im.src=src;
@@ -49783,6 +49784,12 @@ async function socSubmit(draft){
     }
     // The still is a nicety: if it cannot be made or sent, the post goes out without one.
     if(stillBlob){ try { c.thumbKey=(await _socialUpload(stillBlob, 'image/jpeg', 'still.jpg', function(){})).key; } catch(e){} }
+    // A video that came in already uploaded (Claude, the Planner, Nest Studio) has no file here to take a still
+    // from, so the website showed a text tile for it. Take the still from the uploaded video instead.
+    var v0=c.media[0];
+    if(!c.thumbKey && v0 && v0.kind==='video' && v0.url){
+      try { var sb=await _socStill({ kind:'video', preview:v0.url }); if(sb) c.thumbKey=(await _socialUpload(sb, 'image/jpeg', 'still.jpg', function(){})).key; } catch(e){}
+    }
     var webThumbs=[];
     for(var wj=0;wj<c.media.length;wj++){ webThumbs[wj]=''; if(webTh[wj]){ try { webThumbs[wj]=(await _socialUpload(webTh[wj], 'image/jpeg', 'thumb.jpg', function(){})).key; } catch(e){} } }
     _socSay(draft?'Saving…':(c.mode==='now'?'Posting…':'Scheduling…'));
