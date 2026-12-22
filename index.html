@@ -9730,7 +9730,7 @@ function _wfClosingStep(){
         // Re-check nothing popped up during the scroll delay.
         if(_wfAnyModalOpen()){ setTimeout(wait, 300); return; }
         coachTour([
-          { target:selId, title:'Now you\u2019re under contract', body:'As the deal moves, your <b>AI Transaction Coordinator</b> tracks every task \u2014 it can even generate documents and send them straight to your e-signature platform, and it ties right into your to-do list and reminders.<br><br>When you\u2019re ready, open this dropdown and pick <b>Closing</b> (the last stage) to see how a deal wraps up. (Skip the email prompt with \u201cSave Only\u201d.)', placement:'auto', advanceOn:'event:nt-deal-closed', noDim:true, hint:'Open the dropdown \u2192 pick Closing' }
+          { target:function(){ return document.querySelector('#dt-deal #coach-stagefull-' + dealId) || document.querySelector('#coach-stage-' + dealId); }, title:'Now you\u2019re under contract', body:'As the deal moves, your <b>AI Transaction Coordinator</b> tracks every task \u2014 it can even generate documents and send them straight to your e-signature platform, and it ties right into your to-do list and reminders.<br><br>When you\u2019re ready, open this dropdown and pick <b>Closing</b> (the last stage) to see how a deal wraps up. (Skip the email prompt with \u201cSave Only\u201d.)', placement:'auto', advanceOn:'event:nt-deal-closed', noDim:true, hint:'Open the dropdown \u2192 pick Closing' }
         ], { onDone:function(){ if(typeof showToast==='function') showToast('Deal closed \u2014 now let\u2019s keep them for life.'); _wfNestTrackerFinale(); } });
       }, 500);
     } else if(++tries < 80){ setTimeout(wait, 200); }
@@ -9805,10 +9805,15 @@ function _wfWaitThenOfferStep(){
   var tries = 0;
   // The deal opens in its pop-up (Dec 18 cards); point at the Accepted button in the pop-up when it's
   // open, so the agent sees the whole deal, and at the card's button otherwise.
-  var sel = '#coach-offer-accepted';
+  // The pop-up opens a moment after the card appears, so the target is looked up again on every
+  // repaint, and the step moves on when the offer is marked accepted from either button.
+  var pick = function(){
+    var a = document.querySelector('#dt-deal #coach-offer-accepted-full');
+    if (a && a.getBoundingClientRect().width > 0) return a;
+    return document.getElementById('dt-deal') ? null : document.getElementById('coach-offer-accepted');
+  };
   (function wait(){
-    sel = document.querySelector('#dt-deal #coach-offer-accepted-full') ? '#coach-offer-accepted-full' : '#coach-offer-accepted';
-    var btn = document.querySelector(sel);
+    var btn = pick();
     var visible = btn && btn.getBoundingClientRect && btn.getBoundingClientRect().width > 0;
     if(visible){
       if(typeof coachTour!=='function') return;
@@ -9816,7 +9821,7 @@ function _wfWaitThenOfferStep(){
       try { btn.scrollIntoView({behavior:'smooth', block:'center'}); } catch(e){}
       setTimeout(function(){
         coachTour([
-          { target:sel, title:'The offer got accepted!', body:'Tap <b>Accepted</b> to kick off the transaction.<br><br>From here, the stage dropdowns drive your client\u2019s buyer trail and timeline \u2014 and they get their own live version to follow along. You can see exactly what they see anytime with <b>Preview as Client</b>.', placement:'auto', advanceOn:'click:'+sel, noDim:true }
+          { target:pick, title:'The offer got accepted!', body:'Tap <b>Accepted</b> to kick off the transaction.<br><br>From here, the stage dropdowns drive your client\u2019s buyer trail and timeline \u2014 and they get their own live version to follow along. You can see exactly what they see anytime with <b>Preview as Client</b>.', placement:'auto', advanceOn:'event:nt-offer-accepted', noDim:true }
         ], { onDone: _wfContractModalSteps });
       }, 400);
     } else if(++tries < 50){ setTimeout(wait, 150); }
@@ -42534,6 +42539,7 @@ function markOfferAccepted(dealId){
   // switches to the Contract tab (so the deal visibly MOVES rather than vanishing) and
   // opens the contract-dates modal, which fills the timeline and sends the client the UC email.
   fb.updateDoc(_dealDoc(dealId),{offerStatus:'accepted'}).catch(function(){});
+  try { window.dispatchEvent(new CustomEvent('nt-offer-accepted', {detail:{dealId:dealId}})); } catch(e){}
   if (typeof showDealToast==='function') showDealToast('\u2705 Offer accepted \u2014 moving to Under Contract', null, null);
   if (typeof setDealStep==='function') { setDealStep(dealId, ucStep); }
   else { filterDeals(_activeFilter); }
