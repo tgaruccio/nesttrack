@@ -22761,6 +22761,17 @@ async function sendPreApprovalEmail() {
 window.sendPreApprovalEmail = sendPreApprovalEmail;
 
 var _todoDismissedAppt = [];
+// Checked-off items stay under Completed for 3 days, then clear out on their own.
+var TODO_DONE_DAYS = 3;
+function _todoPurgeDone(){
+  var cutoff = Date.now() - TODO_DONE_DAYS*86400000;
+  var oldest = _todos.filter(function(x){ return x.done && x.doneAt && x.doneAt < cutoff; });
+  oldest.forEach(function(x){
+    if ((String(x.id).indexOf('appt-') === 0 || String(x.id).indexOf('cal-') === 0) && (_todoDismissedAppt || []).indexOf(x.id) === -1) _todoDismissedAppt.push(x.id);
+  });
+  if (oldest.length) _todos = _todos.filter(function(y){ return oldest.indexOf(y) === -1; });
+  return oldest.length;
+}
 async function todoLoad() {
   if (!currentUser) return;
   try {
@@ -22768,6 +22779,7 @@ async function todoLoad() {
     _todos = snap.exists() ? (snap.data().items || []) : [];
     _todoDismissedAppt = snap.exists() ? (snap.data().dismissedAppt || []) : [];
     _todoMarkBase();
+    if (_todoPurgeDone()) { try { await todoSave(); } catch(e){} }
     todoRender();
     todoScheduleReminderCheck();
     // Refresh dashboard todo count if visible
@@ -23057,15 +23069,7 @@ async function todoToggle(id) {
   t.done = !t.done;
   if (t.done) t.doneAt = Date.now();
   if (t.done && t.planId && typeof plnFilmedFromTodo === 'function') plnFilmedFromTodo(t);
-  // Checked-off items stay under Completed for 30 days, then clear out on their own.
-  var cutoff = Date.now() - 30*86400000;
-  var oldest = _todos.filter(function(x){ return x.done && x.doneAt && x.doneAt < cutoff; });
-  if (oldest.length) {
-    oldest.forEach(function(x){
-      if ((String(x.id).indexOf('appt-') === 0 || String(x.id).indexOf('cal-') === 0) && (_todoDismissedAppt || []).indexOf(x.id) === -1) _todoDismissedAppt.push(x.id);
-      _todos = _todos.filter(function(y){ return y.id !== x.id; });
-    });
-  }
+  _todoPurgeDone();
   _todos.sort(function(a,b){ return a.done === b.done ? 0 : a.done ? 1 : -1; });
   await todoSave();
   todoRender();
