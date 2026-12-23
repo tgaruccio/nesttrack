@@ -33343,6 +33343,11 @@ async function renderDealTracker() {
     try { await loadDeals(); } catch(e) { console.log('loadDeals err:',e.message); _dealsLoaded = true; }
     if (myVersion !== _dealRenderVersion) return;
   }
+  // New layout: offer counts on seller cards need the listings, loaded once.
+  if (typeof _nlOn==='function' && _nlOn() && !window._dtListingsAsked) {
+    window._dtListingsAsked = true;
+    loadListings().then(function(){ window._listings=_listings; if (typeof filterDeals==='function') filterDeals(_activeFilter); }).catch(function(){});
+  }
   if (typeof _canSeeTeamDeals==='function' && _canSeeTeamDeals() && !_teamDealsLoaded) {
     try { await loadTeamDeals(); } catch(e) { console.log('loadTeamDeals err:',e.message); }
     if (myVersion !== _dealRenderVersion) return;
@@ -38501,6 +38506,13 @@ function _dtCardHtml(deal){
     extra+='<div class="dt-cban" onclick="event.stopPropagation()">Should be at '+partnerEsc(nm)+'? <button onclick="setDealStep(\''+id+'\','+n.step+')">Move</button><button onclick="dealNudgeSkip(\''+id+'\','+n.step+')" style="color:var(--text3);">Not yet</button></div>'; } } catch(e){}
   if (deal.dealType!=='seller' && has && st==='Pipeline' && deal.offerStatus!=='accepted')
     extra+='<div class="dt-cban" onclick="event.stopPropagation()">Offer out <button id="coach-offer-accepted" onclick="markOfferAccepted(\''+id+'\')">Accepted</button><button onclick="markOfferRejected(\''+id+'\')" style="color:#B4553F;">Rejected</button></div>';
+  // New layout: a seller deal's card shows its offer count, like Offer Manager's cards.
+  if (deal.dealType==='seller' && typeof _nlOn==='function' && _nlOn()) {
+    var _ol=_dtListingFor(deal);
+    if (_ol && !_ol.closedAt) { var _oc=_ol.offerCount||0;
+      tag+=_oc>0 ? '<span class="adx-tag" style="left:auto;right:8px;background:#B4553F;color:#fff;">'+_oc+' offer'+(_oc!==1?'s':'')+'</span>'
+                 : '<span class="adx-tag" style="left:auto;right:8px;color:var(--text3);">No offers yet</span>'; }
+  }
   return '<div class="adx-card dt-card side-'+side+'" id="dt-card-'+id+'" onclick="dtOpen(\''+id+'\')"><div class="adx-pic">'+(typeof _nsPic==='function' ? _nsPic(deal) : '')+tag+'</div>'
     + '<div class="adx-body"><div class="adx-nm">'+(has ? partnerEsc(ap.street) : (deal.dealType==='seller' ? 'Preparing to list' : 'House hunting'))+'</div>'
     + (ap.rest ? '<div class="adx-city">'+partnerEsc(ap.rest)+'</div>' : '')
@@ -38508,6 +38520,13 @@ function _dtCardHtml(deal){
     + '<div class="adx-line">'+line+'</div>'+extra
     + '<label class="dt-stg" onclick="event.stopPropagation()"><span>Stage</span><select id="coach-stage-'+id+'" data-coach-stage="1" onchange="setDealStep(\''+id+'\',parseInt(this.value))">'+si.opts+'</select></label>'
     + '</div><div class="dt-cfoot" onclick="event.stopPropagation()">'+_dtFootBtns(deal)+'</div></div>';
+}
+// The deal's Offer Manager listing from what's loaded: its saved link, else the same address.
+function _dtListingFor(deal){
+  var L=window._listings||(typeof _listings!=='undefined'?_listings:[])||[];
+  var l=deal.offerListingId ? L.find(function(x){ return x.id===deal.offerListingId; }) : null;
+  if (!l && typeof _addrKey==='function') { var k=_addrKey(deal.address||''); if (k) l=L.find(function(x){ return _addrKey(x.address||'')===k; }) || null; }
+  return l;
 }
 // Card footer: Docs for every deal; a seller deal also gets Offers and Report (straight to that
 // listing in Offer Manager / Seller Reports), or Set up listing when it has no listing yet.
