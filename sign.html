@@ -323,8 +323,25 @@ input[type=date].fi{min-width:120px}
       await page.render({canvasContext:cv.getContext('2d'), viewport:vp}).promise;
       overlay(ov, n, scale);
     }
+    // Checkboxes on forms like a disclosure are tiny and close together, so a finger often lands just
+    // beside one, and the phone guesses which it meant. Taps go to the nearest of your checkboxes
+    // instead: the space between two boxes is split down the middle, and a tap far from any does nothing.
+    var lastDown=null;
+    cont.addEventListener('pointerdown', function(e){ lastDown={ x:e.clientX, y:e.clientY, t:Date.now() }; }, true);
+    function nearestCheck(x, y, target){
+      var pg=target && target.closest ? target.closest('.pg') : null;
+      var list=(pg||cont).querySelectorAll('[data-c]'), best=null, bd=1e9, R=22;
+      for (var k=0;k<list.length;k++){ var r=list[k].getBoundingClientRect();
+        var dx=x<r.left?r.left-x:(x>r.right?x-r.right:0), dy=y<r.top?r.top-y:(y>r.bottom?y-r.bottom:0), d=Math.sqrt(dx*dx+dy*dy);
+        if (d===0) { var cx=r.left+r.width/2, cy=r.top+r.height/2; d=-1/(1+Math.abs(x-cx)+Math.abs(y-cy)); }   // inside: the one whose middle is closest
+        if (d<bd) { bd=d; best=list[k]; } }
+      return bd<=R ? best : null;
+    }
     cont.onclick=function(e){
-      var c=e.target.closest('[data-c]');
+      var typing=e.target.closest('input,textarea,select,button,a,label,[data-f]');   // typing, buttons, and signature/initial spots keep their own taps
+      var pt=(lastDown && Date.now()-lastDown.t<1500) ? lastDown : { x:e.clientX, y:e.clientY };
+      var c=typing ? null : nearestCheck(pt.x, pt.y, e.target);
+      if (!c && !typing) c=e.target.closest('[data-c]');
       if (c) {
         var ci=item(c.dataset.c); if(!ci) return;
         if (ci.kind==='radio') { var was=vals[ci.id]===true; myItems().forEach(function(x){ if(x.kind==='radio' && x.group===ci.group) delete vals[x.id]; }); if(!was) vals[ci.id]=true; }
