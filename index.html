@@ -40314,6 +40314,9 @@ function _sgeChrome(){
       + '#sge-people .sp-tag{margin-left:auto;font:600 10.5px DM Sans,sans-serif;color:#fff;border-radius:999px;padding:2px 7px;flex:none}'
       + '#sge-people select{width:100%;margin-top:6px;font-size:13px;padding:7px;border:1px dashed var(--border2);border-radius:10px;background:var(--surface);color:var(--text2)}'
       + '#sge-sheet select{width:auto!important;max-width:100%}'
+      // Phones and tablets cap every element at the screen width; zoomed pages have to be allowed past it,
+      // or a zoomed page is squeezed to the screen's width while its height grows (tall, skinny words).
+      + '#sge-pages,#sge-pages .sge-pg,#sge-pages .sge-pl,#sge-pages .sge-pg canvas{max-width:none!important}'
       + '@media(min-width:821px){#sge-people{display:block} #sge-chips{display:none!important}}';
     document.head.appendChild(st); }
   var ov=document.getElementById('sg-ed'), d=SGE.doc;
@@ -40326,6 +40329,7 @@ function _sgeChrome(){
     + '<button class="btn btn-sm" onclick="sgClose()">Close</button>'
     + '<button class="btn btn-sm" id="sge-who" onclick="sgeWho()" title="Names and emails of the people signing, and who isn\u2019t signing this one" style="display:none;">Who\u2019s signing</button>'
     + '<button class="btn btn-sm" id="sge-save" onclick="sgeSave()">Save</button>'
+    + '<button class="btn btn-sm" onclick="sgeDownload()">Download</button>'
     + '<button class="btn btn-sm btn-g" onclick="sgeSend()">'+(d.status==='draft'?'Send for signatures \u2192':'Send \u2192')+'</button></div>'
     + '<div style="background:var(--surface2);border-bottom:1px solid var(--border);">'
     + '<div class="sge-row" id="sge-chips" style="padding-top:8px;"></div>'
@@ -40699,7 +40703,21 @@ function sgeZoom(dir, to){
   z=Math.max(0.5, Math.min(3, z)); if (Math.abs(z-(SGE.zoom||1))<0.01) return;
   var sc=document.getElementById('sge-scroll'), fy=sc ? (sc.scrollTop+sc.clientHeight/2)/Math.max(1, sc.scrollHeight) : 0, fx=sc ? (sc.scrollLeft+sc.clientWidth/2)/Math.max(1, sc.scrollWidth) : 0;
   SGE.zoom=z; _sgeToolbar();
-  _sgeRenderPages().then(function(){ if (sc) { sc.scrollTop=fy*sc.scrollHeight-sc.clientHeight/2; sc.scrollLeft=fx*sc.scrollWidth-sc.clientWidth/2; } });
+  _sgeApplyZoom();
+  if (sc) { sc.scrollTop=fy*sc.scrollHeight-sc.clientHeight/2; sc.scrollLeft=fx*sc.scrollWidth-sc.clientWidth/2; }
+}
+// Zoom just makes the pages already drawn bigger or smaller. Nothing is drawn again, so a phone
+// never runs out of memory (redrawing every page at a big zoom is what crashed it). Boxes are
+// placed in fractions of the page, so they scale with it; only their labels are written again.
+function _sgeApplyZoom(){
+  if (!SGE || !SGE.base) return;
+  var w=Math.round(SGE.base*(SGE.zoom||1));
+  document.querySelectorAll('#sge-pages .sge-pg').forEach(function(pg){
+    var n=+pg.dataset.p, dm=SGE.dims[n]; if (!dm) return;
+    dm.s=w/dm.w; pg.style.width=w+'px'; pg.style.height=(dm.h*dm.s)+'px';
+  });
+  document.querySelectorAll('#sge-pages .sge-pl').forEach(function(lb){ lb.style.width=w+'px'; });
+  _sgeDrawAll();
 }
 window.sgeZoom = sgeZoom;
 function _sgePinch(){
@@ -40722,7 +40740,9 @@ function _sgePinch(){
 async function _sgeRenderPages(){
   var cont=document.getElementById('sge-pages'); if (!cont) return;
   cont.innerHTML='';
-  var avail=Math.round(Math.min((document.getElementById('sge-scroll').clientWidth||800)-24, 900)*(SGE.zoom||1)), dpr=Math.min(window.devicePixelRatio||1, 2);
+  // Pages are drawn once at the normal size; zoom resizes them after (_sgeApplyZoom).
+  var avail=Math.round(Math.min((document.getElementById('sge-scroll').clientWidth||800)-24, 900)), dpr=Math.min(window.devicePixelRatio||1, 2);
+  SGE.base=avail;
   if (avail*dpr > 4000) dpr=Math.max(1, 4000/avail);   // very big zoom: keep the canvas a size phones can draw
   _sgePinch();
   var tok=SGE.rtok=(SGE.rtok||0)+1, me=SGE;
@@ -40733,7 +40753,7 @@ async function _sgeRenderPages(){
     SGE.dims[n]={ w:v1.width, h:v1.height, s:scale };
     // Forms opened together: a label where each form starts.
     var part=(SGE.doc.parts||[]).length>1 ? SGE.doc.parts.find(function(p){ return p.from===n; }) : null;
-    if (part) { var lb=document.createElement('div'); lb.style.cssText='width:'+avail+'px;font:700 12px DM Sans,sans-serif;color:#374151;display:flex;align-items:center;gap:8px;margin-bottom:-6px;';
+    if (part) { var lb=document.createElement('div'); lb.className='sge-pl'; lb.style.cssText='width:'+avail+'px;font:700 12px DM Sans,sans-serif;color:#374151;display:flex;align-items:center;gap:8px;margin-bottom:-6px;';
       lb.innerHTML='<span style="background:#111827;color:#fff;border-radius:6px;padding:3px 9px;">\ud83d\udcc4 '+partnerEsc(part.name)+'</span><span style="color:var(--text3);font-weight:500;">page'+(part.to>part.from?'s '+part.from+'\u2013'+part.to:' '+part.from)+'</span>';
       cont.appendChild(lb); }
     var pg=document.createElement('div'); pg.className='sge-pg'; pg.dataset.p=n;
@@ -40745,6 +40765,7 @@ async function _sgeRenderPages(){
     _sgeDraw(n);
   }
   _sgeWire();
+  if ((SGE.zoom||1)!==1 && SGE===me && SGE.rtok===tok) _sgeApplyZoom();
 }
 function _sgeSigImg(i){ var s=(SGE.doc.signers||[]).find(function(x){ return x.id===i.signedBy; })||{}; return i.kind==='sig'?s.sigImg:s.initImg; }
 function _sgeDraw(n){
@@ -40787,7 +40808,7 @@ function _sgeDraw(n){
     } else if (i.signedAt) {
       var inner = i.kind==='date' ? '<span style="font:'+((i.fs||10)*sc)+'px Helvetica,Arial,sans-serif;color:#000;">'+partnerEsc(i.text||'')+'</span>' : (_sgeSigImg(i) ? '<img src="'+partnerEsc(_sgeSigImg(i))+'" style="max-width:100%;max-height:100%;object-fit:contain;" alt="">' : '');
       html+='<div class="'+cls+'" data-id="'+i.id+'" title="Signed '+_sgDate(i.signedAt)+'" style="position:absolute;'+pos+ring+'display:flex;align-items:center;justify-content:'+(i.kind==='date'?'flex-start':'center')+';">'+inner+'</div>';
-      if (i.kind!=='date' && window.NTSign) html+='<div style="position:absolute;left:'+(i.x*100)+'%;top:'+((i.y+i.h)*100)+'%;font:'+Math.max(5,(i.kind==='init'?4.2:5)*sc)+'px Helvetica,Arial,sans-serif;color:#264190;white-space:nowrap;pointer-events:none;">'+partnerEsc(NTSign.stamp(i.signedAt, i.kind==='init', i.stamp))+'</div>';
+      if (i.kind!=='date' && window.NTSign) html+='<div style="position:absolute;left:'+(i.x*100)+'%;top:'+((i.y+i.h)*100)+'%;font:'+((i.kind==='init'?4.2:5)*sc)+'px Helvetica,Arial,sans-serif;color:#264190;white-space:nowrap;pointer-events:none;">'+partnerEsc(NTSign.stamp(i.signedAt, i.kind==='init', i.stamp))+'</div>';
     } else {
       var col=_sgColor(i.role), lbl=i.kind==='sig'?'Sign':(i.kind==='init'?'Initial':'Date');
       var wpx=i.w*SGE.dims[n].w*sc, short=_sgeWhoShort(i.role);
@@ -41080,6 +41101,9 @@ async function sgeSave(quiet){
 window.sgeSave = sgeSave;
 async function sgeSend(){ if (!SGE) return; if (!(await sgeSave(true))) return; sgSendModal(SGE.id, SGE.dealId, SGE.doc); }
 window.sgeSend = sgeSend;
+// Download from inside the editor. Unsaved changes are saved first (as Send does), so the file is never an old version.
+async function sgeDownload(){ if (!SGE) return; if (SGE.dirty && !(await sgeSave(true))) return; sgDownload(SGE.id); }
+window.sgeDownload = sgeDownload;
 function sgClose(force){
   if (!force && SGE && SGE.dirty && !confirm('Close without saving your changes?')) return;
   var ov=document.getElementById('sg-ed'); if (ov) ov.remove();
