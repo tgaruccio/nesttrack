@@ -20680,7 +20680,8 @@ function _nlAfterTab(tab){
   // Until Offers and Seller Reports move into the deal: small links on the Deals page.
   var lk=document.getElementById('nl-deal-links');
   if (lk){
-    var dealish = (tab==='deals'||tab==='offers'||tab==='reports');
+    // Offers and Seller Reports live in each seller deal's Listing tab now; no buttons up here.
+    var dealish = false;
     lk.style.display = dealish ? 'flex' : 'none';
     if (dealish){
       var btn=function(k,label){ var on=(k===tab); return '<button onclick="switchAgentTab(\''+k+'\')" style="padding:6px 14px;border-radius:20px;font-size:12.5px;font-weight:600;font-family:inherit;cursor:pointer;border:1px solid '+(on?'var(--green)':'var(--border)')+';background:'+(on?'var(--green)':'var(--surface)')+';color:'+(on?'#fff':'var(--text2)')+';">'+label+'</button>'; };
@@ -29461,6 +29462,7 @@ async function saveListing(existingId) {
   var listDate = document.getElementById('lm-listdate') ? document.getElementById('lm-listdate').value.trim() : '';
   // Handle photo — file upload takes priority over URL
   var photoUrl = document.getElementById('lm-photo').value.trim();
+  var _prevPhoto = existingId ? (((_listings||[]).find(function(l){ return l.id===existingId; })||{}).photoUrl||'') : '';
   var photoFileInput = document.getElementById('lm-photo-file');
   if (photoFileInput && photoFileInput.files && photoFileInput.files[0]) {
     try {
@@ -29546,7 +29548,7 @@ async function saveListing(existingId) {
     if (ov) ov.remove();
     await renderOfferManager();
     // Its photo fills the linked deal and landing page if they have none.
-    if (photoUrl && typeof ntPhotoSync==='function') ntPhotoSync({ offerListingId: existingId || (savedRef && savedRef.id), address: address, photo: photoUrl });
+    if (photoUrl && typeof ntPhotoSync==='function') ntPhotoSync({ offerListingId: existingId || (savedRef && savedRef.id), address: address, photo: photoUrl, changed: photoUrl !== _prevPhoto });
   } catch(e) { alert('Failed to save listing: '+e.message); }
 }
 window.saveListing = saveListing;
@@ -29737,6 +29739,12 @@ function _homePhotoOf(h){
 async function ntPhotoSync(src, pre){
   try {
     var h = await _homeFind(src, pre), photo = src.photo || _homePhotoOf(h);
+    // New layout: one photo for the home. A photo just changed in one place replaces it in the others.
+    if (src.changed && src.photo && typeof _nlOn==='function' && _nlOn()) {
+      if (h.deal && h.deal.photoUrl !== photo) { h.deal.photoUrl = photo; try { await fb.updateDoc(_dealDoc(h.deal.id), { photoUrl: photo }); } catch(e){} }
+      if (h.om && h.om.photoUrl !== photo) { var _op = { photoUrl: photo }; if (Array.isArray(h.om.photos) && h.om.photos.length) { _op.photos = [photo].concat(h.om.photos.filter(function(x){ return x !== photo; }).slice(1)); h.om.photos = _op.photos; } h.om.photoUrl = photo; try { await fb.updateDoc(fb.doc(fb.db,'offer_listings',h.om.id), _op); } catch(e){} }
+      if (h.page && !(Array.isArray(h.page.photos) && h.page.photos[0] === photo)) { var _pp = [photo].concat((h.page.photos||[]).filter(function(x){ return x !== photo; }).slice(1)); h.page.photos = _pp; try { await fb.updateDoc(fb.doc(fb.db,'listing_pages',h.page.id), { photos: _pp }); } catch(e){} }
+    }
     if (h.deal && !h.deal.photoUrl && photo) { h.deal.photoUrl = photo; try { await fb.updateDoc(_dealDoc(h.deal.id), { photoUrl: photo }); } catch(e){} }
     if (h.deal && h.om && !h.deal.offerListingId) { h.deal.offerListingId = h.om.id; try { await fb.updateDoc(_dealDoc(h.deal.id), { offerListingId: h.om.id }); } catch(e){} }
     if (h.deal && h.page && h.deal.landingPageId !== h.page.id) { h.deal.landingPageId = h.page.id; try { await fb.updateDoc(_dealDoc(h.deal.id), { landingPageId: h.page.id }); } catch(e){} }
@@ -29799,7 +29807,7 @@ async function dealPhotoUpload(ev, dealId){
     var url = await _siteStoreImage(f, 1600);
     deal.photoUrl = url;
     await fb.updateDoc(_dealDoc(dealId), { photoUrl: url });
-    await ntPhotoSync({ dealId: dealId, photo: url });
+    await ntPhotoSync({ dealId: dealId, photo: url, changed: true });
     try { await _ntEnsureThumb(deal); } catch(_){}
     try { if (typeof nsShown==='function' && nsShown()) nsDraw(); } catch(_){}
     var r = document.getElementById('dlb-photo-row'); if (r) r.innerHTML = '<span style="color:#2F6B57;">\u2713 Photo added. It shows on your website\'s Homes Sold.</span>';
@@ -31427,6 +31435,15 @@ async function runPendingGo() {
   var parts = target.split(':');
   var kind = parts[0];
   try {
+    if (kind === 'offer' && typeof _nlOn==='function' && _nlOn() && parts[1]) {
+      // New layout: open the seller deal's Listing tab on its offers.
+      try { if (!_dealsLoaded) await loadDeals(); } catch(_){}
+      try { if (!(_listings||[]).length) await loadListings(); } catch(_){}
+      var _ol=(_listings||[]).find(function(l){ return l.id===parts[1]; });
+      var _od=(_deals||[]).find(function(d){ return d.offerListingId===parts[1]; })
+        || (_ol ? (_deals||[]).find(function(d){ return d.dealType==='seller' && _addrKey(d.address||'')===_addrKey(_ol.address||''); }) : null);
+      if (_od) { nlGo('deals', document.getElementById('nl-deals')); _nlLstSub[_od.id]='offers'; setTimeout(function(){ dtOpen(_od.id,'listing'); }, 400); return; }
+    }
     if (kind === 'offer') {
       // Offers tab, then the listing's offers open. Falls back to the tab alone if the
       // listing has since been closed or deleted.
@@ -43756,9 +43773,11 @@ function nlNewDeal(opts){
       +'<div class="flabel" style="margin-top:14px;">Buying or selling?</div><div style="display:flex;gap:8px;">'+seg('buyer','Buying')+seg('seller','Selling')+'</div>'
       +'<div class="flabel" style="margin-top:14px;">Property address <span style="font-weight:400;color:var(--text3);">(optional)</span></div>'
       +'<input id="nlnd-addr" placeholder="'+(st.type==='seller'?'The home they\u2019re selling':'Add it when you write an offer')+'" value="'+esc(st.addr||'')+'" style="width:100%;box-sizing:border-box;padding:10px 12px;border:1px solid var(--border);border-radius:9px;font-size:14px;"/>'
+      +(st.type==='seller' ? '<label style="display:flex;align-items:center;gap:8px;margin-top:12px;font-size:13.5px;cursor:pointer;"><input type="checkbox" id="nlnd-lst"'+(st.lst===false?'':' checked')+' style="width:16px;height:16px;"/>Set up the listing now <span style="color:var(--text3);font-size:12px;">(offer page, open house, seller reports)</span></label>' : '')
       +'<div id="nlnd-err" style="color:#DC2626;font-size:12.5px;margin-top:8px;"></div>'
       +'<button id="nlnd-go" class="btn btn-g" style="width:100%;margin-top:10px;padding:11px;font-size:14px;">Create deal</button>';
     var ai=document.getElementById('nlnd-addr'); ai.oninput=function(){ st.addr=ai.value; };
+    var lc=document.getElementById('nlnd-lst'); if (lc) lc.onchange=function(){ st.lst=lc.checked; };
     try { if (typeof setupPlacesAC==='function') setupPlacesAC('nlnd-addr'); } catch(_){}
     b.querySelectorAll('.nlnd-t').forEach(function(x){ x.onclick=function(){ st.type=x.dataset.t; var f=['nlnd-first','nlnd-last','nlnd-email','nlnd-phone'].map(function(i){ var e=document.getElementById(i); return e?e.value:''; }); draw(); ['nlnd-first','nlnd-last','nlnd-email','nlnd-phone'].forEach(function(i,n){ var e=document.getElementById(i); if (e) e.value=f[n]; }); }; });
     var qi=document.getElementById('nlnd-q');
@@ -43804,7 +43823,9 @@ async function _nlNewDealGo(st, opts, btn){
       try { await fb.updateDoc(_dealDoc(made.id), { address:addr }); } catch(e){ console.log('nlNewDeal addr:', e.message); }
       try { filterDeals(_activeFilter); } catch(_){}
     }
+    var _setUp = st.type==='seller' && st.lst!==false && made;
     if (deal && opts.docs) setTimeout(function(){ try { dtOpen(deal.id,'docs'); nsStartDocFor(deal.id); } catch(e){} }, 500);
+    else if (_setUp) setTimeout(function(){ try { window._dealActiveTab=window._dealActiveTab||{}; window._dealActiveTab[made.id]='listing'; dtOpen(made.id,'listing'); _goLiveByDeal(made.id); } catch(e){} }, 600);
   } catch(e){ say(e.message||'That didn\u2019t work. Try again.'); btn.disabled=false; btn.textContent='Create deal'; }
 }
 window._nlNewDealGo=_nlNewDealGo;
@@ -44162,7 +44183,7 @@ async function addToDealTracker(uid, dealType, forceNew) {
           fb.where('address','==',addr)
         ));
         if (existingListing.empty) {
-          await fb.addDoc(fb.collection(fb.db,'offer_listings'), {
+          var _omNew = await fb.addDoc(fb.collection(fb.db,'offer_listings'), {
             address: addr,
             clientUid: uid,
             clientName: name,
@@ -44173,6 +44194,8 @@ async function addToDealTracker(uid, dealType, forceNew) {
             customFields: [],
             createdAt: fb.serverTimestamp()
           });
+          // Link it to the deal, so the two can't come apart.
+          try { if (_omNew && _omNew.id) { data.offerListingId = _omNew.id; await fb.updateDoc(_dealDoc(data.id), { offerListingId: _omNew.id }); } } catch(_le){ console.log('listing link:', _le.message); }
           showDealToast('Added to Deal Tracker + Offer Manager', null, null);
         } else {
           showDealToast('Added to Deal Tracker', null, null);
