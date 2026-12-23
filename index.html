@@ -38361,6 +38361,22 @@ async function _nlListingLoad(dealId){
     return;
   }
   var lid=l.id, ap=_addrParts(l.address||'');
+  // The home's listing landing page is where its details usually live (MLS sheet, photos). Anything
+  // the Offer Manager listing is missing is filled from it once, so the offer page, open house and
+  // seller reports all have it. Nothing already on the listing is changed.
+  try {
+    var _h = await _homeFind({ dealId: dealId, offerListingId: lid, address: l.address });
+    var _pg = _h && _h.page;
+    if (_pg) {
+      var _fill = {}, _has=function(v){ return v!==undefined && v!==null && String(v).trim()!==''; };
+      if (!_has(l.listPrice) && _has(_pg.price)) _fill.listPrice = String(_pg.price);
+      ['beds','baths','sqft','yearBuilt','description'].forEach(function(k){ if (!_has(l[k]) && _has(_pg[k])) _fill[k] = (k==='description') ? String(_pg[k]) : (parseFloat(String(_pg[k]).replace(/[^0-9.]/g,''))||null); });
+      if (!l.photoUrl && !(Array.isArray(l.photos)&&l.photos.length) && Array.isArray(_pg.photos) && _pg.photos[0]) _fill.photoUrl = _pg.photos[0];
+      Object.keys(_fill).forEach(function(k){ if (_fill[k]===null) delete _fill[k]; });
+      if (Object.keys(_fill).length) { Object.assign(l, _fill); try { await fb.updateDoc(fb.doc(fb.db,'offer_listings',lid), _fill); } catch(e){ console.log('listing fill:', e.message); } }
+    }
+  } catch(e){ console.log('listing fill:', e && e.message); }
+  host=document.getElementById('nl-lst-'+dealId); if (!host) return;
   var dom=(typeof srDom==='function') ? srDom(l) : '';
   var n=l.offerCount||0;
   var lastMs=l.lastReportDate ? new Date(l.lastReportDate).getTime() : 0;
