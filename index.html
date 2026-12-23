@@ -43814,7 +43814,7 @@ async function _nlNewDealGo(st, opts, btn){
     }
     var before={}; (_deals||[]).forEach(function(d){ before[d.id]=1; });
     var ov=document.getElementById('nl-nd'); if (ov) ov.remove();
-    await addToDealTracker(uid, st.type);
+    await addToDealTracker(uid, st.type, false, addr);
     var made=(_deals||[]).find(function(d){ return !before[d.id] && d.clientUid===uid && d.dealType===st.type; });
     var deal=made || (_deals||[]).find(function(d){ return d.clientUid===uid && d.dealType===st.type; });
     if (!made && deal && typeof showToast==='function') showToast((st.name||'This client')+' already has an open '+(st.type==='seller'?'seller':'buyer')+' deal. Opened it.');
@@ -44101,7 +44101,7 @@ async function startAnotherJourney(uid, dealType){
 }
 window.startAnotherJourney = startAnotherJourney;
 
-async function addToDealTracker(uid, dealType, forceNew) {
+async function addToDealTracker(uid, dealType, forceNew, addrOverride) {
   var b = allBuyers.find(function(x){ return x.uid===uid; });
   if (!b) return;
   var agentId = userProfile.agentId|| '';
@@ -44138,6 +44138,16 @@ async function addToDealTracker(uid, dealType, forceNew) {
   var addr = forceNew ? null : (dealType==='seller'
     ? (b.listingAddress||b.propertyAddress||b.mailingAddress||null)
     : (b.propertyAddress||null));
+  // Confirm the address instead of taking whatever is on the client card (it may be old, or a
+  // mailing address). A seller is always asked; a buyer only when the card has one. Cancel stops.
+  // The New Deal window passes the address the agent typed (addrOverride), so it doesn't ask twice.
+  if (addrOverride !== undefined) {
+    addr = String(addrOverride||'').trim() || null;
+  } else if (dealType === 'seller' || addr) {
+    var _ask = await promptAddress(dealType === 'seller' ? 'Address of the home they\u2019re selling' : 'Address of the home they\u2019re buying (leave blank if none yet)', addr || '');
+    if (_ask === null) return;
+    addr = _ask || null;
+  }
   // Pull dates from client contract dates
   var clientDates = forceNew ? {} : (dealType==='seller'
     ? (b.sellerContractDates || {})
