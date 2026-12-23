@@ -20579,6 +20579,7 @@ function switchAgentTab(tab) {
   } else if (tab==='offers') {
     if (otb) { otb.style.background='var(--green)'; otb.style.color='#fff'; }
     if (otp) otp.style.display='flex';
+    try { if (typeof _nlOmHome==='function') _nlOmHome(); window._nlOmLid=''; } catch(e){}
     window._omReady = renderOfferManager();
   } else if (tab==='partners') {
     if (ptb) { ptb.style.background='var(--green)'; ptb.style.color='#fff'; }
@@ -29204,6 +29205,8 @@ window.loadListings = loadListings;
 async function renderOfferManager() {
   var el = document.getElementById('agent-offers-editor');
   if (!el) return;
+  // Showing inside a deal's Listing tab: stay on that listing's offers.
+  if (typeof _nlOmInDeal==='function' && _nlOmInDeal() && window._nlOmLid) { await loadListings(); return viewOffers(window._nlOmLid); }
   el.innerHTML = '<div style="color:var(--text3);font-size:13px;text-align:center;padding:20px;">Loading...</div>';
   await loadListings();
   var html = '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:14px;">'
@@ -38228,14 +38231,24 @@ function srViewHistory(listingId) {
 }
 window.srViewHistory = srViewHistory;
 
-function _dealTabActive(dealId){ return (window._dealActiveTab && window._dealActiveTab[dealId]) || 'timeline'; }
+function _dealTabActive(dealId){
+  var t=(window._dealActiveTab && window._dealActiveTab[dealId]) || 'timeline';
+  if (t==='listing' && !_nlHasListingTab(dealId)) t='timeline';
+  return t;
+}
+// New layout: seller deals get a Listing tab (offers, open house, seller reports in the deal).
+function _nlHasListingTab(dealId){
+  if (typeof _nlOn!=='function' || !_nlOn()) return false;
+  var d=(window._deals||[]).find(function(x){ return x.id===dealId; });
+  return !!(d && d.dealType==='seller');
+}
 function _dealTabBar(dealId){
   var cur=_dealTabActive(dealId);
   // Bold, button-like tabs so they're noticed (they used to be plain grey text).
   if (!document.getElementById('dtab-css')) { var st=document.createElement('style'); st.id='dtab-css';
-    st.textContent='.dtb{flex:1;min-width:0;display:flex;align-items:center;justify-content:center;gap:5px;background:none;border:none;border-radius:8px;padding:9px 6px;font:600 13px DM Sans,sans-serif;color:var(--text2);cursor:pointer;white-space:nowrap}.dtb:hover{background:rgba(255,255,255,.55)}.dtb.on{background:var(--surface);color:var(--green-dk);box-shadow:0 1px 3px rgba(31,42,39,.12)}.dtb .s{display:none}@media (max-width:560px){.dtb{font-size:12px;padding:9px 3px;gap:3px}.dtb .l{display:none}.dtb .s{display:inline}}';
+    st.textContent='.dtb{flex:1;min-width:0;display:flex;align-items:center;justify-content:center;gap:5px;background:none;border:none;border-radius:8px;padding:9px 6px;font:600 13px DM Sans,sans-serif;color:var(--text2);cursor:pointer;white-space:nowrap}.dtb:hover{background:rgba(255,255,255,.55)}.dtb.on{background:var(--surface);color:var(--green-dk);box-shadow:0 1px 3px rgba(31,42,39,.12)}#dt-deal #agent-offers-editor>div:first-child>button:first-child{display:none}.dtb .s{display:none}@media (max-width:560px){.dtb{font-size:12px;padding:9px 3px;gap:3px}.dtb .l{display:none}.dtb .s{display:inline}}';
     document.head.appendChild(st); }
-  var tabs=[['timeline','','Timeline','Timeline'],['parties','','Parties','Parties'],['docs','','Docs & Signatures','Docs'],['comms','','Comms','Comms']];
+  var tabs=[['timeline','','Timeline','Timeline'],['parties','','Parties','Parties'],['docs','','Docs & Signatures','Docs']].concat(_nlHasListingTab(dealId)?[['listing','','Listing','Listing']]:[]).concat([['comms','','Comms','Comms']]);
   return '<div style="display:flex;align-items:center;gap:4px;background:var(--surface2);border:1px solid var(--border);border-radius:11px;padding:4px;margin-bottom:12px;">'
     +tabs.map(function(t){ var on=(t[0]===cur);
       return '<button id="dtabbtn-'+t[0]+'-'+dealId+'" class="dtb'+(on?' on':'')+'" onclick="dealTab(\''+dealId+'\',\''+t[0]+'\')"><span aria-hidden="true">'+t[1]+'</span><span class="l">'+t[2]+'</span><span class="s">'+t[3]+'</span></button>';
@@ -38248,7 +38261,8 @@ function dealTab(dealId, name){
   window._dealActiveTab[dealId] = name;
   if (name==='comms' && typeof ibDealEmailsLoad==='function') ibDealEmailsLoad(dealId);
   if (name==='docs' && typeof sgLoadList==='function') sgLoadList(dealId);
-  ['timeline','parties','docs','comms'].forEach(function(t){
+  if (name==='listing') { if (!_nlOmInDeal()) window._nlOmLid=''; _nlListingLoad(dealId); }
+  ['timeline','parties','docs','listing','comms'].forEach(function(t){
     var pane=document.getElementById('dtab-'+t+'-'+dealId);
     if(pane) pane.style.display=(t===name)?'':'none';
     var btn=document.getElementById('dtabbtn-'+t+'-'+dealId);
@@ -38256,6 +38270,105 @@ function dealTab(dealId, name){
   });
 }
 window.dealTab=dealTab;
+
+// ── Listing tab (new layout) ──
+// Offers reuse Offer Manager's own offers view: its element (#agent-offers-editor) is moved into the
+// deal while the Listing tab shows it, and put back before the deal closes or redraws.
+var _nlOmSlot=null;
+function _nlOmEl(){ return document.getElementById('agent-offers-editor'); }
+function _nlOmInDeal(){ var e=_nlOmEl(), m=document.getElementById('dt-deal'); return !!(e && m && m.contains(e)); }
+function _nlOmHome(){
+  var e=_nlOmEl(); if (!e || !_nlOmSlot || e.parentNode===_nlOmSlot.parent) return;
+  var nx=(_nlOmSlot.next && _nlOmSlot.next.parentNode===_nlOmSlot.parent) ? _nlOmSlot.next : null;
+  _nlOmSlot.parent.insertBefore(e, nx);
+}
+function _nlOmInto(host){
+  var e=_nlOmEl(); if (!e || !host) return;
+  if (!_nlOmSlot) _nlOmSlot={ parent:e.parentNode, next:e.nextSibling };
+  if (e.parentNode!==host) host.appendChild(e);
+}
+window._nlOmHome=_nlOmHome; window._nlOmInDeal=_nlOmInDeal;
+window._nlLstSub = window._nlLstSub || {};
+async function _nlListingFind(deal){
+  var lid = deal.offerListingId || '';
+  if (!lid && typeof _listingIdForDeal==='function') { try { lid = await _listingIdForDeal(deal); } catch(e){} }
+  if (!lid) return null;
+  var l=(window._listings||_listings||[]).find(function(x){ return x.id===lid; });
+  if (!l) { try { await loadListings(); } catch(e){} l=(_listings||[]).find(function(x){ return x.id===lid; }); }
+  if (!l) { try { var sn=await fb.getDoc(fb.doc(fb.db,'offer_listings',lid)); if (sn.exists()) { l=Object.assign({id:sn.id},sn.data()); _listings.push(l); } } catch(e){} }
+  return l||null;
+}
+async function _nlListingLoad(dealId){
+  var host=document.getElementById('nl-lst-'+dealId); if (!host) return;
+  var deal=(window._deals||[]).find(function(x){ return x.id===dealId; }); if (!deal) return;
+  var l=await _nlListingFind(deal);
+  host=document.getElementById('nl-lst-'+dealId); if (!host) return;
+  var btn=function(label, fn, primary){ return '<button class="btn btn-sm'+(primary?' btn-g':'')+'" onclick="'+fn+'">'+label+'</button>'; };
+  if (!l) {
+    host.innerHTML='<div style="text-align:center;padding:26px 14px;border:1px dashed var(--border2);border-radius:12px;">'
+      +'<div style="font-size:15px;font-weight:600;margin-bottom:4px;">No listing set up yet</div>'
+      +'<div style="font-size:13px;color:var(--text3);margin-bottom:14px;">Set it up once. Your offer page, open house sign-in and seller reports all use it.</div>'
+      +btn('Set up listing','_goLiveByDeal(\''+dealId+'\')',true)+'</div>';
+    return;
+  }
+  var lid=l.id, ap=_addrParts(l.address||'');
+  var dom=(typeof srDom==='function') ? srDom(l) : '';
+  var n=l.offerCount||0;
+  var lastMs=l.lastReportDate ? new Date(l.lastReportDate).getTime() : 0;
+  var due=!lastMs || (Date.now()-lastMs) > 7*86400000;
+  var sub=window._nlLstSub[dealId] || (n ? 'offers' : (due ? 'reports' : 'offers'));
+  window._nlLstSub[dealId]=sub;
+  var stat=function(k,v){ return '<div style="flex:1 1 110px;background:var(--surface2);border-radius:10px;padding:9px 12px;"><div style="font-size:11.5px;color:var(--text3);">'+k+'</div><div style="font-size:17px;font-weight:700;">'+v+'</div></div>'; };
+  var link=location.origin+location.pathname+'#offer='+(l.code||'');
+  var chip=function(k,label){ var on=(k===sub); return '<button onclick="_nlLstGo(\''+dealId+'\',\''+k+'\')" style="padding:7px 14px;border-radius:20px;font-weight:600;font-size:12.5px;font-family:inherit;cursor:pointer;border:1px solid '+(on?'var(--text)':'var(--border)')+';background:'+(on?'var(--text)':'var(--surface)')+';color:'+(on?'var(--surface)':'var(--text2)')+';">'+label+'</button>'; };
+  var esc=function(x){ return partnerEsc(String(x||'')).replace(/'/g,'\\\''); };
+  var html='<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;">'
+    +stat('List price', l.listPrice ? partnerEsc(String(l.listPrice)) : '—')
+    +stat('Days listed', dom!=='' ? dom : '—')
+    +stat('Offers', n)
+    +(l.deadline ? stat('Offers due', partnerEsc((function(){ var d=new Date(l.deadline); return isNaN(d)?String(l.deadline):d.toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}); })())) : '')
+    +'</div>'
+    +'<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px;">'
+    +btn('Edit listing','openEditListingModal(\''+lid+'\')')
+    +btn('Copy offer link','copyOfferLink(\''+encodeURIComponent(link)+'\')')
+    +(deal.landingPageId ? btn('Listing page','dtClose();_goLpOpen(\''+deal.landingPageId+'\')') : '')
+    +'</div>'
+    +'<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px;">'
+    +chip('offers','Offers'+(n?' · '+n:''))+chip('openhouse','Open house')+chip('reports','Seller reports'+(due?' · due':''))
+    +'</div><div id="nl-lst-body-'+dealId+'"></div>';
+  // Keep the offers view in hand while the pane is redrawn.
+  var keepOm=_nlOmInDeal(); if (keepOm) _nlOmHome();
+  host.innerHTML=html;
+  var body=document.getElementById('nl-lst-body-'+dealId);
+  if (sub==='offers') {
+    _nlOmInto(body);
+    var _e=_nlOmEl();
+    if (!(window._nlOmLid===lid && _e && _e.innerHTML)) { window._nlOmLid=lid; viewOffers(lid); }
+  } else if (sub==='openhouse') {
+    body.innerHTML='<div style="border:1px solid var(--border);border-radius:12px;padding:14px;">'
+      +'<div style="font-size:13.5px;font-weight:600;margin-bottom:4px;">Open house</div>'
+      +'<div style="font-size:13px;color:var(--text3);margin-bottom:12px;">Visitors scan the QR to sign in. The page uses this listing’s photo and description.</div>'
+      +'<div style="display:flex;gap:6px;flex-wrap:wrap;">'+btn('Open house QR & sign-in','showOpenHouseQRFromListing(\''+lid+'\',\''+esc(l.address)+'\')',true)
+      +btn('Edit description & giveaway','openEditListingModal(\''+lid+'\')')+'</div></div>';
+  } else {
+    var last=lastMs ? new Date(lastMs).toLocaleDateString('en-US',{month:'short',day:'numeric'}) : 'Never';
+    var draft=(l.aiReportDraft && l.aiReportDraft.at && !l.aiReportDraft.appliedAt);
+    body.innerHTML='<div style="border:1px solid '+(due?'#E8C9A8':'var(--border)')+';background:'+(due?'#FBF6EE':'var(--surface)')+';border-radius:12px;padding:14px;">'
+      +'<div style="font-size:13.5px;font-weight:600;margin-bottom:4px;">'+(draft?'Your AI drafted this week’s report':(due?'This week’s report is due':'Reports are up to date'))+'</div>'
+      +'<div style="font-size:13px;color:var(--text3);margin-bottom:12px;">Last report: '+last+'</div>'
+      +'<div style="display:flex;gap:6px;flex-wrap:wrap;">'+btn(draft?'Review draft':'Write report','_nlWriteReport(\''+lid+'\')',true)
+      +btn('Past reports','srViewHistory(\''+lid+'\')')+'</div></div>';
+  }
+}
+window._nlListingLoad=_nlListingLoad;
+function _nlLstGo(dealId, sub){ window._nlLstSub[dealId]=sub; if (sub!=='offers') _nlOmHome(); else window._nlOmLid=''; _nlListingLoad(dealId); }
+window._nlLstGo=_nlLstGo;
+async function _nlWriteReport(lid){
+  // The builder reads showings from the ShowingTime feed that Seller Reports normally loads first.
+  try { if (!_srShowings || !_srShowings.length) _srShowings = (await loadShowingTimeFeed()) || []; } catch(e){}
+  srOpenBuilder(lid);
+}
+window._nlWriteReport=_nlWriteReport;
 
 // Where an under-contract deal should be by now, from its own dates (the server uses the same rule
 // for the AI's daily wrap): each deadline that has arrived means at least that stage.
@@ -38331,7 +38444,8 @@ function _dtFootBtns(deal){
   var id=deal.id, lid=deal.offerListingId||'';
   var b='<button onclick="dtOpen(\''+id+'\',\'docs\')">Docs</button>';
   if (deal.dealType==='seller') {
-    if (lid) b+='<button onclick="dtGoOffers(\''+lid+'\')">Offers</button><button onclick="dtGoReport(\''+lid+'\')">Report</button>';
+    if (lid && typeof _nlOn==='function' && _nlOn()) b+='<button onclick="_nlLstSub[\''+id+'\']=\'offers\';dtOpen(\''+id+'\',\'listing\')">Offers</button><button onclick="_nlLstSub[\''+id+'\']=\'reports\';dtOpen(\''+id+'\',\'listing\')">Report</button>';
+    else if (lid) b+='<button onclick="dtGoOffers(\''+lid+'\')">Offers</button><button onclick="dtGoReport(\''+lid+'\')">Report</button>';
     else if (_addrParts(deal.address).street) b+='<button onclick="_goLiveByDeal(\''+id+'\')">Set up listing</button>';
   }
   return b;
@@ -38377,7 +38491,7 @@ function dtOpen(id, tab){
   if (tab==='comms' && typeof ibDealEmailsLoad==='function') { try { ibDealEmailsLoad(id); } catch(e){} }
 }
 function dtClose(){
-  window._dtOpenId=''; var m=document.getElementById('dt-deal'); if (m) m.remove(); _dtLock(false); document.removeEventListener('keydown', _dtEsc);
+  window._dtOpenId=''; try { _nlOmHome(); } catch(e){} var m=document.getElementById('dt-deal'); if (m) m.remove(); _dtLock(false); document.removeEventListener('keydown', _dtEsc);
 }
 function _dtPop(){
   var m=document.getElementById('dt-deal'), id=window._dtOpenId, d=id ? (_deals||[]).find(function(x){ return x.id===id; }) : null;
@@ -38391,7 +38505,9 @@ function _dtPop(){
     m.addEventListener('touchmove', function(e){ if (!e.target.closest('.dt-box')) e.preventDefault(); }, { passive:false });
     document.body.appendChild(m); _dtLock(true); document.addEventListener('keydown', _dtEsc);
   } else { var b0=m.querySelector('.dt-box'); keep=b0 ? b0.scrollTop : 0; }
+  var _omKeep=false; try { _omKeep=_nlOmInDeal(); _nlOmHome(); } catch(e){}
   m.innerHTML='<div class="dt-box">'+_dealFullCards([d])+'</div>';
+  if (_dealTabActive(id)==='listing') { if (!_omKeep) window._nlOmLid=''; _nlListingLoad(id); }
   m.querySelector('.dt-box').scrollTop=keep;
 }
 window.dtOpen=dtOpen; window.dtClose=dtClose; window._dtPop=_dtPop; window._addrParts=_addrParts;
@@ -38523,11 +38639,12 @@ function _dealFullCards(deals) {
       +'</div>'
       +'<div id="dtab-parties-'+deal.id+'" class="dtabpane-'+deal.id+'" style="display:'+(_dealTabActive(deal.id)==='parties'?'':'none')+';">'+_dealContractBox(deal)+renderDealParties(deal, linkedBuyer).replace('<details style="margin-bottom:8px;">','<details open style="margin-bottom:8px;">')+'</div>'
       +'<div id="dtab-docs-'+deal.id+'" class="dtabpane-'+deal.id+'" style="display:'+(_dealTabActive(deal.id)==='docs'?'':'none')+';">'+sgDealPane(deal)+'</div>'
+      +(_nlHasListingTab(deal.id) ? '<div id="dtab-listing-'+deal.id+'" class="dtabpane-'+deal.id+'" style="display:'+(_dealTabActive(deal.id)==='listing'?'':'none')+';"><div id="nl-lst-'+deal.id+'"><div style="font-size:13px;color:var(--text3);padding:10px 0;">Loading listing…</div></div></div>' : '')
       +'<div id="dtab-comms-'+deal.id+'" class="dtabpane-'+deal.id+'" style="display:'+(_dealTabActive(deal.id)==='comms'?'':'none')+';">'+(typeof ibDealEmailsHtml==='function' ? ibDealEmailsHtml(deal.id, _dealTabActive(deal.id)==='comms') : '')+(renderDealComms(deal)||'<div style="font-size:12px;color:var(--text3);padding:10px 2px;">No messages logged yet — emails you send from this deal show up here.</div>').replace('<details style="margin-bottom:8px;">','<details open style="margin-bottom:8px;">')+'</div>'
       +'<div style="display:flex;gap:6px;flex-wrap:wrap;padding-top:8px;border-top:1px solid var(--border);">'
       +(deal.clientUid?'<button class="btn btn-sm btn-g" onclick="dtClose();openBuyerDetail(\''+deal.clientUid+'\')">'+partnerEsc(deal.clientName||'Client')+'</button>':'')
       +(deal.clientUid?'<button class="btn btn-sm" onclick="dtClose();openDealRoom(\''+deal.clientUid+'\')">Chat</button>':'')
-      +(deal.offerListingId?'<button class="btn btn-sm" onclick="dtClose();switchAgentTab(\'offers\');renderOfferManager()">Offers</button>':'')
+      +(deal.offerListingId && !_nlHasListingTab(deal.id)?'<button class="btn btn-sm" onclick="dtClose();switchAgentTab(\'offers\');renderOfferManager()">Offers</button>':'')
       +'<button class="btn btn-sm" onclick="editDealAddress(\''+deal.id+'\')">Address</button>'
       +(deal.clientUid?'<button class="btn btn-sm" onclick="emailDealDates(\''+deal.id+'\')">Send timeline</button>':'')
       +'<select onchange="setDealType(\''+deal.id+'\',this.value)" title="Deal type" style="font-size:12px;padding:4px 6px;border:1px solid var(--border2);border-radius:var(--r-sm);background:var(--surface);color:var(--text);font-family:inherit;cursor:pointer;"><option value="buyer"'+(deal.dealType!=='seller'?' selected':'')+'>Buyer</option><option value="seller"'+(deal.dealType==='seller'?' selected':'')+'>Seller</option></select>'
