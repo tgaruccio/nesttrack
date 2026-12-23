@@ -79,17 +79,24 @@
     if(has('phone')) h+='<label class="ntw-label">Phone</label><input id="ntw-phone" type="tel" autocomplete="tel"/>';
     if(has('address')) h+='<label class="ntw-label">Address <span style="opacity:.6;font-weight:400;">(optional)</span></label><input id="ntw-address" autocomplete="street-address"/>';
     if(has('message')) h+='<label class="ntw-label">How can I help? <span style="opacity:.6;font-weight:400;">(optional)</span></label><textarea id="ntw-message" rows="3"></textarea>';
+    h+='<div aria-hidden="true" style="position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden;"><label>Website<input id="ntw-web" tabindex="-1" autocomplete="off"/></label></div>';
+    if(HC){ HCX=1+Math.floor(Math.random()*8); HCY=1+Math.floor(Math.random()*8);
+      h+='<label class="ntw-label">Quick check: what is '+HCX+' + '+HCY+'?</label><input id="ntw-hc" inputmode="numeric" autocomplete="off" style="max-width:120px"/>'; }
     h+='<div class="ntw-err" id="ntw-err"></div>'
       +'<button class="ntw-btn" id="ntw-btn" type="button">'+esc(CFG.button)+'</button>'
       +'<div class="ntw-fine">\uD83D\uDD12 Goes straight to me \u2014 never sold or shared.</div>'
       +'</div>'
       +'<div class="ntw-thanks" id="ntw-thanks"><div class="b">\uD83C\uDF89</div><h4>Got it \u2014 talk soon!</h4><p>Thanks! I\u2019ll reach out shortly.</p></div>'
       +'</div></div>';
-    c.innerHTML=h;
+    c.innerHTML=h; T0=Date.now();
     var btn=document.getElementById('ntw-btn');
     if(btn) btn.addEventListener('click',submit);
   }
 
+  // Spam guard: a hidden field people never see (bots fill it in), a minimum time on the page,
+  // and, when the agent turns it on, a one-line math question.
+  var T0=Date.now(), HC=false, HCX=0, HCY=0;
+  function thanks(){ var b=document.getElementById('ntw-body'),t=document.getElementById('ntw-thanks'); if(b)b.style.display='none'; if(t)t.style.display='block'; }
   function val(id){ var e=document.getElementById(id); return e?e.value.trim():''; }
   function cErr(m){ var e=document.getElementById('ntw-err'); if(e){ e.textContent=m; e.style.display='block'; } }
 
@@ -99,6 +106,9 @@
     if(!AGENT){ cErr('This form isn\u2019t configured yet (missing agent id).'); return; }
     if(!first){ cErr('Please enter your first name.'); return; }
     if(!email&&!phone){ cErr('Please add an email or phone so I can reach you.'); return; }
+    // A bot: show the thank-you so it moves on, and send nothing.
+    if(val('ntw-web')||Date.now()-T0<2500){ thanks(); return; }
+    if(HC&&parseInt(val('ntw-hc'),10)!==HCX+HCY){ cErr('That answer to the quick check isn\u2019t right. Please try again.'); return; }
     var btn=document.getElementById('ntw-btn'); if(btn){ btn.disabled=true; btn.textContent='Sending\u2026'; }
     var noteParts=[];
     if(message) noteParts.push(message);
@@ -115,7 +125,7 @@
     };
     fetch(WORKER_URL,{method:'POST',headers:{'Content-Type':'application/json','X-Action':'inbound-lead'},body:JSON.stringify(payload)})
       .then(function(r){ return r.json().catch(function(){return{};}); })
-      .then(function(){ var b=document.getElementById('ntw-body'),t=document.getElementById('ntw-thanks'); if(b)b.style.display='none'; if(t)t.style.display='block';
+      .then(function(){ thanks();
         // A page with a Meta Pixel on it counts the lead for the agent's ad.
         try { if(typeof window.fbq==='function') window.fbq('track','Lead'); } catch(e){} })
       .catch(function(){ if(btn){ btn.disabled=false; btn.textContent=CFG.button; } cErr('Something went wrong. Please try again.'); });
@@ -128,10 +138,12 @@
       .then(function(d){ if(d&&d.fields){ var k,o={}; for(k in d.fields){ o[k]=fsVal(d.fields[k]); }
         // doc overrides data- attributes only where set
         ['accent','title','subtitle','button','source','fields','leadStatus','leadSegment','smartPlanId','smartPlanName'].forEach(function(key){ if(o[key]!==undefined&&o[key]!=='') CFG[key]=o[key]; });
+        if(o.humanCheck===true||o.humanCheck==='true') HC=true;
       } cb(); })
       .catch(function(){ cb(); });
   }
 
+  if(attr('human-check','')==='true') HC=true;
   function start(){ loadConfig(render); }
   if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',start); else start();
 })();
