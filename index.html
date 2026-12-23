@@ -42115,7 +42115,9 @@ function nsStartDoc(){
         + (list.length ? '<div style="max-height:min(300px,40vh);overflow-y:auto;-webkit-overflow-scrolling:touch;margin-top:2px;">'+list.map(row).join('')+'</div>' : '<div style="font-size:12.5px;color:var(--text3);margin-top:8px;">No deals match.</div>');
       var qi=document.getElementById('nssd-q'); qi.oninput=function(){ st.q=qi.value; draw(); var n=document.getElementById('nssd-q'); n.focus(); n.setSelectionRange(n.value.length,n.value.length); };
       b.querySelectorAll('.ns-opt[data-d]').forEach(function(el){ el.onclick=function(){ st.dealId=el.dataset.d; st.step=2; draw(); }; });
-      document.getElementById('nssd-new').onclick=function(){ document.getElementById('ns-sd').remove(); nsNewFolder(function(d){ nsStartDocFor(d.id); }); };
+      document.getElementById('nssd-new').onclick=function(){ document.getElementById('ns-sd').remove();
+        if (typeof _nlOn==='function' && _nlOn()) { nlNewDeal({ docs:true }); return; }
+        nsNewFolder(function(d){ nsStartDocFor(d.id); }); };
       document.getElementById('nssd-one').onclick=function(){ st.dealId=''; st.step=2; draw(); };
     } else {
       var d=st.dealId ? (_deals||[]).find(function(x){ return x.id===st.dealId; }) : null;
@@ -43665,6 +43667,7 @@ window._handleNtDashDeepLink = _handleNtDashDeepLink;
 
 // ── New deal modal ──
 function openNewDealModal() {
+  if (typeof _nlOn==='function' && _nlOn()) { nlNewDeal(); return; }
   var overlay = document.createElement('div');
   overlay.id = 'new-deal-overlay';
   overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:400;display:flex;align-items:center;justify-content:center;padding:16px;';
@@ -43710,6 +43713,101 @@ function openNewDealModal() {
   window._ndType = 'buyer';
 }
 window.openNewDealModal = openNewDealModal;
+
+// ── New layout: one New Deal window (Deals + New Deal, NestSign + New › Create a new deal) ──
+// A deal always starts from a client: pick one, or add a new one right here. Then buying or
+// selling, and the address if there is one. It starts the journey the same way the client
+// card does (addToDealTracker), so a client never gets a duplicate open deal of the same kind.
+function nlNewDeal(opts){
+  opts=opts||{};
+  var st={ uid:'', name:'', q:'', newc:false, type:'buyer' };
+  var ov=document.getElementById('nl-nd'); if (ov) ov.remove();
+  ov=document.createElement('div'); ov.id='nl-nd';
+  ov.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:400;display:flex;align-items:flex-start;justify-content:center;padding:calc(40px + env(safe-area-inset-top,0px)) 14px 14px;overflow-y:auto;';
+  ov.onclick=function(e){ if (e.target===ov) ov.remove(); };
+  ov.innerHTML='<div style="background:var(--surface);border-radius:14px;width:100%;max-width:460px;box-shadow:0 12px 40px rgba(0,0,0,.2);">'
+    +'<div style="display:flex;align-items:center;justify-content:space-between;padding:14px 18px;border-bottom:1px solid var(--border);"><b style="font-size:15px;">New deal</b>'
+    +'<button onclick="document.getElementById(\'nl-nd\').remove()" style="background:none;border:none;font-size:20px;cursor:pointer;color:var(--text3);">&#x2715;</button></div>'
+    +'<div id="nl-nd-b" style="padding:16px 18px 18px;"></div></div>';
+  document.body.appendChild(ov);
+  var esc=partnerEsc;
+  var clients=function(){ return (myBuyers&&myBuyers.length?myBuyers:(allBuyers||[])).filter(function(b){ return b && b.role!=='agent' && b.role!=='lender'; }); };
+  var cname=function(b){ return (((b.firstName||'')+' '+(b.lastName||'')).trim()) || b.email || 'Client'; };
+  var seg=function(k,label){ var on=st.type===k; return '<button data-t="'+k+'" class="nlnd-t" style="flex:1;padding:9px;border-radius:9px;font-weight:600;font-size:13.5px;font-family:inherit;cursor:pointer;border:1px solid '+(on?'var(--green)':'var(--border)')+';background:'+(on?'var(--green)':'var(--surface)')+';color:'+(on?'#fff':'var(--text2)')+';">'+label+'</button>'; };
+  var draw=function(focus){
+    var b=document.getElementById('nl-nd-b'); if (!b) return;
+    var who;
+    if (st.uid) who='<div style="display:flex;align-items:center;gap:8px;padding:10px 12px;border:1px solid var(--green-md,#B9D8CB);background:var(--green-lt);border-radius:9px;"><span>\ud83d\udc64</span><b style="flex:1;">'+esc(st.name)+'</b><button id="nlnd-chg" style="background:none;border:none;color:var(--text3);cursor:pointer;font-size:12.5px;text-decoration:underline;">Change</button></div>';
+    else if (st.newc) who='<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">'
+      +'<input id="nlnd-first" placeholder="First name" style="padding:9px 10px;border:1px solid var(--border);border-radius:8px;font-size:14px;min-width:0;"/>'
+      +'<input id="nlnd-last" placeholder="Last name" style="padding:9px 10px;border:1px solid var(--border);border-radius:8px;font-size:14px;min-width:0;"/>'
+      +'<input id="nlnd-email" type="email" placeholder="Email (optional)" style="padding:9px 10px;border:1px solid var(--border);border-radius:8px;font-size:14px;min-width:0;"/>'
+      +'<input id="nlnd-phone" type="tel" placeholder="Phone (optional)" style="padding:9px 10px;border:1px solid var(--border);border-radius:8px;font-size:14px;min-width:0;"/></div>'
+      +'<button id="nlnd-pick" style="background:none;border:none;color:var(--text3);cursor:pointer;font-size:12.5px;text-decoration:underline;padding:6px 0 0;">Pick an existing client instead</button>';
+    else {
+      var q=st.q.trim().toLowerCase();
+      var list=q ? clients().filter(function(x){ return (cname(x)+' '+(x.email||'')+' '+(x.phone||'')).toLowerCase().indexOf(q)!==-1; }).slice(0,30) : [];
+      who='<input id="nlnd-q" placeholder="Search your clients by name" value="'+esc(st.q)+'" autocomplete="off" style="width:100%;box-sizing:border-box;padding:10px 12px;border:1px solid var(--border);border-radius:9px;font-size:14px;"/>'
+        +(list.length ? '<div style="max-height:220px;overflow-y:auto;margin-top:6px;border:1px solid var(--border);border-radius:9px;">'+list.map(function(x){ return '<div class="nlnd-c" data-u="'+esc(x.uid)+'" style="padding:9px 12px;border-bottom:1px solid var(--border);cursor:pointer;font-size:13.5px;"><b>'+esc(cname(x))+'</b>'+(x.email?'<span style="color:var(--text3);font-size:12px;"> \u00b7 '+esc(x.email)+'</span>':'')+'</div>'; }).join('')+'</div>'
+          : (q ? '<div style="font-size:12.5px;color:var(--text3);margin-top:6px;">No client by that name.</div>' : ''))
+        +'<button id="nlnd-new" class="btn btn-sm" style="margin-top:8px;">+ New client'+(q && !list.length ? ': '+esc(st.q.trim()) : '')+'</button>';
+    }
+    b.innerHTML='<div class="flabel">Client</div>'+who
+      +'<div class="flabel" style="margin-top:14px;">Buying or selling?</div><div style="display:flex;gap:8px;">'+seg('buyer','Buying')+seg('seller','Selling')+'</div>'
+      +'<div class="flabel" style="margin-top:14px;">Property address <span style="font-weight:400;color:var(--text3);">(optional)</span></div>'
+      +'<input id="nlnd-addr" placeholder="'+(st.type==='seller'?'The home they\u2019re selling':'Add it when you write an offer')+'" value="'+esc(st.addr||'')+'" style="width:100%;box-sizing:border-box;padding:10px 12px;border:1px solid var(--border);border-radius:9px;font-size:14px;"/>'
+      +'<div id="nlnd-err" style="color:#DC2626;font-size:12.5px;margin-top:8px;"></div>'
+      +'<button id="nlnd-go" class="btn btn-g" style="width:100%;margin-top:10px;padding:11px;font-size:14px;">Create deal</button>';
+    var ai=document.getElementById('nlnd-addr'); ai.oninput=function(){ st.addr=ai.value; };
+    try { if (typeof setupPlacesAC==='function') setupPlacesAC('nlnd-addr'); } catch(_){}
+    b.querySelectorAll('.nlnd-t').forEach(function(x){ x.onclick=function(){ st.type=x.dataset.t; var f=['nlnd-first','nlnd-last','nlnd-email','nlnd-phone'].map(function(i){ var e=document.getElementById(i); return e?e.value:''; }); draw(); ['nlnd-first','nlnd-last','nlnd-email','nlnd-phone'].forEach(function(i,n){ var e=document.getElementById(i); if (e) e.value=f[n]; }); }; });
+    var qi=document.getElementById('nlnd-q');
+    if (qi) { qi.oninput=function(){ st.q=qi.value; draw(true); }; if (focus!==false) { qi.focus(); qi.setSelectionRange(qi.value.length, qi.value.length); } }
+    b.querySelectorAll('.nlnd-c').forEach(function(x){ x.onclick=function(){ var c=clients().find(function(y){ return y.uid===x.dataset.u; }); if (!c) return; st.uid=c.uid; st.name=cname(c); draw(false); }; });
+    var nb=document.getElementById('nlnd-new'); if (nb) nb.onclick=function(){ var pre=st.q.trim().split(/\s+/); st.newc=true; draw(false); var f=document.getElementById('nlnd-first'), l=document.getElementById('nlnd-last'); if (pre[0]) { f.value=pre[0]; l.value=pre.slice(1).join(' '); } (pre[0]?l:f).focus(); };
+    var pk=document.getElementById('nlnd-pick'); if (pk) pk.onclick=function(){ st.newc=false; draw(); };
+    var cg=document.getElementById('nlnd-chg'); if (cg) cg.onclick=function(){ st.uid=''; st.name=''; draw(); };
+    document.getElementById('nlnd-go').onclick=function(){ _nlNewDealGo(st, opts, this); };
+  };
+  draw();
+}
+window.nlNewDeal=nlNewDeal;
+async function _nlNewDealGo(st, opts, btn){
+  var err=document.getElementById('nlnd-err'), say=function(m){ if (err) err.textContent=m; };
+  var addr=((document.getElementById('nlnd-addr')||{}).value||'').trim();
+  var uid=st.uid;
+  if (!uid && !st.newc) { say('Pick a client, or tap + New client.'); return; }
+  btn.disabled=true; btn.textContent='Creating\u2026';
+  try {
+    if (!uid) {
+      var first=((document.getElementById('nlnd-first')||{}).value||'').trim(), last=((document.getElementById('nlnd-last')||{}).value||'').trim();
+      var email=((document.getElementById('nlnd-email')||{}).value||'').trim().toLowerCase(), phone=((document.getElementById('nlnd-phone')||{}).value||'').trim();
+      if (!first) { say('Type the client\u2019s first name.'); btn.disabled=false; btn.textContent='Create deal'; return; }
+      // Same client record + Add Contact makes.
+      uid='contact_'+Date.now()+'_'+Math.random().toString(36).substring(2,7);
+      var data={ firstName:first, lastName:last, email:email, phone:phone, agentId:userProfile.agentId||'', lenderId:'none',
+        role:st.type==='seller'?'seller':'buyer', journeyType:st.type, leadType:st.type, crmStatus:'pipeline', segment:'',
+        agentNotes:null, notesUpdatedAt:null, currentStep:0, currentSellerStep:0, portalAccess:false, isContact:true,
+        mailingAddress:null, createdAt:fb.serverTimestamp(), lastActive:fb.serverTimestamp() };
+      await fb.setDoc(fb.doc(fb.db,'users',uid), data);
+      try { fireZapierWebhook(userProfile.agentId||'', data).catch(function(){}); } catch(_){}
+      await loadBuyersForAgent();
+    }
+    var before={}; (_deals||[]).forEach(function(d){ before[d.id]=1; });
+    var ov=document.getElementById('nl-nd'); if (ov) ov.remove();
+    await addToDealTracker(uid, st.type);
+    var made=(_deals||[]).find(function(d){ return !before[d.id] && d.clientUid===uid && d.dealType===st.type; });
+    var deal=made || (_deals||[]).find(function(d){ return d.clientUid===uid && d.dealType===st.type; });
+    if (!made && deal && typeof showToast==='function') showToast((st.name||'This client')+' already has an open '+(st.type==='seller'?'seller':'buyer')+' deal. Opened it.');
+    if (made && addr && addr!==(made.address||'')) {
+      made.address=addr;
+      try { await fb.updateDoc(_dealDoc(made.id), { address:addr }); } catch(e){ console.log('nlNewDeal addr:', e.message); }
+      try { filterDeals(_activeFilter); } catch(_){}
+    }
+    if (deal && opts.docs) setTimeout(function(){ try { dtOpen(deal.id,'docs'); nsStartDocFor(deal.id); } catch(e){} }, 500);
+  } catch(e){ say(e.message||'That didn\u2019t work. Try again.'); btn.disabled=false; btn.textContent='Create deal'; }
+}
+window._nlNewDealGo=_nlNewDealGo;
 
 function ndSetType(type) {
   window._ndType = type;
