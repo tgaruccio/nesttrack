@@ -42251,14 +42251,20 @@ window.openSendDocsModal = openSendDocsModal;
 // Email on a deal: whatever's ticked (files and signing documents); nothing ticked lists everything, none ticked.
 function ddEmail(dealId){
   var deal=_ddDeal(dealId); if (!deal) return;
-  var sel=_sg.sel[dealId]||{}, items=[];
-  (_sg.lists[dealId]||[]).filter(function(d){ return !d.archived; }).forEach(function(d){
-    var signed=d.status==='done' ? (deal.documents||[]).find(function(x){ return x.signDocId===d.id && x.url; }) : null;
-    items.push({ name:d.name+(d.status==='done'?' (signed)':''), url:signed?signed.url:'', signId:signed?'':d.id, pre:!!sel[d.id] });
-  });
-  _ddFiles(deal).forEach(function(x){ items.push({ name:x.f.name||'Document', url:x.f.url, pre:!!sel[x.key] }); });
+  var items=_ddEmailItems(deal, _sg.sel[dealId]||{});
   if (!items.length) { alert('Nothing to email yet. Add a document first.'); return; }
   openSendDocsModal(dealId, { items:items, allowNoDoc:true });
+}
+// Everything on a deal that can go out by email: its signing documents (signed copy, or the
+// current PDF of one not finished) and its files. `pre` says which start ticked.
+function _ddEmailItems(deal, pre){
+  var items=[];
+  (_sg.lists[deal.id]||[]).filter(function(d){ return !d.archived; }).forEach(function(d){
+    var signed=d.status==='done' ? (deal.documents||[]).find(function(x){ return x.signDocId===d.id && x.url; }) : null;
+    items.push({ name:d.name+(d.status==='done'?' (signed)':''), url:signed?signed.url:'', signId:signed?'':d.id, pre:typeof pre==='function' ? pre(d, true) : !!pre[d.id] });
+  });
+  _ddFiles(deal).forEach(function(x){ items.push({ name:x.f.name||'Document', url:x.f.url, pre:typeof pre==='function' ? pre(x.f, false) : !!pre[x.key] }); });
+  return items;
 }
 window.ddEmail = ddEmail;
 
@@ -42477,7 +42483,10 @@ function draftTCTask(dealId, key){
     _dealAgentRows(deal).slice().reverse().forEach(function(a){ lines.unshift(a.role+': '+a.name+(a.brokerage?(', '+a.brokerage):'')+(a.email?(' \u00b7 '+a.email):'')+(a.phone?(' \u00b7 '+a.phone):'')); });
     if (lines.length) msg += '\n\nTransaction contacts:\n' + lines.join('\n');
   }
-  openSendDocsModal(dealId, { recipientRoles:t.roles, subject:subj, message:msg, allowNoDoc:true });
+  // The same documents the deal's Email button offers: signing documents and files. Files and finished
+  // signed copies start ticked (as before); documents still out or in draft start unticked.
+  var open=function(){ openSendDocsModal(dealId, { items:_ddEmailItems(deal, function(x, isSign){ return isSign ? x.status==='done' : true; }), recipientRoles:t.roles, subject:subj, message:msg, allowNoDoc:true }); };
+  if (_sg.lists[dealId]) open(); else sgLoadList(dealId, true, true).then(open, open);
 }
 window.draftTCTask = draftTCTask;
 async function removeDealParty(dealId, idx) {
