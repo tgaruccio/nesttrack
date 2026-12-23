@@ -29424,6 +29424,18 @@ function openListingModal(l) {
     + '<button class="btn btn-g" onclick="saveListing(\''+( isEdit?l.id:'')+'\')">Save Listing</button>'
     + '</div></div></div></div>';
   document.body.insertAdjacentHTML('beforeend', html);
+  // New layout: this is Offer settings. Home details and the giveaway live in Open house (and come
+  // from the listing page); the inputs stay hidden here so saving keeps their values.
+  if (isEdit && typeof _nlOn==='function' && _nlOn()) {
+    try {
+      var _ov=document.getElementById('listing-modal-overlay');
+      var _ttl=_ov.querySelector('div[style*="font-weight:600;font-size:15px"]'); if (_ttl) _ttl.textContent='Offer settings';
+      [document.getElementById('lm-beds') && document.getElementById('lm-beds').closest('div[style*="grid-template-columns"]'),
+       document.getElementById('lm-description') && document.getElementById('lm-description').parentElement,
+       document.getElementById('lm-giveaway') && document.getElementById('lm-giveaway').closest('div[style*="green-lt"]')
+      ].forEach(function(el){ if (el) el.style.display='none'; });
+    } catch(e){}
+  }
   // Initialize searchable client dropdown
   createClientSearchDropdown('lm-client-search', function(){}, 'Search clients...');
   // Pre-select existing client if editing
@@ -38302,7 +38314,7 @@ function _dealTabActive(dealId){
     // New layout: a seller deal with no listing yet opens on Listing, where Set up listing is.
     var _d0=_nlHasListingTab(dealId) ? (window._deals||[]).find(function(x){ return x.id===dealId; }) : null;
     // Until the listing is set up (offer page and listing page), a seller deal opens on Listing.
-    t = (_d0 && !_d0.landingPageId && dealStatusFromStep(_d0)!=='Closed') ? 'listing' : 'timeline';
+    t = (_d0 && !_d0.offerListingId && !(typeof _dtListingFor==='function' && _dtListingFor(_d0)) && dealStatusFromStep(_d0)!=='Closed') ? 'listing' : 'timeline';
   }
   if (t==='listing' && !_nlHasListingTab(dealId)) t='timeline';
   return t;
@@ -38381,7 +38393,7 @@ async function _nlListingLoad(dealId){
   if (!l) {
     host.innerHTML='<div style="text-align:center;padding:26px 14px;border:1px dashed var(--border2);border-radius:12px;">'
       +'<div style="font-size:15px;font-weight:600;margin-bottom:4px;">Set up this listing</div>'
-      +'<div style="font-size:13px;color:var(--text3);margin-bottom:14px;">One tap makes the offer page (the link for the MLS) and the listing page. Offers, open house and seller reports all run from here.</div>'
+      +'<div style="font-size:13px;color:var(--text3);margin-bottom:14px;">One tap turns on the offer link for the MLS, open house sign-in and seller reports for this home. A public listing page is optional, later.</div>'
       +'<button class="btn btn-g" id="nl-setup-'+dealId+'" onclick="nlSetupListing(\''+dealId+'\',this)" style="padding:10px 22px;font-size:14px;">Set up listing</button></div>';
     return;
   }
@@ -38426,19 +38438,24 @@ async function _nlListingLoad(dealId){
   var _lpId = deal.landingPageId || (_pg && _pg.id) || '';
   var _lpDone = !!(_pg && String(_pg.description||'').trim());
   var _offDone = !_miss.length;
-  var _openLp = _lpId ? 'dtClose();_goLpOpen(\''+_lpId+'\')' : 'nlSetupListing(\''+dealId+'\',this)';
+  var _openLp = _lpId ? 'dtClose();_goLpOpen(\''+_lpId+'\')' : 'nlSetupListing(\''+dealId+'\',this,{page:true})';
   var _step=function(n, done, title, sub, label, fn){ return '<div style="display:flex;align-items:center;gap:10px;padding:9px 0;'+(n>1?'border-top:1px solid #EAD7C0;':'')+'">'
       +'<span style="flex:none;width:24px;height:24px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-size:12.5px;font-weight:700;'+(done?'background:#2F6B57;color:#fff;':'background:#fff;color:#8A5A2B;border:1px solid #E8C9A8;')+'">'+(done?'\u2713':n)+'</span>'
       +'<div style="flex:1;min-width:0;"><div style="font-size:13.5px;font-weight:600;color:'+(done?'var(--text3)':'#8A5A2B')+';">'+title+'</div>'+(done?'':'<div style="font-size:12px;color:#8A5A2B;margin-top:1px;">'+sub+'</div>')+'</div>'
       +(done?'':act(label, fn, true))+'</div>'; };
-  var html=((_offDone && _lpDone) ? '' : '<div style="background:#FBF6EE;border:1px solid #E8C9A8;border-radius:12px;padding:6px 14px;margin-bottom:12px;">'
+  // Offers, open house and seller reports already work; these make it look right and fill the net sheet.
+  var _showCard = !_offDone || (_lpId && !_lpDone);
+  var html=(!_showCard ? '' : '<div style="background:#FBF6EE;border:1px solid #E8C9A8;border-radius:12px;padding:6px 14px;margin-bottom:12px;">'
+      +'<div style="font-size:12px;color:#8A5A2B;padding:6px 0 2px;">Offers, open house and seller reports are on. To finish:</div>'
       +_step(1, _offDone, 'Offer settings', 'Add the '+_miss.join(', ').replace(/, ([^,]*)$/,' and $1')+'. The offer page and the seller\u2019s net sheet use these.', 'Offer settings', 'openEditListingModal(\''+lid+'\')')
-      +_step(2, _lpDone, 'Listing page', _lpId ? 'Add the MLS sheet, photos and description. They fill the offer page and open house.' : 'Make the listing page for this home.', _lpId ? 'Listing page' : 'Set up listing page', _openLp)
+      +(_lpId ? _step(2, _lpDone, 'Listing page', 'Add the MLS sheet, photos and description. They fill the offer page and open house.', 'Listing page', _openLp)
+              : '<div style="display:flex;align-items:center;gap:10px;padding:9px 0;border-top:1px solid #EAD7C0;"><span style="flex:none;width:24px;height:24px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-size:12.5px;font-weight:700;background:#fff;color:#8A5A2B;border:1px solid #E8C9A8;">2</span><div style="flex:1;min-width:0;"><div style="font-size:13.5px;font-weight:600;color:#8A5A2B;">Listing page <span style="font-weight:400;">(optional)</span></div><div style="font-size:12px;color:#8A5A2B;margin-top:1px;">A public page for this home on your website.</div></div>'+act('Make listing page', _openLp)+'</div>')
       +'</div>')
     +'<div class="lt-acts">'
     +act('Copy offer link for MLS','copyOfferLink(\''+encodeURIComponent(link)+'\')')
     +(_offDone ? act('Offer settings','openEditListingModal(\''+lid+'\')') : '')
     +(_lpDone && _lpId ? act('Listing page', _openLp) : '')
+    +(!_lpId && !_showCard ? act('Make listing page', _openLp) : '')
     +'</div>'
     +'<div class="lt-seg">'+seg('offers','Offers'+(n?' ('+n+')':''))+seg('openhouse','Open house')+seg('reports','Seller reports'+(due?' \u2022':''))+'</div>'
     +'<div id="nl-lst-body-'+dealId+'"></div>';
@@ -38451,10 +38468,24 @@ async function _nlListingLoad(dealId){
     var _e=_nlOmEl();
     if (!(window._nlOmLid===lid && _e && _e.innerHTML)) { window._nlOmLid=lid; viewOffers(lid); }
   } else if (sub==='openhouse') {
+    // The home as open house visitors see it: from the listing page when there is one.
+    var _src=_pg||{}, _g=function(k){ var v=_src[k]; return (v!==undefined&&v!==null&&String(v).trim()!=='') ? v : l[k]; };
+    var _facts=[]; if (_g('beds')) _facts.push(_g('beds')+' bd'); if (_g('baths')) _facts.push(_g('baths')+' ba');
+    if (_g('sqft')) _facts.push(Number(String(_g('sqft')).replace(/[^0-9.]/g,'')).toLocaleString('en-US')+' sq ft'); if (_g('yearBuilt')) _facts.push('built '+_g('yearBuilt'));
+    var _desc=String(_g('description')||'').trim();
     body.innerHTML='<div class="lt-box">'
-      +'<div style="font-size:13px;color:var(--text3);margin-bottom:12px;">Visitors scan the QR to sign in. The page uses this listing\u2019s photo and description.</div>'
-      +'<div class="lt-acts">'+act('Open house QR & sign-in','showOpenHouseQRFromListing(\''+lid+'\',\''+esc(l.address)+'\')',true)
-      +act('Edit description & giveaway','openEditListingModal(\''+lid+'\')')+'</div></div>';
+      +'<div style="font-size:13px;color:var(--text3);margin-bottom:10px;">Visitors scan the QR to sign in, then see the home'+(_pg?' (from your listing page)':'')+'.</div>'
+      +(_facts.length||_desc ? '<div style="background:var(--surface2);border-radius:10px;padding:10px 12px;margin-bottom:12px;">'
+          +(_facts.length?'<div style="font-size:13.5px;font-weight:600;">'+partnerEsc(_facts.join(' \u00b7 '))+'</div>':'')
+          +(_desc?'<div style="font-size:12.5px;color:var(--text2);margin-top:4px;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;">'+partnerEsc(_desc)+'</div>':'')+'</div>'
+        : '<div style="font-size:12.5px;color:#8A5A2B;background:#FBF6EE;border-radius:10px;padding:10px 12px;margin-bottom:12px;">No beds, baths or description yet. They come from the listing page.</div>')
+      +'<div class="lt-acts" style="margin-bottom:12px;">'+act('Open house sign-in & QR','showOpenHouseQRFromListing(\''+lid+'\',\''+esc(l.address)+'\')',true)
+      +act(_lpId ? 'Edit on listing page' : 'Make listing page', _openLp)+'</div>'
+      +'<div style="border-top:1px solid var(--border);padding-top:12px;">'
+      +'<label style="display:flex;align-items:center;gap:9px;cursor:pointer;font-size:13.5px;font-weight:600;"><input type="checkbox" id="lt-gv-'+dealId+'"'+(l.giveawayEnabled?' checked':'')+' style="width:17px;height:17px;"/>Giveaway drawing for visitors who sign in</label>'
+      +'<div style="display:flex;gap:6px;margin-top:8px;"><input id="lt-gvp-'+dealId+'" value="'+partnerEsc(l.giveawayPrize||'$100 Amazon Gift Card')+'" placeholder="Prize" style="flex:1;min-width:0;padding:8px 10px;border:1px solid var(--border);border-radius:8px;font-size:13px;"/>'
+      +'<button class="lt-act" onclick="_nlSaveGiveaway(\''+dealId+'\',\''+lid+'\',this)">Save</button></div></div>'
+      +'</div>';
   } else {
     var last=lastMs ? new Date(lastMs).toLocaleDateString('en-US',{month:'short',day:'numeric'}) : 'Never';
     var draft=(l.aiReportDraft && l.aiReportDraft.at && !l.aiReportDraft.appliedAt);
@@ -38520,7 +38551,8 @@ window._nlShowReport=_nlShowReport;
 window._nlListingLoad=_nlListingLoad;
 // One tap: makes the offer page and the listing page together (or links ones that already exist),
 // using the same steps as the go-live setup, without its checklist.
-async function nlSetupListing(dealId, btn){
+async function nlSetupListing(dealId, btn, opts){
+  opts = opts || {};
   var d=(window._deals||[]).find(function(x){ return x.id===dealId; }); if (!d) return;
   if (btn) { btn.disabled=true; btn.textContent='Setting up\u2026'; }
   try {
@@ -38533,11 +38565,13 @@ async function nlSetupListing(dealId, btn){
     window._goLiveCtx=null; _goLiveCtx=null;
     _goLiveOpen(d);
     var m=document.getElementById('goLiveModal'); if (m) m.style.display='none';
-    if (_goLiveCtx && _goLiveCtx.dealId===dealId) {
+    if (_goLiveCtx && _goLiveCtx.dealId===dealId && !(opts.page && _goLiveCtx.pageId)) {
       // An existing listing page for this home is linked, not duplicated.
       if (!_goLiveCtx.pageId) { try { var h=await _homeFind({ dealId:dealId, address:d.address }); if (h && h.page) _goLiveCtx.pageId=h.page.id; } catch(e){} }
-      var mk=document.getElementById('goLiveMake'); if (mk && !mk.disabled) mk.checked=true;
-      var lp=document.getElementById('goLiveLp'); if (lp && !lp.disabled) lp.checked=true;
+      // Set up listing = the listing record (offers, open house, seller reports). The public listing
+      // page is its own, optional step (opts.page).
+      var mk=document.getElementById('goLiveMake'); if (mk && !mk.disabled) mk.checked=!opts.page;
+      var lp=document.getElementById('goLiveLp'); if (lp && !lp.disabled) lp.checked=!!opts.page;
       await _goLiveSave();
     }
     try { await loadListings(); } catch(e){}
@@ -38551,6 +38585,16 @@ async function nlSetupListing(dealId, btn){
 window.nlSetupListing=nlSetupListing;
 function _nlLstGo(dealId, sub){ window._nlLstSub[dealId]=sub; if (sub!=='offers') _nlOmHome(); else window._nlOmLid=''; _nlListingLoad(dealId); }
 window._nlLstGo=_nlLstGo;
+async function _nlSaveGiveaway(dealId, lid, btn){
+  var on=!!(document.getElementById('lt-gv-'+dealId)||{}).checked, prize=((document.getElementById('lt-gvp-'+dealId)||{}).value||'').trim()||'$100 Amazon Gift Card';
+  btn.disabled=true; btn.textContent='Saving\u2026';
+  try {
+    await fb.updateDoc(fb.doc(fb.db,'offer_listings',lid), { giveawayEnabled:on, giveawayPrize:prize });
+    var l=(_listings||[]).find(function(x){ return x.id===lid; }); if (l) { l.giveawayEnabled=on; l.giveawayPrize=prize; }
+    btn.textContent='Saved'; setTimeout(function(){ btn.disabled=false; btn.textContent='Save'; }, 1400);
+  } catch(e){ btn.disabled=false; btn.textContent='Save'; alert('That didn\u2019t save: '+e.message); }
+}
+window._nlSaveGiveaway=_nlSaveGiveaway;
 async function _nlWriteReport(lid){
   // The builder reads showings from the ShowingTime feed that Seller Reports normally loads first.
   try { if (!_srShowings || !_srShowings.length) _srShowings = (await loadShowingTimeFeed()) || []; } catch(e){}
