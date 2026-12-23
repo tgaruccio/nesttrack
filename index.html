@@ -29547,6 +29547,8 @@ async function saveListing(existingId) {
     var ov = document.getElementById('listing-modal-overlay');
     if (ov) ov.remove();
     await renderOfferManager();
+    // Saved from a deal's Listing tab: redraw it so "Finish this listing" updates.
+    try { if (window._dtOpenId && document.getElementById('nl-lst-'+window._dtOpenId)) { window._nlOmLid=''; _nlListingLoad(window._dtOpenId); } } catch(_){}
     // Its photo fills the linked deal and landing page if they have none.
     if (photoUrl && typeof ntPhotoSync==='function') ntPhotoSync({ offerListingId: existingId || (savedRef && savedRef.id), address: address, photo: photoUrl, changed: photoUrl !== _prevPhoto });
   } catch(e) { alert('Failed to save listing: '+e.message); }
@@ -38372,7 +38374,14 @@ async function _nlListingLoad(dealId){
   var seg=function(k,label){ return '<button class="dtb'+(k===sub?' on':'')+'" onclick="_nlLstGo(\''+dealId+'\',\''+k+'\')">'+label+'</button>'; };
   var esc=function(x){ return partnerEsc(String(x||'')).replace(/'/g,'\\\''); };
   var link=location.origin+location.pathname+'#offer='+(l.code||'');
-  var html='<div class="lt-acts">'
+  // What the offer page and open house still need. The link works without these, but it looks bare.
+  var _miss=[]; if (!l.photoUrl && !(Array.isArray(l.photos)&&l.photos.length)) _miss.push('photo'); if (!l.listPrice) _miss.push('price');
+  if (!l.beds && !l.baths) _miss.push('beds & baths'); if (!l.description) _miss.push('description');
+  var html=(_miss.length ? '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:#FBF6EE;border:1px solid #E8C9A8;border-radius:12px;padding:12px 14px;margin-bottom:12px;">'
+      +'<div style="flex:1;min-width:200px;"><div style="font-size:13.5px;font-weight:600;color:#8A5A2B;">Finish this listing</div>'
+      +'<div style="font-size:12.5px;color:#8A5A2B;margin-top:2px;">Your offer link already works. Add the '+_miss.join(', ')+' so buyers\u2019 agents and open house visitors see the home.</div></div>'
+      +act('Fill in listing','openEditListingModal(\''+lid+'\')',true)+'</div>' : '')
+    +'<div class="lt-acts">'
     +act('Edit listing','openEditListingModal(\''+lid+'\')')
     +act('Copy offer link','copyOfferLink(\''+encodeURIComponent(link)+'\')')
     +(deal.landingPageId ? act('Listing page','dtClose();_goLpOpen(\''+deal.landingPageId+'\')') : '')
@@ -38664,7 +38673,10 @@ function _dealFullCards(deals) {
       +'<div class="dt-fpic">'+(typeof _nsPic==='function' ? _nsPic(deal) : '')
       +'<label title="'+(deal.photoUrl?'Change photo':'Add a photo')+'" onclick="event.stopPropagation()"><span>'+(deal.photoUrl?'Edit':'+ Photo')+'</span><input type="file" accept="image/*" style="display:none;" onchange="dealPhotoUpload(event,\''+deal.id+'\')"/></label></div>'
       +'<div style="flex:1;min-width:0;">'
-      +'<div class="dt-fname">'+(hasAddr ? partnerEsc(_ap.street) : (deal.dealType==='seller' ? 'Preparing to list' : 'House hunting'))+'</div>'
+      +'<div class="dt-fname">'+(hasAddr ? partnerEsc(_ap.street) : (deal.dealType==='seller' ? 'Preparing to list' : 'House hunting'))
+        // New layout: edit the address right where it shows.
+        +((typeof _nlOn==='function' && _nlOn()) ? ' <button onclick="event.stopPropagation();editDealAddress(\''+deal.id+'\')" title="'+(hasAddr?'Edit address':'Add address')+'" style="background:none;border:1px solid var(--border);border-radius:7px;padding:1px 7px;font:500 11.5px DM Sans,sans-serif;color:var(--text3);cursor:pointer;vertical-align:middle;margin-left:4px;">'+(hasAddr?'\u270e Edit':'+ Address')+'</button>' : '')
+        +'</div>'
       +(hasAddr && _ap.rest ? '<div class="dt-fcity">'+partnerEsc(_ap.rest)+'</div>' : '')
       +'<div class="dt-fsub">'+partnerEsc(deal.clientName||'Unlinked')+(clientStep?' \u00b7 Step '+clientStep:'')+' \u00b7 '+autoStatus+'</div>'
       +'<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;">'+_sideTag+(function(){ var n=_adDays(deal.closingDate); return (autoStatus!=='Closed' && n!=null && n>=0) ? '<span class="dt-tg" style="background:var(--surface2);color:var(--text2);">'+(n===0?'Closes today':'Closes in '+n+' day'+(n===1?'':'s'))+'</span>' : ''; })()+'</div>'
@@ -38754,7 +38766,7 @@ function _dealFullCards(deals) {
       +(!deal.clientUid && deal.nsFolder && typeof _nlOn==='function' && _nlOn() ? '<button class="btn btn-sm btn-g" onclick="dtClose();nsAddClient(\''+deal.id+'\')">+ Add client</button>':'')
       +(deal.clientUid?'<button class="btn btn-sm" onclick="dtClose();openDealRoom(\''+deal.clientUid+'\')">Chat</button>':'')
       +(deal.offerListingId && !_nlHasListingTab(deal.id)?'<button class="btn btn-sm" onclick="dtClose();switchAgentTab(\'offers\');renderOfferManager()">Offers</button>':'')
-      +'<button class="btn btn-sm" onclick="editDealAddress(\''+deal.id+'\')">Address</button>'
+      +((typeof _nlOn==='function' && _nlOn()) ? '' : '<button class="btn btn-sm" onclick="editDealAddress(\''+deal.id+'\')">Address</button>')
       +(deal.clientUid?'<button class="btn btn-sm" onclick="emailDealDates(\''+deal.id+'\')">Send timeline</button>':'')
       +'<select onchange="setDealType(\''+deal.id+'\',this.value)" title="Deal type" style="font-size:12px;padding:4px 6px;border:1px solid var(--border2);border-radius:var(--r-sm);background:var(--surface);color:var(--text);font-family:inherit;cursor:pointer;"><option value="buyer"'+(deal.dealType!=='seller'?' selected':'')+'>Buyer</option><option value="seller"'+(deal.dealType==='seller'?' selected':'')+'>Seller</option></select>'
       +'<button class="btn btn-sm" onclick="deleteDeal(\''+deal.id+'\')" style="color:#B4553F;margin-left:auto;">Delete</button>'
@@ -42972,6 +42984,7 @@ async function editDealAddress(dealId) {
   var agentId = userProfile.agentId|| '';
   fb.updateDoc(_dealDoc(dealId),{address:newAddr}).then(function(){
     filterDeals(_activeFilter);
+    try { if (window._dtOpenId===dealId) _dtPop(); } catch(_){}
   });
 }
 window.editDealAddress = editDealAddress;
