@@ -38504,7 +38504,7 @@ function _dtCardHtml(deal){
   var extra='';
   try { var n=_dealNudge(deal, si.step); if (n) { var nm=n.closing ? 'Closing Day' : si.name(n.step);
     extra+='<div class="dt-cban" onclick="event.stopPropagation()">Should be at '+partnerEsc(nm)+'? <button onclick="setDealStep(\''+id+'\','+n.step+')">Move</button><button onclick="dealNudgeSkip(\''+id+'\','+n.step+')" style="color:var(--text3);">Not yet</button></div>'; } } catch(e){}
-  if (deal.dealType!=='seller' && has && st==='Pipeline' && deal.offerStatus!=='accepted')
+  if (deal.dealType!=='seller' && has && st==='Pipeline' && deal.offerStatus!=='accepted' && !(deal.nsFolder && !deal.clientUid))
     extra+='<div class="dt-cban" onclick="event.stopPropagation()">Offer out <button id="coach-offer-accepted" onclick="markOfferAccepted(\''+id+'\')">Accepted</button><button onclick="markOfferRejected(\''+id+'\')" style="color:#B4553F;">Rejected</button></div>';
   // New layout: a seller deal's card shows its offer count, like Offer Manager's cards.
   if (deal.dealType==='seller' && typeof _nlOn==='function' && _nlOn()) {
@@ -38516,7 +38516,7 @@ function _dtCardHtml(deal){
   return '<div class="adx-card dt-card side-'+side+'" id="dt-card-'+id+'" onclick="dtOpen(\''+id+'\')"><div class="adx-pic">'+(typeof _nsPic==='function' ? _nsPic(deal) : '')+tag+'</div>'
     + '<div class="adx-body"><div class="adx-nm">'+(has ? partnerEsc(ap.street) : (deal.dealType==='seller' ? 'Preparing to list' : 'House hunting'))+'</div>'
     + (ap.rest ? '<div class="adx-city">'+partnerEsc(ap.rest)+'</div>' : '')
-    + '<div class="adx-sub">'+partnerEsc(deal.clientName||'Unlinked')+(price ? ' \u00b7 $'+Math.round(price).toLocaleString() : '')+'</div>'
+    + '<div class="adx-sub">'+((!deal.clientUid && deal.nsFolder) ? '<span style="color:#8A5A2B;">No client yet</span>' : partnerEsc(deal.clientName||'Unlinked'))+(price ? ' \u00b7 $'+Math.round(price).toLocaleString() : '')+'</div>'
     + '<div class="adx-line">'+line+'</div>'+extra
     + '<label class="dt-stg" onclick="event.stopPropagation()"><span>Stage</span><select id="coach-stage-'+id+'" data-coach-stage="1" onchange="setDealStep(\''+id+'\',parseInt(this.value))">'+si.opts+'</select></label>'
     + '</div><div class="dt-cfoot" onclick="event.stopPropagation()">'+_dtFootBtns(deal)+'</div></div>';
@@ -38734,6 +38734,7 @@ function _dealFullCards(deals) {
       +'<div id="dtab-comms-'+deal.id+'" class="dtabpane-'+deal.id+'" style="display:'+(_dealTabActive(deal.id)==='comms'?'':'none')+';">'+(typeof ibDealEmailsHtml==='function' ? ibDealEmailsHtml(deal.id, _dealTabActive(deal.id)==='comms') : '')+(renderDealComms(deal)||'<div style="font-size:12px;color:var(--text3);padding:10px 2px;">No messages logged yet — emails you send from this deal show up here.</div>').replace('<details style="margin-bottom:8px;">','<details open style="margin-bottom:8px;">')+'</div>'
       +'<div style="display:flex;gap:6px;flex-wrap:wrap;padding-top:8px;border-top:1px solid var(--border);">'
       +(deal.clientUid?'<button class="btn btn-sm btn-g" onclick="dtClose();openBuyerDetail(\''+deal.clientUid+'\')">'+partnerEsc(deal.clientName||'Client')+'</button>':'')
+      +(!deal.clientUid && deal.nsFolder && typeof _nlOn==='function' && _nlOn() ? '<button class="btn btn-sm btn-g" onclick="dtClose();nsAddClient(\''+deal.id+'\')">+ Add client</button>':'')
       +(deal.clientUid?'<button class="btn btn-sm" onclick="dtClose();openDealRoom(\''+deal.clientUid+'\')">Chat</button>':'')
       +(deal.offerListingId && !_nlHasListingTab(deal.id)?'<button class="btn btn-sm" onclick="dtClose();switchAgentTab(\'offers\');renderOfferManager()">Offers</button>':'')
       +'<button class="btn btn-sm" onclick="editDealAddress(\''+deal.id+'\')">Address</button>'
@@ -42118,7 +42119,10 @@ function nsDraw(){
   var nW=live.filter(_nsWaiting).length, nS=live.filter(function(d){ return d.status==='done'; }).length;
   if (seg) {
     var sb=function(k, label){ return '<button class="'+(_ns.st===k?'on':'')+'" onclick="nsSet(\'st\',\''+k+'\')">'+label+'</button>'; };
-    seg.innerHTML='<span class="ns-seg">'+sb('prop','Deals')+sb('all','All')+sb('waiting','Waiting'+(nW?' ('+nW+')':''))+sb('signed','Signed'+(nS?' ('+nS+')':''))+'</span>';
+    // New layout: no Deals view here (deals live on the Deals page); NestSign opens on Waiting.
+    var _nlNs = (typeof _nlOn==='function' && _nlOn());
+    if (_nlNs && _ns.st==='prop') _ns.st='waiting';
+    seg.innerHTML='<span class="ns-seg">'+(_nlNs ? '' : sb('prop','Deals'))+sb('all','All')+sb('waiting','Waiting'+(nW?' ('+nW+')':''))+sb('signed','Signed'+(nS?' ('+nS+')':''))+'</span>';
   }
   if (!all) { el.innerHTML='<div style="font-size:13px;color:var(--text3);padding:14px 2px;">Loading\u2026</div>'; return; }
   var q=String(_ns.q||'').trim().toLowerCase();
@@ -42340,7 +42344,11 @@ function nsNewFolder(then){
       data.id=ref.id; data._storedStatus=data.status; data.createdAt={ seconds:Date.now()/1000 };
       _deals.push(data);
       document.getElementById('ns-nf').remove();
-      _ns.st='prop'; window._nsSel=data.id; nsDraw();
+      if (typeof _nlOn==='function' && _nlOn()) {
+        // New layout: the new deal opens in its deal window (or goes straight on to its first document).
+        try { filterDeals(_activeFilter); } catch(_){}
+        if (typeof then!=='function') dtOpen(data.id, 'docs');
+      } else { _ns.st='prop'; window._nsSel=data.id; nsDraw(); }
       if (typeof then==='function') then(data);
     } catch(e){ btn.disabled=false; btn.textContent='Create deal'; document.getElementById('nsnf-err').textContent=e.message||'Could not create it. Try again.'; }
   };
@@ -43038,7 +43046,9 @@ function filterDeals(tab) {
   var q = (_dealSearch||'').trim().toLowerCase();
   var filtered = _deals.filter(function(d){
     if (!_dealIsMine(d)) return false;   // a teammate's deal belongs on the Team tab, not here
-    if (d.nsFolder && !d.clientUid) return false;   // a NestSign folder with no client yet isn't a journey
+    // A NestSign folder with no client yet isn't a journey. In the new layout it still shows here
+    // (NestSign has no deal grid there), with Add client on it.
+    if (d.nsFolder && !d.clientUid && !(typeof _nlOn==='function' && _nlOn())) return false;
     var status = dealStatusFromStep(d);
     var tabOk = (tab === 'pipeline') ? status === 'Pipeline'
       : (tab === 'active')   ? status === 'Listed'
