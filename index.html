@@ -29336,8 +29336,19 @@ window.copyOfferLink = copyOfferLink;
 function openNewListingModal() { openListingModal(null); }
 window.openNewListingModal = openNewListingModal;
 
-function openEditListingModal(id) {
-  var l = _listings.find(function(x){ return x.id===id; });
+async function openEditListingModal(id) {
+  // Always open on what's saved. The copy in memory can be older than the database (or missing,
+  // which opened an empty form and saved a second listing instead of this one).
+  var l = (_listings||[]).find(function(x){ return x.id===id; });
+  try {
+    var snap = await fb.getDoc(fb.doc(fb.db,'offer_listings',id));
+    if (snap.exists()) {
+      var fresh = Object.assign({ id: snap.id }, snap.data(), { offerCount: (l && l.offerCount) || 0 });
+      if (l) { Object.keys(l).forEach(function(k){ if (!(k in fresh)) delete l[k]; }); Object.assign(l, fresh); }
+      else { l = fresh; _listings.push(l); }
+    }
+  } catch(e){ console.log('openEditListingModal:', e.message); }
+  if (!l) { alert('Could not load this listing. Try again.'); return; }
   openListingModal(l);
 }
 window.openEditListingModal = openEditListingModal;
@@ -29524,6 +29535,8 @@ async function saveListing(existingId) {
     var savedRef;
     if (existingId) {
       await fb.updateDoc(fb.doc(fb.db,'offer_listings',existingId), data);
+      // Keep the copy in memory the same as what was just saved.
+      var _mem = (_listings||[]).find(function(x){ return x.id===existingId; }); if (_mem) { Object.assign(_mem, data); delete _mem.createdAt; }
     } else {
       savedRef = await fb.addDoc(fb.collection(fb.db,'offer_listings'), data);
       // Auto-create a linked "Listed" seller deal in the Deal Tracker for new listings —
