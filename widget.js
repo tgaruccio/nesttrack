@@ -79,7 +79,7 @@
     if(has('phone')) h+='<label class="ntw-label">Phone</label><input id="ntw-phone" type="tel" autocomplete="tel"/>';
     if(has('address')) h+='<label class="ntw-label">Address <span style="opacity:.6;font-weight:400;">(optional)</span></label><input id="ntw-address" autocomplete="street-address"/>';
     if(has('message')) h+='<label class="ntw-label">How can I help? <span style="opacity:.6;font-weight:400;">(optional)</span></label><textarea id="ntw-message" rows="3"></textarea>';
-    h+='<div aria-hidden="true" style="position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden;"><label>Website<input id="ntw-web" tabindex="-1" autocomplete="off"/></label></div>';
+    h+='<div aria-hidden="true" style="position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden;"><label>Leave this empty<input id="ntw-web" name="ntz_extra" tabindex="-1" autocomplete="new-password"/></label></div>';
     if(HC){ HCX=1+Math.floor(Math.random()*8); HCY=1+Math.floor(Math.random()*8);
       h+='<label class="ntw-label">Quick check: what is '+HCX+' + '+HCY+'?</label><input id="ntw-hc" inputmode="numeric" autocomplete="off" style="max-width:120px"/>'; }
     h+='<div class="ntw-err" id="ntw-err"></div>'
@@ -107,7 +107,7 @@
     if(!first){ cErr('Please enter your first name.'); return; }
     if(!email&&!phone){ cErr('Please add an email or phone so I can reach you.'); return; }
     // A bot: show the thank-you so it moves on, and send nothing.
-    if(val('ntw-web')||Date.now()-T0<2500){ thanks(); return; }
+    if(val('ntw-web')||Date.now()-T0<1500){ thanks(); return; }
     if(HC&&parseInt(val('ntw-hc'),10)!==HCX+HCY){ cErr('That answer to the quick check isn\u2019t right. Please try again.'); return; }
     var btn=document.getElementById('ntw-btn'); if(btn){ btn.disabled=true; btn.textContent='Sending\u2026'; }
     var noteParts=[];
