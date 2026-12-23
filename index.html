@@ -40396,7 +40396,9 @@ function _sgePeopleHtml(){
       + (on?'<em class="sp-tag" style="background:'+dot+';font-style:normal;">'+(moving?'This box':'Next box')+'</em>':'')+'</button>'; };
   var h='<div class="sp-h">'+(moving?'Who this box is for':'Who\u2019s it for')+'</div>'
     + row('me', '#374151', 'Me', count('me'));
-  roles.forEach(function(r){ var p=_sgePerson(r); h+=row(r, _sgColor(r), p.name||r, (p.name?r+' \u00b7 ':'')+count(r)); });
+  roles.forEach(function(r){ var p=_sgePerson(r); h+=row(r, _sgColor(r), p.name||r, (p.name?r+' \u00b7 ':'')+count(r));
+    if (_sgeCanRecast(r)) h+='<select class="sp-recast" data-from="'+partnerEsc(r)+'" title="Change who this person is on the form" style="margin:-2px 0 8px 32px;width:calc(100% - 32px);font-size:12px;padding:4px 6px;border-style:solid;">'
+      + _sgeFreeRoles(r).map(function(o){ return '<option'+(o===r?' selected':'')+'>'+partnerEsc(o)+'</option>'; }).join('')+'</select>'; });
   var more=_sgStd().filter(function(r){ return roles.indexOf(r)===-1 && r!==mine; });
   h+='<select id="sgp-more"><option value="">+ Add signer</option>'+more.map(function(r){ return '<option>'+partnerEsc(r)+'</option>'; }).join('')+'</select>';
   h+='<div style="font-size:11.5px;color:var(--text3);line-height:1.45;padding:12px 6px 0;">'+(moving?'Tap a person to move this box to them.':'Tap a person, then tap the page to place their boxes. Click a box to see or change who it\u2019s for.')+'</div>';
@@ -40437,6 +40439,45 @@ function _sgeUnpark(role){
   return back.length;
 }
 // Name boxes (Seller Name, Buyer 2…) take the names: from the deal on a deal, from the card on a one-off.
+function _sgeNameVals(){
+  var deal=_sgeDeal(), pf=SGE.dealId ? dtResolvePrefills(deal) : {}, v={};
+  Object.keys(SGE_NAME_BIND).forEach(function(role){ var p=_sgePerson(role); var k=SGE_NAME_BIND[role]; v[k]=(pf[k]||'') || (p.off ? '' : p.name); });
+  var join=function(a){ a=a.filter(Boolean); return a.length<=2 ? a.join(' and ') : a.slice(0,-1).join(', ')+' and '+a[a.length-1]; };
+  v.allBuyers=pf.allBuyers || join([v.buyerName,v.buyer2,v.buyer3,v.buyer4]);
+  v.allSellers=pf.allSellers || join([v.sellerName,v.seller2,v.seller3,v.seller4]);
+  var b1=_sgePerson('Buyer 1'), s1=_sgePerson('Seller 1');
+  v.buyerEmail=pf.buyerEmail || (b1.off?'':b1.email); v.sellerEmail=pf.sellerEmail || (s1.off?'':s1.email);
+  return v;
+}
+// ── Change who someone is on a one-off (Buyer 1 → Seller 1) before it's sent ──
+// Everything of theirs moves with them: boxes, spots taken off, their name and email. Name boxes that
+// were filled from the old role are refilled for the new one; anything typed by hand stays.
+function _sgeCanRecast(role){
+  if (!SGE || SGE.dealId || !SGE.doc || SGE.doc.status!=='draft' || !role || role==='me') return false;
+  return !SGE.items.some(function(i){ return i.role===role && (i.signedAt || i.locked); });
+}
+function _sgeFreeRoles(except){
+  var used=_sgeWhoRoles(), mine=_ptMySide(_sgeDeal());
+  var out=_sgStd().filter(function(r){ return r!==mine && (r===except || used.indexOf(r)===-1); });
+  if (except && out.indexOf(except)===-1) out.unshift(except);   // a role outside the usual list still shows as itself
+  return out;
+}
+function _sgeRecast(from, to){
+  if (!_sgeCanRecast(from) || !to || to===from) return false;
+  if (_sgeWhoRoles().indexOf(to)!==-1) { if (typeof showToast==='function') showToast(to+' is already someone on this document.'); return false; }
+  var before=_sgeNameVals();
+  SGE.items.forEach(function(i){ if (i.role===from) i.role=to; });
+  (SGE.parked||[]).forEach(function(i){ if (i.role===from) i.role=to; });
+  (SGE.people||[]).forEach(function(p){ if (p.role===from) p.role=to; });
+  if (SGE.owner===from) SGE.owner=to;
+  var after=_sgeNameVals();
+  SGE.items.forEach(function(i){
+    if (i.bind && before[i.bind]!==undefined && i.kind==='text' && !i.locked && !i.role && String(i.text||'')===String(before[i.bind]||'') && before[i.bind]!==after[i.bind]) i.text=after[i.bind]||'';
+  });
+  SGE.dirty=true; _sgeDrawAll(); _sgeToolbar();
+  if (typeof showToast==='function') showToast('Changed to '+to+'. Their boxes moved with them.');
+  return true;
+}
 function _sgeFillNames(){
   var deal=_sgeDeal(), pf=SGE.dealId ? dtResolvePrefills(deal) : {}, v={};
   Object.keys(SGE_NAME_BIND).forEach(function(role){ var p=_sgePerson(role); var k=SGE_NAME_BIND[role]; v[k]=(pf[k]||'') || (p.off ? '' : p.name); });
@@ -40456,7 +40497,9 @@ function sgeWho(opt){
   var mine=_ptMySide(deal);
   var row=function(role, isNew){ var p=_sgePerson(role), col=_sgColor(role), parkedN=(SGE.parked||[]).filter(function(i){ return i.role===role; }).length;
     return '<div class="sgw-row" data-role="'+partnerEsc(role)+'" style="border:1px solid var(--border);border-left:4px solid '+col+';border-radius:8px;padding:8px 10px;margin-bottom:8px;">'
-      + '<div style="display:flex;align-items:center;gap:6px;margin-bottom:5px;"><b style="font-size:12px;color:'+col+';">'+partnerEsc(role)+'</b>'
+      + '<div style="display:flex;align-items:center;gap:6px;margin-bottom:5px;">'+(_sgeCanRecast(role)
+          ? '<select class="sgw-role" title="Change who this person is on the form" style="font-size:12px;font-weight:700;color:'+col+';padding:3px 6px;border-radius:6px;width:auto;">'+_sgeFreeRoles(role).map(function(o){ return '<option'+(o===role?' selected':'')+'>'+partnerEsc(o)+'</option>'; }).join('')+'</select>'
+          : '<b style="font-size:12px;color:'+col+';">'+partnerEsc(role)+'</b>')
       + (p.known ? '<span style="font-size:11px;color:var(--text3);">from Parties</span>' : '')
       + (p.off ? '<span style="font-size:11px;color:var(--text3);">\u00b7 not signing this one'+(parkedN?' ('+parkedN+' spot'+(parkedN===1?'':'s')+' off)':'')+'</span>' : '')+'</div>'
       + '<div style="display:flex;gap:6px;flex-wrap:wrap;"><input class="sgw-name" placeholder="Name" value="'+partnerEsc(p.off?'':p.name)+'" style="flex:1;min-width:120px;font-size:14px;padding:7px 8px;"/>'
@@ -40469,10 +40512,22 @@ function sgeWho(opt){
     + '<div id="sgw-err" style="color:#DC2626;font-size:12px;"></div>'
     + '<div style="display:flex;gap:8px;margin-top:8px;"><button class="btn" id="sgw-skip" style="flex:1;">Skip for now</button><button class="btn btn-g" id="sgw-go" style="flex:2;">Done</button></div>');
   var focusRole=function(r){ var el=m.querySelector('.sgw-row[data-role="'+r.replace(/"/g,'')+'"] .sgw-name'); if (el) el.focus(); };
+  // Changing a row's role moves that person's boxes right away; the row keeps what was typed in it.
+  var wireRecast=function(){ m.querySelectorAll('.sgw-row').forEach(function(rw){ var sel=rw.querySelector('.sgw-role'); if (!sel) return;
+    sel.onchange=function(){ var from=rw.dataset.role, to=sel.value;
+      var taken=Array.prototype.some.call(m.querySelectorAll('.sgw-row'), function(o){ return o!==rw && o.dataset.role===to; });
+      if (taken || !_sgeRecast(from, to)) { sel.value=from; if (taken && typeof showToast==='function') showToast(to+' is already someone on this document.'); return; }
+      rw.dataset.role=to; var c=_sgColor(to); rw.style.borderLeftColor=c; sel.style.color=c;
+      m.querySelectorAll('.sgw-row .sgw-role').forEach(function(s2){ var own=s2.closest('.sgw-row').dataset.role, others=Array.prototype.map.call(m.querySelectorAll('.sgw-row'), function(o){ return o.dataset.role; });
+        s2.innerHTML=_sgeFreeRoles(own).filter(function(o){ return o===own || others.indexOf(o)===-1; }).map(function(o){ return '<option'+(o===own?' selected':'')+'>'+partnerEsc(o)+'</option>'; }).join(''); });
+      var ad2=document.getElementById('sgw-addr'); if (ad2) { var inRows=Array.prototype.map.call(m.querySelectorAll('.sgw-row'), function(o){ return o.dataset.role; });
+        ad2.innerHTML=_sgStd().filter(function(r){ return inRows.indexOf(r)===-1 && r!==mine; }).map(function(r){ return '<option>'+partnerEsc(r)+'</option>'; }).join(''); }
+    }; }); };
+  wireRecast();
   if (opt.add) setTimeout(function(){ focusRole(opt.add); }, 0);
   var ad=document.getElementById('sgw-add');
   if (ad) ad.onclick=function(){ var sel=document.getElementById('sgw-addr'), r=sel.value; if (!r) return;
-    document.getElementById('sgw-rows').insertAdjacentHTML('beforeend', row(r)); sel.remove(sel.selectedIndex); if (!sel.options.length) { sel.style.display='none'; ad.style.display='none'; } focusRole(r); };
+    document.getElementById('sgw-rows').insertAdjacentHTML('beforeend', row(r)); sel.remove(sel.selectedIndex); wireRecast(); if (!sel.options.length) { sel.style.display='none'; ad.style.display='none'; } focusRole(r); };
   document.getElementById('sgw-skip').onclick=function(){ SGE._whoSkip=true; m.remove(); };
   document.getElementById('sgw-go').onclick=async function(){
     var b=this, err=document.getElementById('sgw-err'); err.textContent='';
@@ -40528,6 +40583,7 @@ function _sgeToolbar(){
   if (pp) {
     pp.innerHTML=_sgePeopleHtml();
     pp.querySelectorAll('[data-p]').forEach(function(b){ b.onclick=function(){ _sgePick(b.dataset.p); }; });
+    pp.querySelectorAll('select.sp-recast').forEach(function(sel){ sel.onchange=function(){ if (!_sgeRecast(sel.dataset.from, sel.value)) sel.value=sel.dataset.from; }; });
     var pm=document.getElementById('sgp-more'); if (pm) pm.onchange=function(){ if (pm.value) { var r=pm.value; sgeOwner(r); sgeWho({ add:r }); } };
   }
   var zl=document.getElementById('sge-zl'); if (zl) zl.textContent=Math.round((SGE.zoom||1)*100)+'%';
