@@ -39683,6 +39683,7 @@ async function uploadDealDoc(dealId) {
   if (!deal.documents) deal.documents = [];
   // Uploaded from a folder's + Add: they go in that folder.
   var into = (_ddInto && _ddInto.dealId===dealId) ? _ddInto.fid : ''; _ddInto={ dealId:'', fid:'' };
+  if (!into) { try { into = await _nlHouseFolder(deal); } catch(e){} }
   var newKeys = [];
   var done = 0, failed = [];
   for (var i = 0; i < files.length; i++) {
@@ -39961,6 +39962,41 @@ function _ddIsPdf(f){ return /\.pdf($|\?|#)/i.test(String(f.name||'')) || /\.pdf
 function _ddFolders(deal){ return (deal && Array.isArray(deal.docFolders)) ? deal.docFolders : []; }
 function _ddPlace(deal, key){ var p=(deal&&deal.docPlace)||{}, f=p[key]; return f && _ddFolders(deal).some(function(x){ return x.id===f; }) ? f : ''; }
 async function _ddSaveOrg(deal){ await fb.updateDoc(_dealDoc(deal.id), { docFolders: deal.docFolders||[], docPlace: deal.docPlace||{} }); }
+// New layout: one folder per house. The folder is named the street (or the client's name before
+// there's an address). New documents go in the current house's folder. The first time a house
+// folder is made on a deal with no folders, what's already on the deal goes in it, so nothing
+// is left loose. Nothing is ever moved after that; the agent moves things themselves.
+function _nlHouseKey(deal, addr){
+  var a = (addr!==undefined) ? addr : (deal && deal.address);
+  var st = (typeof _addrParts==='function') ? _addrParts(a||'').street : String(a||'').split(',')[0];
+  return (st || (deal && deal.clientName) || 'Documents').trim().slice(0,60);
+}
+async function _nlHouseFolder(deal, addr){
+  if (!deal || typeof _nlOn!=='function' || !_nlOn()) return '';
+  var key=_nlHouseKey(deal, addr), F=_ddFolders(deal);
+  var f=F.find(function(x){ return x.house===key; });
+  if (f) return f.id;
+  f={ id:'df_'+Date.now().toString(36)+Math.random().toString(36).slice(2,5), name:key, house:key };
+  var first=!F.length;
+  deal.docFolders=F.concat([f]);
+  if (first) {
+    if (!_sg.lists[deal.id]) { try { await sgLoadList(deal.id, true, true); } catch(e){} }
+    var p=deal.docPlace||{};
+    (_sg.lists[deal.id]||[]).forEach(function(d){ if (!p[d.id]) p[d.id]=f.id; });
+    _ddFiles(deal).forEach(function(x){ if (!p[x.key]) p[x.key]=f.id; });
+    deal.docPlace=p;
+  }
+  try { await _ddSaveOrg(deal); } catch(e){ console.log('_nlHouseFolder:', e.message); return ''; }
+  return f.id;
+}
+// Before a deal's address changes: what's on it stays together in the old house's folder.
+async function _nlHouseBeforeMove(deal){
+  if (!deal || typeof _nlOn!=='function' || !_nlOn()) return;
+  if (!_sg.lists[deal.id]) { try { await sgLoadList(deal.id, true, true); } catch(e){} }
+  var has=(_sg.lists[deal.id]||[]).length || _ddFiles(deal).length;
+  if (has) await _nlHouseFolder(deal);
+}
+window._nlHouseFolder=_nlHouseFolder; window._nlHouseBeforeMove=_nlHouseBeforeMove;
 function _ddSelFiles(dealId){ var s=_sg.sel[dealId]||{}, deal=_ddDeal(dealId); return _ddFiles(deal).filter(function(x){ return s[x.key]; }); }
 function ddSelF(dealId, i, on){ var deal=_ddDeal(dealId); if (!deal || !deal.documents[i]) return; _sg.sel[dealId]=_sg.sel[dealId]||{}; var k=_ddKey(deal.documents[i], i); if (on) _sg.sel[dealId][k]=1; else delete _sg.sel[dealId][k]; _sgDrawList(dealId); }
 function ddFolderToggle(dealId, fid){ var k=dealId+'|'+fid; _sg.fshut[k]=!_sg.fshut[k]; _sgDrawList(dealId); }
@@ -40285,6 +40321,7 @@ async function sgCreateFromTemplates(dealId, list, val, source, addOnly){
   };
   if (dealId) { window._dealActiveTab=window._dealActiveTab||{}; window._dealActiveTab[dealId]='docs'; }
   var into = dealId ? (window._sgPickInto||'') : ''; window._sgPickInto='';
+  if (dealId && !into) { try { into = await _nlHouseFolder(_ddDeal(dealId)); } catch(e){} }
   if (addOnly) {
     var made=[];
     for (var i=0;i<list.length;i++) { var jj=await save([list[i]]); made.push(jj.doc.id); }
@@ -40509,6 +40546,7 @@ async function sgUpload(dealId, input){
     bytes=await _sgFlatten(bytes);
     var pages=await _sgPagesInfo(bytes);
     var j=await _sgApi('save', Object.assign({ dealId:dealId||'', oneOff:!dealId, name:String(f.name||'Document').replace(/\.pdf$/i,''), pdf:_sgB64(bytes), pages:pages, items:[], source:'upload', by:_sgMe(), address:_sgAddr(dealId) }, _nsOneMetaFor(dealId)));
+    if (dealId) { try { var _hf=await _nlHouseFolder(_ddDeal(dealId)); if (_hf) await _ddPlaceNew(dealId, _hf, [j.doc.id]); } catch(e){} }
     sgLoadList(dealId, true);
     sgOpen(j.doc.id, dealId);
   } catch(e){ alert('That PDF could not be added: '+e.message); sgLoadList(dealId, true); }
@@ -42140,7 +42178,8 @@ function nsDraw(){
   window._nsShownIds=shown.map(function(d){ return d.id; });
   var sel=_sg.sel.__ns||{};
   var row=function(d){
-    var did=d.dealId||'', addr=did ? (_sgAddr(did) || d.address || 'Deal') : '';
+    // New layout: a document keeps the house it was written for (a rejected offer isn't shown under the next address).
+    var did=d.dealId||'', addr=did ? (((typeof _nlOn==='function' && _nlOn() && d.address) ? (_addrParts(d.address).street || d.address) : '') || _sgAddr(did) || d.address || 'Deal') : '';
     var tag=did ? '<button class="ns-deal" title="Go to this deal" onclick="event.stopPropagation();nsGoDeal(\''+did+'\')">\ud83c\udfe0 '+partnerEsc(addr)+' \u2192</button>' : '<span class="ns-one" title="Not on a deal. Use \u22ef \u203a Add to a deal any time.">No deal</span>';
     return '<div class="ns-row"><input type="checkbox" class="ns-ck" aria-label="Select '+partnerEsc(d.name)+'"'+(sel[d.id]?' checked':'')+' onchange="nsTick(\''+d.id+'\',this.checked)"/><span style="font-size:18px;flex-shrink:0;">\ud83d\udcc4</span>'
       + '<div class="ns-main" onclick="'+(d.archived?'sgHistory(\''+d.id+'\')':'sgOpen(\''+d.id+'\',\''+did+'\')')+'">'
@@ -42909,6 +42948,7 @@ async function editDealAddress(dealId) {
   var newAddr = await promptAddress('Enter property address:', current);
   if (newAddr === null) return;
   newAddr = newAddr.trim();
+  if (deal && newAddr !== current) { try { await _nlHouseBeforeMove(deal); } catch(e){} }
   if (deal) deal.address = newAddr;
   var agentId = userProfile.agentId|| '';
   fb.updateDoc(_dealDoc(dealId),{address:newAddr}).then(function(){
@@ -42931,9 +42971,10 @@ function markOfferAccepted(dealId){
   if (typeof setDealStep==='function') { setDealStep(dealId, ucStep); }
   else { filterDeals(_activeFilter); }
 }
-function markOfferRejected(dealId){
+async function markOfferRejected(dealId){
   var deal=_deals.find(function(d){ return d.id===dealId; }); if(!deal) return;
   if(!confirm('Mark this offer rejected? The address will clear and the deal goes back to House Hunting.')) return;
+  try { await _nlHouseBeforeMove(deal); } catch(e){}
   deal.address=''; deal.offerStatus='';
   fb.updateDoc(_dealDoc(dealId),{ address:'', offerStatus:'' }).then(function(){ filterDeals(_activeFilter); });
 }
