@@ -10795,7 +10795,7 @@ function _gsItems(){
       done: real.some(function(b){ return !!b.ntEnrolled; }), nav:'gsGoClients()' },
     { t:'Set up your virtual business card', help:'businesscard',
       done: !!(userProfile && userProfile.gsBizCardSeen), nav:'gsGoBizCard()' },
-    { t:'Add a listing to the Offer Manager', help:'offers', optional: true,
+    { t:((typeof _nlOn==='function' && _nlOn()) ? 'Set up a listing' : 'Add a listing to the Offer Manager'), help:'offers', optional: true,
       done: _gsHasListing === true, nav:'gsGoOffers()' }
   ];
   // Team members with a leader-assigned onboarding trail: it's REQUIRED and tracks
@@ -10834,7 +10834,19 @@ async function gsTeamAnswer(ans){
   }
 }
 window.gsTeamAnswer = gsTeamAnswer;
-function gsGoOffers(){ try { go('agent', document.querySelector('[data-pg=agent]')); switchAgentTab('offers'); } catch(e){} }
+function gsGoOffers(){
+  // New layout: listings live in a seller deal's Listing tab. Open one that still needs it, or start a seller deal.
+  if (typeof _nlOn==='function' && _nlOn()) {
+    try {
+      var sell=(_deals||[]).filter(function(d){ return d.dealType==='seller' && (typeof _dealIsMine!=='function' || _dealIsMine(d)) && dealStatusFromStep(d)!=='Closed'; });
+      var need=sell.find(function(d){ return !d.offerListingId && !_dtListingFor(d); }) || sell[0];
+      nlGo('deals', document.getElementById('nl-deals'));
+      if (need) { var _id=need.id; setTimeout(function(){ window._dealActiveTab=window._dealActiveTab||{}; window._dealActiveTab[_id]='listing'; dtOpen(_id,'listing'); }, 300); }
+      else setTimeout(function(){ nlNewDeal({ type:'seller' }); }, 300);
+    } catch(e){}
+    return;
+  }
+  try { go('agent', document.querySelector('[data-pg=agent]')); switchAgentTab('offers'); } catch(e){} }
 window.gsGoProfile = gsGoProfile; window.gsGoProfileCard = gsGoProfileCard;
 window.gsGoClients = gsGoClients; window.gsGoAddClient = gsGoAddClient;
 window.gsGoBizCard = gsGoBizCard; window.gsGoOffers = gsGoOffers;
@@ -24627,7 +24639,8 @@ async function _goLiveSave(){
     if (newPageId && typeof showDealToast === 'function') {
       showDealToast('Listing set up \u2014 add the MLS sheet and photos to the landing page', 'Open page', function(){ _goLpOpen(newPageId); });
     } else if (make && typeof showDealToast === 'function') {
-      showDealToast('Listing ready \u2014 add price, photos & details', 'Offer Manager', function(){ if (typeof switchAgentTab==='function') switchAgentTab('offers'); });
+      if (typeof _nlOn==='function' && _nlOn()) showDealToast('Listing ready \u2014 add price, photos & details', 'Open deal', function(){ window._dealActiveTab=window._dealActiveTab||{}; window._dealActiveTab[dealId]='listing'; dtOpen(dealId,'listing'); });
+      else showDealToast('Listing ready \u2014 add price, photos & details', 'Offer Manager', function(){ if (typeof switchAgentTab==='function') switchAgentTab('offers'); });
     }
   } catch(e){ alert('Could not finish going live: ' + (e && e.message ? e.message : e)); }
 }
@@ -34160,7 +34173,8 @@ function globalSearch(q) {
   if (deals.length) {
     html += '<div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:0.1em;color:var(--text3);padding:8px 12px 4px;">Deals</div>';
     html += deals.map(function(d){
-      return '<div onclick="closeSidebar();go(\'agent\',document.querySelector(\'[data-pg=agent]\'));setTimeout(function(){switchAgentTab(\'deals\')},200)" style="padding:8px 12px;cursor:pointer;display:flex;align-items:center;gap:10px;border-bottom:0.5px solid var(--border);" onmouseover="this.style.background=\'var(--surface2)\'" onmouseout="this.style.background=\'\'">'
+      var _go = (typeof _nlOn==='function' && _nlOn()) ? 'closeSidebar();nlGo(\'deals\',document.getElementById(\'nl-deals\'));setTimeout(function(){dtOpen(\''+d.id+'\')},300)' : 'closeSidebar();go(\'agent\',document.querySelector(\'[data-pg=agent]\'));setTimeout(function(){switchAgentTab(\'deals\')},200)';
+      return '<div onclick="'+_go+'" style="padding:8px 12px;cursor:pointer;display:flex;align-items:center;gap:10px;border-bottom:0.5px solid var(--border);" onmouseover="this.style.background=\'var(--surface2)\'" onmouseout="this.style.background=\'\'">'
         + '<span style="font-size:18px;">🏠</span>'
         + '<div><div style="font-size:13px;font-weight:500;">'+partnerEsc(d.address||'No address')+'</div>'
         + '<div style="font-size:11px;color:var(--text3);">'+partnerEsc(d.clientName||'')+(d.status?' · '+d.status:'')+'</div></div>'
@@ -34169,7 +34183,7 @@ function globalSearch(q) {
   }
 
   // Pages/Tools
-  var pages = SEARCH_PAGES.filter(function(p){
+  var pages = ((typeof _nlOn==='function' && _nlOn()) ? _nlSearchPages() : SEARCH_PAGES).filter(function(p){
     return p.label.toLowerCase().includes(q);
   }).slice(0,5);
 
@@ -34196,6 +34210,21 @@ function globalSearch(q) {
   results.style.display = 'block';
 }
 window.globalSearch = globalSearch;
+// New layout: search goes to the new menu's pages (no My Hub; offers and reports live in Deals).
+function _nlSearchPages(){
+  var map={ deals:['Deals','nl-deals','deals'], offers:['Offers (in seller deals)','nl-deals','deals'], reports:['Seller reports (in seller deals)','nl-deals','deals'],
+            buyers:['Clients','nl-clients','buyers'], team:['Team','nl-team','teamstats'] };
+  var out=[];
+  SEARCH_PAGES.forEach(function(p){
+    if (p.pg==='agent' && !p.tab) return;              // My Hub
+    if (p.pg==='agent' && map[p.tab]) { var m=map[p.tab]; out.push({ label:m[0], icon:p.icon, fn:"nlGo('"+m[2]+"',document.getElementById('"+m[1]+"'))" }); return; }
+    if (p.pg==='agent' && p.tab==='showings') { out.push({ label:p.label, icon:p.icon, fn:"document.getElementById('nb-showings').click()" }); return; }
+    out.push(p);
+  });
+  out.push({ label:'Finances', icon:'\ud83d\udcb2', fn:"nlGo('finances',document.getElementById('nl-finances'))" });
+  return out;
+}
+window._nlSearchPages=_nlSearchPages;
 
 function showOpenHouseQR(listingId) { return showOpenHouseQRFromListing(listingId); }
 // ── Open House: the agent's setup panel ──
@@ -43917,7 +43946,7 @@ window.openNewDealModal = openNewDealModal;
 // card does (addToDealTracker), so a client never gets a duplicate open deal of the same kind.
 function nlNewDeal(opts){
   opts=opts||{};
-  var st={ uid:'', name:'', q:'', newc:false, type:'buyer' };
+  var st={ uid:'', name:'', q:'', newc:false, type:(opts.type==='seller'?'seller':'buyer') };
   var ov=document.getElementById('nl-nd'); if (ov) ov.remove();
   ov=document.createElement('div'); ov.id='nl-nd';
   ov.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:400;display:flex;align-items:flex-start;justify-content:center;padding:calc(40px + env(safe-area-inset-top,0px)) 14px 14px;overflow-y:auto;';
