@@ -29592,6 +29592,14 @@ window.createDealFromListing = createDealFromListing;
 async function archiveListing(id) {
   if (!confirm('Archive this listing? This will delete all offer data and cannot be undone.')) return;
   try {
+    await _omDeleteListing(id);
+    await renderOfferManager();
+  } catch(e) { alert('Failed to archive: '+e.message); }
+}
+window.archiveListing = archiveListing;
+// Deletes a listing and its offers (and offer PDFs). Callers ask first.
+async function _omDeleteListing(id) {
+  {
     // Delete all offers in subcollection
     var offersSnap = await fb.getDocs(fb.collection(fb.db,'offer_listings',id,'offers'));
     var delPromises = [];
@@ -29605,10 +29613,24 @@ async function archiveListing(id) {
     await Promise.all(delPromises);
     // Delete listing doc itself
     await fb.deleteDoc(fb.doc(fb.db,'offer_listings',id));
-    await renderOfferManager();
-  } catch(e) { alert('Failed to archive: '+e.message); }
+    try { _listings = (_listings||[]).filter(function(l){ return l.id!==id; }); window._listings=_listings; } catch(e){}
+  }
 }
-window.archiveListing = archiveListing;
+window._omDeleteListing = _omDeleteListing;
+// The live Offer Manager listing for a deal: its saved link if that listing still exists,
+// otherwise the active listing at the same address (a saved link can point at a deleted listing).
+async function _liveListingForDeal(deal) {
+  if (!deal) return null;
+  if (!(_listings||[]).length) { try { await loadListings(); } catch(e){} }
+  var L=_listings||[];
+  var l = deal.offerListingId ? L.find(function(x){ return x.id===deal.offerListingId; }) : null;
+  if (!l) {
+    var key = (typeof _addrKey==='function') ? _addrKey(deal.address||'') : '';
+    if (key) l = L.find(function(x){ return !x.closedAt && _addrKey(x.address||'')===key; }) || null;
+  }
+  return l || null;
+}
+window._liveListingForDeal = _liveListingForDeal;
 
 // ── Closed deal → listing lifecycle ──
 // A listing whose deal has closed is no longer a live listing: it moves to the Offer Manager's
@@ -38292,6 +38314,7 @@ function _nlOmInto(host){
 window._nlOmHome=_nlOmHome; window._nlOmInDeal=_nlOmInDeal;
 window._nlLstSub = window._nlLstSub || {};
 async function _nlListingFind(deal){
+  try { var _live = await _liveListingForDeal(deal); if (_live) return _live; } catch(e){}
   var lid = deal.offerListingId || '';
   if (!lid && typeof _listingIdForDeal==='function') { try { lid = await _listingIdForDeal(deal); } catch(e){} }
   if (!lid) return null;
@@ -42813,7 +42836,22 @@ async function deleteDeal(dealId) {
   if (!confirm('Delete this deal? This cannot be undone.')) return;
   var agentId = userProfile.agentId|| '';
   var deal = _deals.find(function(d){ return d.id===dealId; });
+  // A seller deal's Offer Manager listing stays unless the agent says to remove it too
+  // (its offers are the record of what was presented).
+  var _dropListing = null;
+  if (deal && deal.dealType === 'seller') {
+    try {
+      var _lst = await _liveListingForDeal(deal);
+      if (_lst) {
+        var _n = _lst.offerCount || 0;
+        if (confirm('Also remove the Offer Manager listing for ' + (_lst.address || 'this home') + '?'
+          + (_n ? ' Its ' + _n + ' offer' + (_n===1?'':'s') + ' will be deleted too.' : '')
+          + ' This cannot be undone.\n\nOK = remove it.  Cancel = keep the listing.')) _dropListing = _lst.id;
+      }
+    } catch(e) { console.log('deleteDeal listing check:', e && e.message); }
+  }
   await fb.deleteDoc(_dealDoc(dealId));
+  if (_dropListing) { try { await _omDeleteListing(_dropListing); } catch(e) { console.log('deleteDeal listing:', e && e.message); } }
   // Dates are mirrored onto the client for their journey view — clear the matching side so
   // they die with the deal (otherwise they orphan and bleed into the next journey).
   if (deal && deal.clientUid) {
