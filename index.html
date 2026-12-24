@@ -39085,7 +39085,7 @@ function _dealFullCards(deals) {
       +'<div id="dtab-timeline-'+deal.id+'" class="dtabpane-'+deal.id+'" style="display:'+(_dealTabActive(deal.id)==='timeline'?'':'none')+';">'
       +'<details open style="margin-bottom:8px;">'
       +'<summary style="list-style:none;cursor:pointer;display:flex;align-items:center;justify-content:space-between;padding:6px 0 4px;">'
-      +'<span style="font-size:12.5px;font-weight:600;color:var(--text2);">What\'s needed</span>'
+      +'<span style="font-size:12.5px;font-weight:600;color:var(--text2);">'+((typeof _lt2On==='function'&&_lt2On())?'What\'s next':'What\'s needed')+'</span>'
       +'<span style="font-size:11px;background:'+(done===total&&total>0?'var(--green-lt)':'var(--surface2)')+';color:'+(done===total&&total>0?'var(--green-dk)':'var(--text3)')+';padding:2px 7px;border-radius:10px;">'+done+'/'+total+'</span>'
       +'</summary>'
       +'<div style="padding-top:4px;">'
@@ -39096,7 +39096,7 @@ function _dealFullCards(deals) {
       +'<button class="btn btn-sm" onclick="showPrefillOptions(\''+deal.id+'\',\''+deal.dealType+'\')" style="flex-shrink:0;font-size:10px;">Prefills</button>'
       +'</div>'
       +'</div></details>'
-      +renderDealTC(deal)
+      +((typeof _lt2On==='function'&&_lt2On()) ? '' : renderDealTC(deal))
       +'</div>'
       +'<div id="dtab-parties-'+deal.id+'" class="dtabpane-'+deal.id+'" style="display:'+(_dealTabActive(deal.id)==='parties'?'':'none')+';">'+_dealContractBox(deal)+renderDealParties(deal, linkedBuyer).replace('<details style="margin-bottom:8px;">','<details open style="margin-bottom:8px;">')+'</div>'
       +'<div id="dtab-docs-'+deal.id+'" class="dtabpane-'+deal.id+'" style="display:'+(_dealTabActive(deal.id)==='docs'?'':'none')+';">'+sgDealPane(deal)+'</div>'
@@ -39365,6 +39365,7 @@ function recalcDealComm(dealId) {
 window.recalcDealComm = recalcDealComm;
 
 function renderChecklist(dealId, checklist, stepPrefills) {
+  if (typeof _lt2On==='function' && _lt2On() && typeof _wnRender==='function') return _wnRender(dealId, checklist);
   if (!checklist || !checklist.length) return '<div style="font-size:12px;color:var(--text3);font-style:italic;">No items — add one below</div>';
   var unchecked = checklist.filter(function(i){ return !i.done; });
   var checked   = checklist.filter(function(i){ return  i.done; });
@@ -43124,6 +43125,104 @@ function renderDealTC(deal){
   var doneNote = doneCount ? '<div style="font-size:10px;color:var(--text3);padding-top:6px;">'+doneCount+' task'+(doneCount===1?'':'s')+' completed. <a href="#" onclick="resetTCDeal(\''+deal.id+'\');return false;" style="color:var(--text3);text-decoration:underline;">reset</a></div>' : '';
   return head + '<div style="padding-top:4px;">'+rows+empty+doneNote+'</div></details>';
 }
+
+// ── What's next: deal milestones with the AI TC's dated steps under them (Tom's account first) ──
+var _WN_MAP = { open_title:['title search','under contract'], schedule_inspection:['inspection'], inspection_resolution:['inspection'],
+  appraisal_ordered:['appraisal'], financing_checkin:['clear to close'], walkthrough_reminder:['final walk-through','final walkthrough'], closing_checkin:['closing'] };
+function _wnSteps(deal){
+  if (!deal || !deal.contractDate || deal.tcEnabled===false) return [];
+  var order={overdue:0, now:1, upcoming:2};
+  return TC_TASKS.map(function(t){ return {t:t, s:tcTaskStatus(deal,t)}; })
+    .filter(function(x){ return x.s==='overdue'||x.s==='now'||x.s==='upcoming'; })
+    .sort(function(a,b){ return order[a.s]-order[b.s]; });
+}
+function _wnStepHtml(deal, x){
+  var pill={overdue:'#FEF2F2|#B91C1C|Overdue', now:'#EEF5F1|#2F6B57|Now', upcoming:'#F3F4F6|#6B7280|Upcoming'}[x.s].split('|');
+  var end=x.t.end(deal);
+  var live=(x.s==='now'||x.s==='overdue');
+  var docBtns='';
+  if (live && window._dtTemplates) {
+    var _dm=window._dtTemplates.filter(function(tp){ return (tp.stages||[]).indexOf(x.t.key)>=0; });
+    docBtns=_dm.map(function(tp){ return '<button class="btn btn-sm" style="font-size:10.5px;padding:3px 8px;background:#2563EB;color:#fff;" onclick="dtOpenFillMulti([\''+tp.id+'\'],\''+deal.id+'\')">Draft '+escapeHtml(tp.name||'Doc')+'</button>'; }).join('');
+  }
+  return '<div style="display:flex;align-items:center;gap:6px;padding:4px 0 4px 26px;flex-wrap:wrap;">'
+    +'<span style="font-size:9.5px;font-weight:700;padding:2px 6px;border-radius:8px;background:'+pill[0]+';color:'+pill[1]+';flex-shrink:0;">'+pill[2]+'</span>'
+    +'<span style="flex:1;min-width:120px;font-size:12px;color:var(--text);">'+x.t.label+(end?'<span style="font-size:10.5px;color:var(--text3);"> \u00b7 by '+_tcFmt(end)+'</span>':'')+'</span>'
+    +(live?'<button class="btn btn-sm btn-g" onclick="draftTCTask(\''+deal.id+'\',\''+x.t.key+'\')" style="font-size:10.5px;padding:3px 8px;flex-shrink:0;">Draft</button>':'')
+    +docBtns
+    +'<button onclick="setTCTaskStatus(\''+deal.id+'\',\''+x.t.key+'\',\'done\')" title="Mark done" style="background:none;border:none;color:#3E8A71;cursor:pointer;font-size:14px;flex-shrink:0;">\u2713</button>'
+    +'<button onclick="setTCTaskStatus(\''+deal.id+'\',\''+x.t.key+'\',\'skip\')" title="Not needed" style="background:none;border:none;color:var(--text3);cursor:pointer;font-size:13px;flex-shrink:0;">\u2715</button></div>';
+}
+function _wnRender(dealId, checklist){
+  var deal=(_deals||[]).find(function(d){ return d.id===dealId; });
+  checklist = checklist || [];
+  var steps=_wnSteps(deal), used={};
+  var lc=function(x){ return String(x||'').trim().toLowerCase(); };
+  // Which milestone each AI step sits under: the first one on this deal that matches.
+  var under={};
+  steps.forEach(function(x){
+    var names=_WN_MAP[x.t.key]||[], hit=-1;
+    for (var n=0;n<names.length && hit<0;n++) { for (var i=0;i<checklist.length;i++) { if (!checklist[i].done && lc(checklist[i].text)===names[n]) { hit=i; break; } } }
+    if (hit>=0) { (under[hit]=under[hit]||[]).push(x); used[x.t.key]=1; }
+  });
+  var loose=steps.filter(function(x){ return !used[x.t.key]; });
+  var open=checklist.filter(function(i){ return !i.done; }), done=checklist.filter(function(i){ return i.done; });
+  var h='';
+  loose.forEach(function(x){ h+=_wnStepHtml(deal,x).replace('padding:4px 0 4px 26px','padding:6px 0;border-bottom:1px solid var(--border)'); });
+  if (!open.length && !loose.length) h+='<div style="font-size:12px;color:var(--green-dk);padding:4px 0;">All items complete \u2713</div>';
+  open.forEach(function(item){
+    var i=checklist.indexOf(item);
+    h+='<div style="padding:5px 0;border-bottom:1px solid var(--border);" id="deal-item-'+dealId+'-'+i+'">'
+      +'<div style="display:flex;align-items:center;gap:8px;">'
+      +'<input type="checkbox" onchange="_wnToggle(\''+dealId+'\','+i+',this.checked)" style="width:16px;height:16px;flex-shrink:0;cursor:pointer;"/>'
+      +'<span style="font-size:12.5px;flex:1;font-weight:500;">'+partnerEsc(item.text)+'</span>'
+      +'<button onclick="removeChecklistItem(\''+dealId+'\','+i+')" style="background:none;border:none;color:var(--text3);cursor:pointer;font-size:13px;padding:0 2px;flex-shrink:0;">\u00d7</button></div>'
+      +(under[i]||[]).map(function(x){ return _wnStepHtml(deal,x); }).join('')
+      +'</div>';
+  });
+  var tcDone = deal ? TC_TASKS.filter(function(t){ return tcTaskStatus(deal,t)==='done'; }).length : 0;
+  if (done.length || tcDone) {
+    h+='<details style="margin-top:4px;"><summary style="list-style:none;font-size:11px;color:var(--text3);cursor:pointer;padding:3px 0;user-select:none;">Completed ('+done.length+')</summary><div style="padding-top:2px;">'
+      +done.map(function(item){ var i=checklist.indexOf(item);
+        return '<div style="display:flex;align-items:center;gap:8px;padding:3px 0;opacity:0.55;" id="deal-item-'+dealId+'-'+i+'"><input type="checkbox" checked onchange="_wnToggle(\''+dealId+'\','+i+',this.checked)" style="width:14px;height:14px;flex-shrink:0;cursor:pointer;"/><span style="font-size:11px;flex:1;text-decoration:line-through;color:var(--text3);">'+partnerEsc(item.text)+'</span></div>'; }).join('')
+      +(tcDone?'<div style="font-size:10.5px;color:var(--text3);padding-top:4px;">'+tcDone+' AI step'+(tcDone===1?'':'s')+' done. <a href="#" onclick="resetTCDeal(\''+dealId+'\');return false;" style="color:var(--text3);text-decoration:underline;">reset</a></div>':'')
+      +'</div></details>';
+  }
+  if (deal && deal.contractDate) {
+    var on=deal.tcEnabled!==false;
+    h+='<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px;font-size:11px;color:var(--text3);">'
+      +'<span>'+(on?'The AI Transaction Coordinator adds the dated steps.':'AI TC is off: dated steps, reminders and the weekly digest skip this deal.')+'</span>'
+      +'<span onclick="toggleDealTC(\''+dealId+'\')" style="font-size:11px;font-weight:600;padding:3px 10px;border-radius:12px;cursor:pointer;flex-shrink:0;background:'+(on?'#EEF5F1':'#F3F4F6')+';color:'+(on?'#2F6B57':'#6B7280')+';">AI TC: '+(on?'On':'Off')+'</span></div>';
+  }
+  return h;
+}
+window._wnRender=_wnRender;
+// Ticking a milestone also clears the AI steps still open under it.
+async function _wnToggle(dealId, idx, checked){
+  var deal=(_deals||[]).find(function(d){ return d.id===dealId; }); if (!deal) return;
+  if (checked) {
+    var list=deal._mergedChecklist||deal.checklist||[], item=list[idx];
+    var name=item ? String(item.text||'').trim().toLowerCase() : '';
+    var keys=_wnSteps(deal).filter(function(x){ return (_WN_MAP[x.t.key]||[]).indexOf(name)>=0; }).map(function(x){ return x.t.key; });
+    if (keys.length) {
+      deal.tcState=deal.tcState||{};
+      keys.forEach(function(k){ deal.tcState[k]={status:'done', at:Date.now()}; });
+      try { await fb.updateDoc(_dealDoc(dealId),{tcState:deal.tcState}); } catch(e){ console.log('wn tc:', e.message); }
+      if (typeof _todos!=='undefined' && _todos) {
+        var gone=false; keys.forEach(function(k){ var rid='tc_'+dealId+'_'+k; for (var j=_todos.length-1;j>=0;j--){ if(_todos[j].id===rid){ _todos.splice(j,1); gone=true; } } });
+        if (gone) { if(typeof todoSave==='function')todoSave(); if(typeof todoUpdateBadge==='function')todoUpdateBadge(); if(typeof todoRender==='function')todoRender(); }
+      }
+      keys.forEach(function(k){ try{ fb.deleteDoc(fb.doc(fb.db,'agents',((userProfile&&userProfile.agentId)||''),'todoReminders','tc_'+dealId+'_'+k)).catch(function(){}); }catch(e){} });
+    }
+  }
+  await toggleChecklistItem(dealId, idx, checked);
+  try {
+    var _l=deal._mergedChecklist||deal.checklist||[], _c=document.getElementById('deal-checklist-'+dealId);
+    var _sp=_c && _c.closest('details') && _c.closest('details').querySelector('summary > span:last-child');
+    if (_sp) _sp.textContent=_l.filter(function(i){ return i.done; }).length+'/'+_l.length;
+  } catch(e){}
+}
+window._wnToggle=_wnToggle;
 
 async function toggleDealTC(dealId){
   var deal=(_deals||[]).find(function(d){return d.id===dealId;}); if(!deal) return;
