@@ -30064,7 +30064,11 @@ async function viewOffers(listingId) {
     snap.forEach(function(d){ offers.push(Object.assign({id:d.id,_listingId:listingId},d.data())); });
     window._currentOffers = offers;
 
-    var html = '<div style="display:flex;gap:8px;align-items:center;margin-bottom:14px;">'
+    var _lt2 = (typeof _lt2On==='function' && _lt2On() && typeof _nlOmInDeal==='function' && _nlOmInDeal());
+    var html = _lt2
+      ? '<div style="display:flex;gap:8px;align-items:center;margin-bottom:6px;"><div style="flex:1;font-size:14px;font-weight:600;">Offers'+(offers.length?' ('+offers.length+')':'')+'</div>'
+        + (offers.length > 1 ? '<button class="lt-act" onclick="showOfferComparison(\''+listingId+'\')">Compare all</button>' : '') + '</div>'
+      : '<div style="display:flex;gap:8px;align-items:center;margin-bottom:14px;">'
       + '<button class="btn btn-sm" onclick="renderOfferManager()">&#8592; Back</button>'
       + '<div style="flex:1;font-size:14px;font-weight:600;">'+partnerEsc(listing.address)+'</div>'
       + (offers.length > 1 ? '<button class="btn btn-sm btn-g" onclick="showOfferComparison(\''+listingId+'\')">&#9776; Compare All</button>' : '')
@@ -30078,7 +30082,9 @@ async function viewOffers(listingId) {
       html += '<div style="padding:10px 14px;border-radius:var(--r);margin-bottom:12px;background:'+(diff<0?'#FEF2F2':diff<24?'#FBF6EE':'#EEF5F1')+';border:1px solid '+(diff<0?'#FCA5A5':diff<24?'#FCD34D':'#B9D8CB')+';font-size:13px;color:'+(diff<0?'#991B1B':diff<24?'#8A5A2B':'#2F6B57')+';"><strong>Offer Deadline:</strong> '+dlStr+(diff<0?' — <strong>Deadline Passed</strong>':diff<24?' — <strong>'+diff+'h remaining</strong>':'')+'</div>';
     }
 
-    if (!offers.length) {
+    if (!offers.length && _lt2) {
+      html += '<div style="font-size:13px;color:var(--text3);padding:8px 2px;">No offers yet. Copy the offer link above and paste it in your MLS remarks.</div>';
+    } else if (!offers.length) {
       html += '<div class="notice">No offers submitted yet. Share the link with buyer agents.</div>';
       var link = location.origin + location.pathname + '#offer=' + listing.code;
       html += '<div style="background:var(--surface2);border-radius:var(--r);padding:12px 14px;">'
@@ -30087,7 +30093,7 @@ async function viewOffers(listingId) {
         + '<button class="btn btn-sm btn-g" style="margin-top:8px;" onclick="copyOfferLink(\''+encodeURIComponent(link)+'\')">Copy Link</button>'
         + '</div>';
     } else {
-      html += offers.map(function(o) {
+      var _cards = offers.map(function(o) {
         var sc = STATUS_COLORS[o.status||'Received']||STATUS_COLORS['Received'];
         var ts = o.submittedAt && o.submittedAt.toDate ? o.submittedAt.toDate().toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}) : 'Just now';
         return '<div style="background:var(--surface);border:0.5px solid var(--border);border-radius:var(--r);padding:14px 16px;margin-bottom:10px;">'
@@ -30111,19 +30117,57 @@ async function viewOffers(listingId) {
           + (o.pdfUrl ? '<a href="'+o.pdfUrl+'" target="_blank" class="btn btn-sm" style="margin-bottom:10px;">View Offer PDF</a>' : '<div style="font-size:11px;color:var(--text3);margin-bottom:10px;">No PDF uploaded</div>')
           + (o.signDocId ? '<div style="font-size:11.5px;color:#1E40AF;background:#EFF6FF;border:1px solid #BFDBFE;border-radius:8px;padding:6px 10px;margin-bottom:8px;">On the deal for signing. Open the deal\u2019s Documents tab to send it.</div>' : '')
           + '<div style="display:flex;gap:6px;flex-wrap:wrap;">'
-          + '<button class="btn btn-sm" onclick="offerToDealForSigning(\''+listingId+'\',\''+o.id+'\')" style="background:#2563EB;color:#fff;" title="Put the offer on the deal\u2019s Documents tab so your sellers can sign it">Add to deal for signing</button>'
+          + '<button class="btn btn-sm" onclick="offerToDealForSigning(\''+listingId+'\',\''+o.id+'\')" style="background:#2563EB;color:#fff;" title="Put the offer on the deal\u2019s Documents tab so your sellers can sign it">'+(_lt2?'Send for signing':'Add to deal for signing')+'</button>'
           + '<button class="btn btn-sm btn-g" onclick="sendOfferToClient(\''+listingId+'\',\''+o.id+'\')">Send to Client</button>'
           + '<button class="btn btn-sm" onclick="openCounterModal(\''+listingId+'\',\''+o.id+'\')" style="background:#FEF3E2;color:#8A5A2B;border:1px solid #F5C97A;">\u2194 Counter</button>'
           + '<button class="btn btn-sm" onclick="openEditOfferModal(\''+listingId+'\',\''+o.id+'\')">Edit</button>'
           + '<button class="btn btn-sm" onclick="runNetSheetFromOffer(\''+listingId+'\',\''+o.id+'\')" style="background:var(--purple-lt);color:var(--purple-dk);border:1px solid #C4C0F5;">Net Sheet</button>'
           + '<button class="btn btn-sm" onclick="deleteOffer(\''+listingId+'\',\''+o.id+'\')" style="color:#E24B4A;">Delete</button>'
           + '</div></div>';
-      }).join('');
+      });
+      html += _lt2 ? _lt2OfferRows(listingId, offers, _cards) : _cards.join('');
     }
     el.innerHTML = html;
   } catch(e) { el.innerHTML = '<div class="notice">Error loading offers: '+e.message+'</div>'; }
 }
 window.viewOffers = viewOffers;
+
+// ── Listing tab, one-page version (Tom's account first) ──
+function _lt2On(){ return !!(typeof isPlatformOwner==='function' && isPlatformOwner()); }
+window._lt2On=_lt2On;
+window._lt2Open = window._lt2Open || {};
+window._lt2Other = window._lt2Other || {};
+// Each offer is one row (price, agent, financing, status); tapping it opens the offer's full card,
+// exactly as it is in Offer Manager. Rejected offers fold under "Other offers".
+function _lt2OfferRows(listingId, offers, cards){
+  var dead=function(o){ return (o.status||'Received')==='Rejected'; };
+  if (!(listingId in window._lt2Open)) {
+    var acc=offers.find(function(o){ return o.status==='Accepted'; }), live=offers.find(function(o){ return !dead(o); });
+    window._lt2Open[listingId] = (acc||live||{}).id || '';
+  }
+  var openId=window._lt2Open[listingId], showOther=!!window._lt2Other[listingId];
+  var row=function(o,i){
+    var sc=STATUS_COLORS[o.status||'Received']||STATUS_COLORS['Received'], on=o.id===openId;
+    var fin=o.financingType||'';
+    var _op=String(o.offerPrice||''), _opn=_op.replace(/[$,\s]/g,'');
+    var price=/^\d+(\.\d+)?$/.test(_opn) ? '$'+Number(_opn).toLocaleString('en-US') : (_op||'\u2014');
+    return '<div class="lt2-or" role="button" tabindex="0" aria-expanded="'+on+'" onclick="_lt2Toggle(\''+listingId+'\',\''+o.id+'\')" onkeydown="if(event.key===\'Enter\'||event.key===\' \'){event.preventDefault();_lt2Toggle(\''+listingId+'\',\''+o.id+'\')}">'
+      +'<div style="flex:1;min-width:0;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"><span style="color:var(--text3);display:inline-block;width:14px;">'+(on?'\u25BE':'\u25B8')+'</span>'
+      +'<strong>'+partnerEsc(price)+'</strong>'+(o.agentName?' \u00b7 '+partnerEsc(o.agentName):'')+(fin?' \u00b7 '+partnerEsc(fin):'')+'</div>'
+      +'<span style="flex:none;font-size:11.5px;font-weight:600;padding:3px 9px;border-radius:20px;border:1px solid '+sc.border+';background:'+sc.bg+';color:'+sc.color+';">'+partnerEsc(o.status||'Received')+'</span></div>'
+      +(on?'<div style="padding:8px 0 4px;">'+cards[i]+'</div>':'');
+  };
+  var out='', others=0;
+  offers.forEach(function(o,i){ if (dead(o) && !showOther) { others++; return; } out+=row(o,i); });
+  if (others) out+='<div class="lt2-or" role="button" tabindex="0" onclick="window._lt2Other[\''+listingId+'\']=true;viewOffers(\''+listingId+'\')" onkeydown="if(event.key===\'Enter\'){window._lt2Other[\''+listingId+'\']=true;viewOffers(\''+listingId+'\')}"><div style="font-size:13px;color:var(--text3);"><span style="display:inline-block;width:14px;">\u25B8</span>Other offers ('+others+')</div></div>';
+  return out;
+}
+window._lt2OfferRows=_lt2OfferRows;
+function _lt2Toggle(listingId, offerId){
+  window._lt2Open[listingId] = (window._lt2Open[listingId]===offerId) ? '' : offerId;
+  viewOffers(listingId);
+}
+window._lt2Toggle=_lt2Toggle;
 
 function offerDetailRow(label, val) {
   if (!val || val==='—') return '';
@@ -38474,7 +38518,7 @@ async function _nlListingLoad(dealId){
   var sub=window._nlLstSub[dealId] || (n ? 'offers' : (due ? 'reports' : 'offers'));
   window._nlLstSub[dealId]=sub;
   if (!document.getElementById('lt-css')) { var st=document.createElement('style'); st.id='lt-css';
-    st.textContent='.lt-act{font:600 12.5px DM Sans,sans-serif;color:var(--text2);background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:7px 12px;cursor:pointer;white-space:nowrap}.lt-act:hover{border-color:var(--border2);color:var(--text)}.lt-act.pri{background:var(--green);border-color:var(--green);color:#fff}.lt-acts{display:flex;gap:6px;flex-wrap:wrap}.lt-seg{display:flex;gap:4px;background:var(--surface2);border:1px solid var(--border);border-radius:11px;padding:4px;margin:12px 0}.lt-seg .dtb{font-size:12.5px;padding:7px 6px}.lt-box{border:1px solid var(--border);border-radius:12px;padding:14px}.lt-rep{display:flex;align-items:center;gap:10px;padding:9px 0;border-top:1px solid var(--border);font-size:13px}.lt-rep:first-child{border-top:none}';
+    st.textContent='.lt2-or{display:flex;align-items:center;gap:8px;padding:10px 4px;border-bottom:1px solid var(--border);cursor:pointer}.lt2-or:hover{background:var(--surface2)}.lt2-sec{border-top:1px solid var(--border);padding:12px 0;margin-top:4px}.lt2-lk{background:none;border:none;padding:0;font:600 12.5px DM Sans,sans-serif;color:var(--green-dk);cursor:pointer;text-decoration:none}.lt2-lk:hover{text-decoration:underline}.lt-act{font:600 12.5px DM Sans,sans-serif;color:var(--text2);background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:7px 12px;cursor:pointer;white-space:nowrap}.lt-act:hover{border-color:var(--border2);color:var(--text)}.lt-act.pri{background:var(--green);border-color:var(--green);color:#fff}.lt-acts{display:flex;gap:6px;flex-wrap:wrap}.lt-seg{display:flex;gap:4px;background:var(--surface2);border:1px solid var(--border);border-radius:11px;padding:4px;margin:12px 0}.lt-seg .dtb{font-size:12.5px;padding:7px 6px}.lt-box{border:1px solid var(--border);border-radius:12px;padding:14px}.lt-rep{display:flex;align-items:center;gap:10px;padding:9px 0;border-top:1px solid var(--border);font-size:13px}.lt-rep:first-child{border-top:none}';
     document.head.appendChild(st); }
   var act=function(label, fn, pri){ return '<button class="lt-act'+(pri?' pri':'')+'" onclick="'+fn+'">'+label+'</button>'; };
   var seg=function(k,label){ return '<button class="dtb'+(k===sub?' on':'')+'" onclick="_nlLstGo(\''+dealId+'\',\''+k+'\')">'+label+'</button>'; };
@@ -38511,6 +38555,49 @@ async function _nlListingLoad(dealId){
     +'</div>'
     +'<div class="lt-seg">'+seg('offers','Offers'+(n?' ('+n+')':''))+seg('openhouse','Open house')+seg('reports','Seller reports'+(due?' \u2022':''))+'</div>'
     +'<div id="nl-lst-body-'+dealId+'"></div>';
+  if (_lt2On()) {
+    var _pr=String(l.listPrice||'').replace(/[^0-9.]/g,''), _prs=_pr ? '$'+Number(_pr).toLocaleString('en-US') : '';
+    var _pct=(l.listPct!==undefined && l.listPct!==null && l.listPct!=='') ? l.listPct+'% listing commission' : '';
+    var _sum=[_prs?'List '+_prs:'', _pct].filter(Boolean).join(' \u00b7 ');
+    var _links=[ '<button class="lt2-lk" onclick="copyOfferLink(\''+encodeURIComponent(link)+'\')">Copy offer link</button>' ];
+    if (_lpId) _links.push('<button class="lt2-lk" onclick="'+_openLp+'">Listing page</button>');
+    else if (!_showCard) _links.push('<button class="lt2-lk" onclick="'+_openLp+'">Make listing page</button>');
+    var _last2=lastMs ? new Date(lastMs).toLocaleDateString('en-US',{month:'short',day:'numeric'}) : '';
+    var _draft2=(l.aiReportDraft && l.aiReportDraft.at && !l.aiReportDraft.appliedAt);
+    var _src2=_pg||{}, _g2=function(k){ var v=_src2[k]; return (v!==undefined&&v!==null&&String(v).trim()!=='') ? v : l[k]; };
+    var _facts2=[]; if (_g2('beds')) _facts2.push(_g2('beds')+' bd'); if (_g2('baths')) _facts2.push(_g2('baths')+' ba');
+    if (_g2('sqft')) _facts2.push(Number(String(_g2('sqft')).replace(/[^0-9.]/g,'')).toLocaleString('en-US')+' sq ft'); if (_g2('yearBuilt')) _facts2.push('built '+_g2('yearBuilt'));
+    var html2 = (_showCard ? html.slice(0, html.indexOf('<div class="lt-acts">')) : '')
+      +'<div style="display:flex;align-items:flex-start;gap:10px;margin-bottom:12px;">'
+      +'<div style="flex:1;min-width:0;">'+(_sum?'<div style="font-size:15px;font-weight:600;">'+partnerEsc(_sum)+'</div>':'')
+      +'<div style="display:flex;gap:16px;flex-wrap:wrap;margin-top:'+(_sum?'4':'0')+'px;">'+_links.join('')+'</div></div>'
+      +'<button class="lt-act" onclick="openEditListingModal(\''+lid+'\')">\u2699 Settings</button></div>'
+      +'<div class="lt2-sec" style="margin-top:0;"><div id="nl-lst-body-'+dealId+'"></div></div>'
+      +'<div class="lt2-sec"><div style="display:flex;align-items:center;gap:10px;">'
+      +'<div style="flex:1;min-width:0;"><div style="font-size:14px;font-weight:600;">Open house</div>'
+      +'<div style="font-size:12.5px;color:var(--text3);">'+(l.giveawayEnabled?'Giveaway on: '+partnerEsc(l.giveawayPrize||''):'Giveaway off')+(_facts2.length?' \u00b7 '+partnerEsc(_facts2.join(' \u00b7 ')):'')+'</div></div>'
+      +act('Sign-in & QR','showOpenHouseQRFromListing(\''+lid+'\',\''+esc(l.address)+'\')')+'</div>'
+      +'<details style="margin-top:6px;"><summary style="cursor:pointer;font-size:12.5px;color:var(--text3);">Giveaway'+(_lpId?' and home details':'')+'</summary>'
+      +'<div style="padding-top:8px;">'
+      +'<label style="display:flex;align-items:center;gap:9px;cursor:pointer;font-size:13px;font-weight:600;"><input type="checkbox" id="lt-gv-'+dealId+'"'+(l.giveawayEnabled?' checked':'')+' style="width:17px;height:17px;"/>Giveaway drawing for visitors who sign in</label>'
+      +'<div style="display:flex;gap:6px;margin-top:8px;"><input id="lt-gvp-'+dealId+'" value="'+partnerEsc(l.giveawayPrize||'$100 Amazon Gift Card')+'" placeholder="Prize" style="flex:1;min-width:0;padding:8px 10px;border:1px solid var(--border);border-radius:8px;font-size:13px;"/>'
+      +'<button class="lt-act" onclick="_nlSaveGiveaway(\''+dealId+'\',\''+lid+'\',this)">Save</button></div>'
+      +'<div style="font-size:12px;color:var(--text3);margin-top:8px;">Visitors see the home\u2019s photos and details from '+(_lpId?'<button class="lt2-lk" style="font-size:12px;" onclick="'+_openLp+'">your listing page</button>':'your listing page, once you make one')+'.</div>'
+      +'</div></details></div>'
+      +'<div class="lt2-sec"><div style="display:flex;align-items:center;gap:10px;">'
+      +'<div style="flex:1;min-width:0;"><div style="font-size:14px;font-weight:600;">Seller reports</div>'
+      +'<div style="font-size:12.5px;color:var(--text3);">'+(_last2?'Last sent '+_last2:'None sent yet')+(_draft2?' \u00b7 <span style="color:#8A5A2B;font-weight:600;">AI draft ready</span>':(due?' \u00b7 <span style="color:#8A5A2B;font-weight:600;">Due</span>':''))+'</div></div>'
+      +act(_draft2?'Review draft':'Create report','_nlWriteReport(\''+lid+'\')', due||_draft2)+'</div>'
+      +'<details id="nl-past-'+dealId+'" style="margin-top:6px;"><summary style="cursor:pointer;font-size:12.5px;color:var(--text3);">Past reports <span id="nl-past-n-'+dealId+'"></span></summary>'
+      +'<div id="nl-past-list-'+dealId+'" style="padding-top:6px;font-size:13px;color:var(--text3);">Loading\u2026</div></details></div>';
+    var keepOm2=_nlOmInDeal(); if (keepOm2) _nlOmHome();
+    host.innerHTML=html2;
+    _nlOmInto(document.getElementById('nl-lst-body-'+dealId));
+    var _e2=_nlOmEl();
+    if (!(window._nlOmLid===lid && _e2 && _e2.innerHTML && keepOm2)) { window._nlOmLid=lid; viewOffers(lid); }
+    _nlPastReports(dealId, deal, l);
+    return;
+  }
   // Keep the offers view in hand while the pane is redrawn.
   var keepOm=_nlOmInDeal(); if (keepOm) _nlOmHome();
   host.innerHTML=html;
