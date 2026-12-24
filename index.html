@@ -42917,19 +42917,21 @@ function openSendDocsModal(dealId, opts) {
       + '</label>';
   }).join('');
 
-  // Anyone this email is meant for who isn't on the deal yet (or has no email): add them right here.
-  var addRows = (opts.recipientRoles||[]).filter(function(role){
-    return !(deal.parties||[]).some(function(p){ return p.role===role && p.email; });
-  }).map(function(role){
-    var lbl = role==='Title' ? 'title company' : (role==='Other Agent' ? (typeof _ptLabel==='function' ? _ptLabel(deal,role) : 'other agent') : role.toLowerCase());
-    var ex = (deal.parties||[]).find(function(p){ return p.role===role; }) || {};
-    var key = role.replace(/[^A-Za-z]/g,'');
-    return '<div class="sd-add" id="sd-add-'+key+'" style="padding:8px 0;border-bottom:0.5px solid var(--border);">'
-      + '<div style="font-size:12.5px;color:var(--text2);margin-bottom:6px;">\uff0b Add '+partnerEsc(lbl)+' <span style="color:var(--text3);">(saved to Parties)</span></div>'
-      + '<div style="display:flex;gap:6px;"><input type="text" id="sd-an-'+key+'" placeholder="Name" value="'+partnerEsc(ex.name||'')+'" style="flex:1;min-width:0;font-size:13px;"/>'
-      + '<input type="email" id="sd-ae-'+key+'" placeholder="Email" style="flex:1.3;min-width:0;font-size:13px;"/>'
-      + '<button class="btn btn-sm btn-g" onclick="_sdAddParty(\''+deal.id+'\',\''+role+'\',\''+key+'\',this)" style="flex-shrink:0;">Add</button></div></div>';
-  }).join('');
+  // Add anyone to this email: they're saved to the deal's Parties too. The role starts on whoever
+  // this email is meant for but isn't on the deal yet; the agent picks any role.
+  var _missing=(opts.recipientRoles||[]).filter(function(role){ return !(deal.parties||[]).some(function(p){ return p.role===role && p.email; }); });
+  var _roles=[['Title','Title company'],['Lender','Lender'],['Other Agent',(typeof _ptOtherSide==='function'?_ptOtherSide(deal):'Other agent')],['Attorney','Attorney'],['Buyer','Buyer'],['Seller','Seller'],['Co-Agent','Co-Agent'],['Inspector','Inspector'],['Other','Other']];
+  var _def=_missing[0]||'Other';
+  var _ex=(deal.parties||[]).find(function(p){ return p.role===_def && !p.email; })||{};
+  var addRows='<div id="sd-add" style="padding:10px 0 4px;">'
+    + '<div style="font-size:12.5px;color:var(--text2);margin-bottom:6px;">\uff0b Add someone <span style="color:var(--text3);">(saved to this deal\u2019s Parties)</span></div>'
+    + '<div style="display:flex;gap:6px;flex-wrap:wrap;">'
+    + '<select id="sd-ar" style="flex:1 1 120px;min-width:0;font-size:13px;">'+_roles.map(function(r){ return '<option value="'+r[0]+'"'+(r[0]===_def?' selected':'')+'>'+partnerEsc(r[1])+'</option>'; }).join('')+'</select>'
+    + '<input type="text" id="sd-an" placeholder="Name" value="'+partnerEsc(_ex.name||'')+'" style="flex:1 1 120px;min-width:0;font-size:13px;"/>'
+    + '<input type="email" id="sd-ae" placeholder="Email" style="flex:1.4 1 150px;min-width:0;font-size:13px;"/>'
+    + '<button class="btn btn-sm btn-g" onclick="_sdAddParty(\''+deal.id+'\',this)" style="flex-shrink:0;">Add</button></div>'
+    + (_missing.length ? '<div style="font-size:11.5px;color:var(--text3);margin-top:5px;">Not on this deal yet: '+_missing.map(function(r){ var f=_roles.find(function(x){ return x[0]===r; }); return partnerEsc(f?f[1]:r); }).join(', ')+'</div>' : '')
+    + '</div>';
   recipRows += addRows;
 
   var docRows = docs.map(function(d, i){
@@ -42967,24 +42969,37 @@ function openSendDocsModal(dealId, opts) {
   document.body.insertAdjacentHTML('beforeend', html);
 }
 window.openSendDocsModal = openSendDocsModal;
-async function _sdAddParty(dealId, role, key, btn){
+async function _sdAddParty(dealId, btn){
   var deal=(_deals||[]).find(function(d){ return d.id===dealId; }); if (!deal) return;
-  var name=((document.getElementById('sd-an-'+key)||{}).value||'').trim(), email=((document.getElementById('sd-ae-'+key)||{}).value||'').trim();
+  var role=((document.getElementById('sd-ar')||{}).value)||'Other';
+  var name=((document.getElementById('sd-an')||{}).value||'').trim(), email=((document.getElementById('sd-ae')||{}).value||'').trim();
   var st=document.getElementById('sd-status');
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { if (st) st.textContent='Add an email for them first.'; return; }
   if (btn) { btn.disabled=true; btn.textContent='Adding\u2026'; }
   deal.parties = deal.parties || [];
-  var ex = deal.parties.find(function(p){ return p.role===role && !p.email; });
+  var ex = (role!=='Buyer' && role!=='Seller' && role!=='Other') ? deal.parties.find(function(p){ return p.role===role && !p.email; }) : null;
+  var saveRole = role;
   if (ex) { ex.email=email; if (name) ex.name=name; }
-  else deal.parties.push({ role:role, name:name, email:email, phone:'', showClient:(typeof _partyDefaultShow==='function' ? _partyDefaultShow(role) : false) });
+  else {
+    // A buyer or seller gets the next number, the same way the Parties tab numbers them.
+    if (role==='Buyer' || role==='Seller') {
+      var top=0;
+      if (typeof _ptClientSide==='function' && role===_ptClientSide(deal)) { top=1; var _cl=(typeof _ptClient==='function')?_ptClient(deal):null; if (_cl && _cl.name2) top=2; }
+      deal.parties.forEach(function(p){ var m=String(p.role||'').match(new RegExp('^'+role+' (\\d+)$')); if(m) top=Math.max(top, +m[1]); });
+      saveRole = role+' '+(top+1);
+    }
+    deal.parties.push({ role:saveRole, name:name, email:email, phone:'', showClient:(typeof _partyDefaultShow==='function' ? _partyDefaultShow(saveRole) : false) });
+  }
   try { await fb.updateDoc(_dealDoc(dealId), { parties: deal.parties }); }
   catch(e){ if (btn) { btn.disabled=false; btn.textContent='Add'; } if (st) st.textContent='Couldn\u2019t save them: '+e.message; return; }
-  var lbl = (typeof _ptLabel==='function' ? _ptLabel(deal, role) : role);
-  var row=document.getElementById('sd-add-'+key);
-  if (row) row.outerHTML='<label style="display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:0.5px solid var(--border);cursor:pointer;">'
+  var lbl = (typeof _ptLabel==='function' ? _ptLabel(deal, saveRole) : saveRole);
+  var box=document.getElementById('sd-add');
+  if (box) box.insertAdjacentHTML('beforebegin', '<label style="display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:0.5px solid var(--border);cursor:pointer;">'
     + '<input type="checkbox" class="sd-recip" checked data-email="'+partnerEsc(email)+'" data-name="'+partnerEsc(name)+'" style="width:16px;height:16px;flex-shrink:0;"/>'
     + '<div style="flex:1;min-width:0;"><div style="font-size:13px;color:var(--text);">'+partnerEsc(name||email)+' <span style="font-size:11px;color:var(--text3);">\u00b7 '+partnerEsc(lbl)+'</span></div>'
-    + '<div style="font-size:11px;color:var(--text3);">'+partnerEsc(email)+' \u00b7 added to Parties</div></div></label>';
+    + '<div style="font-size:11px;color:var(--text3);">'+partnerEsc(email)+' \u00b7 added to Parties</div></div></label>');
+  ['sd-an','sd-ae'].forEach(function(id){ var el=document.getElementById(id); if (el) el.value=''; });
+  if (btn) { btn.disabled=false; btn.textContent='Add'; }
   if (st) st.textContent='';
 }
 window._sdAddParty=_sdAddParty;
