@@ -42886,6 +42886,7 @@ window.removeDealDoc = removeDealDoc;
 // so a contract can go to Title + Lender + Co-op at once, and replies come back to you.
 function openSendDocsModal(dealId, opts) {
   opts = opts || {};
+  window._sdRich = opts.rich || null;
   var deal = (_deals||[]).find(function(d){ return d.id===dealId; });
   if (!deal) return;
   // What can be sent: opts.items (files and signing documents, from ddEmail), or the deal's files (all ticked).
@@ -43009,6 +43010,7 @@ async function sendDealDocs(dealId) {
     + docsBlock
     + (agentName ? '<p style="font-size:14px;color:#444;margin:14px 0 0;">'+partnerEsc(agentName)+'</p>' : '')
     + '</div>';
+  if (typeof _lt2On==='function' && _lt2On()) { try { bodyHtml = _ddCardHtml(deal, message, docs, window._sdRich||{}); } catch(e){ console.log('deal email card:', e.message); } }
   var sent = 0, failed = 0;
   try {
     await fetch(PROXY_URL, { method:'POST', headers:{'Content-Type':'application/json','X-Action':'email'},
@@ -43020,6 +43022,70 @@ async function sendDealDocs(dealId) {
   if (typeof showDealToast==='function') showDealToast('Sent to ' + sent + ' recipient' + (sent===1?'':'s') + (failed?(' \u00b7 '+failed+' failed'):''), null, null);
 }
 window.sendDealDocs = sendDealDocs;
+
+// The deal documents email in NestTrack's card style (Tom's account first). opts.full adds the
+// table of everyone on the deal and the key dates (the first "under contract" email to title).
+function _ddCardHtml(deal, message, docs, opts){
+  opts = opts || {};
+  var e = partnerEsc, ap = _addrParts(deal.address||'');
+  var street = ap.street || String(deal.address||'Your transaction').split(',')[0];
+  var rest = String(deal.address||'').split(',').slice(1).join(',').replace(/,?\s*USA\s*$/,'').trim();
+  var price = deal.salePrice || deal.price || '';
+  var sub = [rest, price ? _ntMoney(price) : ''].filter(Boolean).join(' \u00b7 ');
+  var h = (sub ? '<div style="font-size:13px;color:#6B7570;margin:-6px 0 14px;">'+e(sub)+'</div>' : '')
+    + '<p style="margin:0 0 12px;">Hello,</p>'
+    + '<p style="margin:0 0 16px;">'+e(message||'').replace(/\n/g,'<br>')+'</p>';
+  if (docs && docs.length) {
+    h += '<div style="font-size:12px;font-weight:600;color:#6B7570;margin:4px 0 6px;">Documents</div>';
+    docs.forEach(function(d){
+      h += '<a href="'+e(d.url||'#')+'" style="display:block;text-decoration:none;color:#1F2A27;border:1px solid #E7E5DF;border-radius:10px;padding:10px 12px;margin-bottom:6px;">'
+        + '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;"><tr>'
+        + '<td width="44" style="vertical-align:middle;"><span style="font-size:11px;font-weight:600;color:#B91C1C;background:#FEF2F2;border-radius:6px;padding:3px 6px;">PDF</span></td>'
+        + '<td style="vertical-align:middle;font-size:14px;">'+e(d.name||'Document')+'</td>'
+        + '<td width="50" style="vertical-align:middle;text-align:right;font-size:13px;font-weight:600;color:#3E8A71;">Open</td></tr></table></a>';
+    });
+  }
+  if (opts.full) {
+    var rows = [];
+    (_dealAgentRows(deal)||[]).forEach(function(a){ rows.push([a.role, a.name+(a.brokerage?', '+a.brokerage:''), [a.email, a.phone]]); });
+    var client = (typeof allBuyers!=='undefined' && allBuyers||[]).find(function(b){ return b.uid===deal.clientUid; });
+    if (client) { var cn=((client.firstName||'')+' '+(client.lastName||'')).trim(); if (cn) rows.push([deal.dealType==='seller'?'Seller':'Buyer', cn, [client.email, client.phone]]); }
+    var otherSide = deal.dealType==='seller' ? 'Buyer\u2019s Agent' : 'Seller\u2019s Agent';
+    (deal.parties||[]).forEach(function(p){
+      if (!(p.name||p.email||p.phone||p.company)) return;
+      var role = p.role==='Other Agent' ? otherSide : (p.role||'Contact');
+      var nm = [p.name, p.company].filter(function(x){ return x && String(x).trim(); }).join(', ');
+      rows.push([role, nm||p.email||'', [p.email, p.phone]]);
+    });
+    if (rows.length) {
+      h += '<div style="font-size:12px;font-weight:600;color:#6B7570;margin:14px 0 2px;">Transaction contacts</div>'
+        + '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;font-size:13px;">'
+        + rows.map(function(r, i){ var bd = i<rows.length-1 ? 'border-bottom:1px solid #EFEDE8;' : '';
+            var meta = (r[2]||[]).filter(Boolean).map(e).join(' \u00b7 ');
+            return '<tr><td style="padding:7px 8px 7px 0;'+bd+'color:#6B7570;width:34%;vertical-align:top;">'+e(r[0])+'</td>'
+              + '<td style="padding:7px 0;'+bd+'vertical-align:top;">'+e(r[1])+(meta?'<br><span style="color:#6B7570;">'+meta+'</span>':'')+'</td></tr>'; }).join('')
+        + '</table>';
+    }
+    var dates = [['contractDate','Contract accepted'],['earnestDate','Earnest money due'],['inspectionDate','Inspection period ends'],['appraisalDate','Appraisal deadline'],['financingDate','Financing deadline'],['walkthroughDate','Final walk-through'],['closingDate','Closing']]
+      .filter(function(x){ return deal[x[0]]; }).map(function(x){ return [deal[x[0]], x[1], x[0]==='closingDate']; })
+      .sort(function(a,b){ return String(a[0]).localeCompare(String(b[0])); });
+    if (dates.length) {
+      h += '<div style="font-size:12px;font-weight:600;color:#6B7570;margin:16px 0 2px;">Timeline</div>'
+        + '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;font-size:13px;">'
+        + dates.map(function(x, i){ var bd = i<dates.length-1 ? 'border-bottom:1px solid #EFEDE8;' : '';
+            var dt = String(x[0]).slice(0,10).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+            var ds = dt ? new Date(+dt[1],+dt[2]-1,+dt[3]).toLocaleDateString('en-US',{month:'short',day:'numeric'}) : e(x[0]);
+            return '<tr><td width="16" style="padding:7px 0;'+bd+'"><span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:'+(x[2]?'#E8A05C':(i===0?'#3E8A71':'#B9D8CB'))+';"></span></td>'
+              + '<td width="70" style="padding:7px 0;'+bd+'font-weight:600;">'+ds+'</td>'
+              + '<td style="padding:7px 0;'+bd+(x[2]?'font-weight:600;':'')+'">'+e(x[1])+'</td></tr>'; }).join('')
+        + '</table>';
+    }
+  }
+  var nm = (userProfile && ((userProfile.firstName||'')+' '+(userProfile.lastName||'')).trim()) || '';
+  if (nm) h += '<p style="margin:18px 0 0;">'+e(nm)+'</p>';
+  return _ntAlertCard(opts.full ? 'Under contract' : 'Transaction documents', e(street), h, '', '', 'Sent with <a href="https://nesttrack.io" style="color:#A8AFAB;">NestTrack.io</a>');
+}
+window._ddCardHtml=_ddCardHtml;
 
 // ─── AI Transaction Coordinator: a state-aware task board per deal ───
 // Status is DERIVED LIVE from the deal's dates + your done/skip marks on every render — never a
@@ -43279,11 +43345,12 @@ function draftTCTask(dealId, key){
     var client=(allBuyers||[]).find(function(b){return b.uid===deal.clientUid;});
     if (client){ var cn=((client.firstName||'')+' '+(client.lastName||'')).trim(); lines.unshift((deal.dealType==='seller'?'Seller':'Buyer')+': '+cn+(client.email?(' \u00b7 '+client.email):'')+(client.phone?(' \u00b7 '+client.phone):'')); }
     _dealAgentRows(deal).slice().reverse().forEach(function(a){ lines.unshift(a.role+': '+a.name+(a.brokerage?(', '+a.brokerage):'')+(a.email?(' \u00b7 '+a.email):'')+(a.phone?(' \u00b7 '+a.phone):'')); });
-    if (lines.length) msg += '\n\nTransaction contacts:\n' + lines.join('\n');
+    if (lines.length && !(typeof _lt2On==='function' && _lt2On())) msg += '\n\nTransaction contacts:\n' + lines.join('\n');
+    if (typeof _lt2On==='function' && _lt2On()) msg = msg.replace('the transaction contacts are below and the executed contract is linked.', 'the executed contract is attached, and everyone\u2019s contact info and the key dates are below.');
   }
   // The same documents the deal's Email button offers: signing documents and files. Files and finished
   // signed copies start ticked (as before); documents still out or in draft start unticked.
-  var open=function(){ openSendDocsModal(dealId, { items:_ddEmailItems(deal, function(x, isSign){ return isSign ? x.status==='done' : true; }), recipientRoles:t.roles, subject:subj, message:msg, allowNoDoc:true }); };
+  var open=function(){ openSendDocsModal(dealId, { items:_ddEmailItems(deal, function(x, isSign){ return isSign ? x.status==='done' : true; }), recipientRoles:t.roles, subject:subj, message:msg, allowNoDoc:true, rich:{ full: key==='open_title' } }); };
   if (_sg.lists[dealId]) open(); else sgLoadList(dealId, true, true).then(open, open);
 }
 window.draftTCTask = draftTCTask;
