@@ -29829,7 +29829,7 @@ var _homeBackfillDone = false;
 async function _homeBackfill(){
   if (_homeBackfillDone || typeof _deals === 'undefined' || !_deals.length) return;
   _homeBackfillDone = true;
-  var need = _deals.filter(function(d){ return d.address && !d.photoUrl; });
+  var need = _deals.filter(function(d){ return d.address && !d.photoUrl && !d._teamView; });
   if (!need.length) return;
   var pre = { offers: await _homeOffers(), pages: await _homePages() }, filled = 0;
   for (var i = 0; i < need.length; i++) { var h = await ntPhotoSync({ dealId: need[i].id }, pre); if (h && h.deal && h.deal.photoUrl) filled++; }
@@ -33249,6 +33249,7 @@ async function loadDeals() {
       }
     } catch(mfErr){ console.log('member backfill:', mfErr.message); }
     _dealsLoaded = true;
+    try { if (window._tdOpenId && typeof _tdRefresh==='function') _tdRefresh(); } catch(e){}
     // Deals with no photo yet take one from their landing page or Offer Manager listing (once per session).
     setTimeout(function(){ if (typeof _homeBackfill === 'function') _homeBackfill(); }, 2000);
   } catch(e) { console.log('loadDeals error:', e.message); }
@@ -38951,9 +38952,12 @@ function dtOpen(id, tab){
 }
 function dtClose(){
   window._dtOpenId=''; try { _nlOmHome(); } catch(e){} var m=document.getElementById('dt-deal'); if (m) m.remove(); _dtLock(false); document.removeEventListener('keydown', _dtEsc);
+  try { if (window._tdOpenId) _tdDrop(); } catch(e){}
 }
 function _dtPop(){
   var m=document.getElementById('dt-deal'), id=window._dtOpenId, d=id ? (_deals||[]).find(function(x){ return x.id===id; }) : null;
+  // A teammate's deal opened from the Team tab: a reload of the deals list drops it, so put it back.
+  if (!d && id && window._tdOpenId===id && typeof _tdEnsure==='function') d=_tdEnsure(id);
   if (!d) { if (m) dtClose(); return; }
   var keep=0;
   if (!m) {
@@ -38965,7 +38969,8 @@ function _dtPop(){
     document.body.appendChild(m); _dtLock(true); document.addEventListener('keydown', _dtEsc);
   } else { var b0=m.querySelector('.dt-box'); keep=b0 ? b0.scrollTop : 0; }
   var _omKeep=false; try { _omKeep=_nlOmInDeal(); _nlOmHome(); } catch(e){}
-  m.innerHTML='<div class="dt-box">'+_dealFullCards([d])+'</div>';
+  var _tv = d._teamView ? '<div style="font-size:12px;font-weight:600;color:#2F6B57;background:#E5F0EB;border-radius:8px;padding:7px 12px;margin-bottom:8px;">'+partnerEsc(_teamAgentName(d._ownerId||d.agentId))+'\u2019s deal</div>' : '';
+  m.innerHTML='<div class="dt-box">'+_tv+_dealFullCards([d])+'</div>';
   if (_dealTabActive(id)==='listing') { if (!_omKeep) window._nlOmLid=''; _nlListingLoad(id); }
   m.querySelector('.dt-box').scrollTop=keep;
 }
@@ -43702,6 +43707,8 @@ function _dealCol() { return fb.collection(fb.db,'agents',_dealTeamId(),'deals')
 // two copies then drifted apart. _ownerId is stamped on every shared deal by loadDeals.
 function _dealOwnerId(id) {
   var d = (typeof _deals !== 'undefined' && _deals) ? _deals.find(function(x){ return x.id === id; }) : null;
+  // A teammate's deal open from the Team tab writes to the agent's own folder, even mid-reload.
+  if (!d && window._tdOpenId === id && typeof _teamDeals !== 'undefined' && _teamDeals) d = _teamDeals.find(function(x){ return x.id === id; });
   return (d && d._ownerId) ? d._ownerId : _dealTeamId();
 }
 function _dealDoc(id) { return fb.doc(fb.db,'agents',_dealOwnerId(id),'deals',id); }
@@ -43810,6 +43817,51 @@ async function loadTeamDeals(){
   }
 }
 
+// Open a teammate's deal from the Team tab (leaders/owners). The deal joins _deals only while it is
+// open, so the leader's own tabs, counts and to-dos never pick it up; writes go to the agent's folder
+// through _ownerId. TD_ALL=false: platform owner only until it's checked.
+var TD_ALL = false;
+function _tdOn(){ if (!_canSeeTeamDeals()) return false; return TD_ALL || (typeof isPlatformOwner==='function' && isPlatformOwner()); }
+window._tdOpenId = '';
+function _tdEnsure(id){
+  var d = (_teamDeals||[]).find(function(x){ return x.id===id; });
+  if (!d) return null;
+  d._teamView = true;
+  if (!(_deals||[]).some(function(x){ return x.id===id; })) _deals.push(d);
+  return d;
+}
+function teamDealOpen(id){
+  if (!_tdOn() || !_tdEnsure(id)) return;
+  window._tdOpenId = id;
+  dtOpen(id);
+}
+function _tdDrop(){
+  var id = window._tdOpenId; if (!id) return;
+  window._tdOpenId = '';
+  _deals = (_deals||[]).filter(function(x){ return !(x.id===id && x._teamView); });
+  try { if (_activeFilter==='team') renderTeamDeals(); } catch(e){}
+}
+// After the deals list reloads, fetch the open team deal fresh and put it back.
+async function _tdRefresh(){
+  var id = window._tdOpenId; if (!id) return;
+  var old = (_teamDeals||[]).find(function(x){ return x.id===id; }); if (!old) return;
+  try {
+    var s = await fb.getDoc(fb.doc(fb.db,'agents',old._ownerId,'deals',id));
+    if (s.exists()) {
+      var fresh = Object.assign({id:id}, s.data(), { _ownerId: old._ownerId, _teamView: true });
+      if (!fresh.dealType && fresh.type) fresh.dealType = fresh.type;
+      if (fresh.dealType === 'both') fresh.dealType = 'buyer';
+      if (!fresh.dealType) fresh.dealType = 'buyer';
+      if (!fresh.status) fresh.status = 'Listed';
+      var i = _teamDeals.indexOf(old); if (i > -1) _teamDeals[i] = fresh;
+    }
+  } catch(e){ console.log('team deal refresh:', e.message); }
+  if (window._tdOpenId !== id) return;
+  _tdEnsure(id);
+  try { if (window._dtOpenId===id) _dtPop(); } catch(e){}
+}
+window.teamDealOpen = teamDealOpen;
+
 function _teamDealCard(d){
   var st = dealStatusFromStep(d);
   var isSeller = d.dealType==='seller';
@@ -43817,7 +43869,8 @@ function _teamDealCard(d){
   var title = hasAddr ? d.address : (isSeller ? 'Preparing to List' : 'House Hunting');
   var badgeBg = st==='Closed' ? '#6B7280' : st==='Under Contract' ? '#3E8A71' : st==='Listed' ? '#C47A45' : '#2A6EF4';
   var dateBit = d.closingDate ? ('Closing '+d.closingDate) : (d.contractDate ? ('Contract '+d.contractDate) : '');
-  return '<div style="border:1px solid var(--border);border-radius:8px;padding:10px 12px;margin-bottom:8px;background:var(--surface);">'
+  var _open = _tdOn() ? ' onclick="teamDealOpen(\''+d.id+'\')" role="button"' : '';
+  return '<div'+_open+' style="border:1px solid var(--border);border-radius:8px;padding:10px 12px;margin-bottom:8px;background:var(--surface);'+(_open?'cursor:pointer;':'')+'">'
     +'<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">'
     +'<div style="font-size:13px;font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">'+partnerEsc(title)+'</div>'
     +'<span style="font-size:10px;font-weight:600;color:#fff;background:'+badgeBg+';border-radius:6px;padding:2px 7px;flex-shrink:0;">'+st+'</span>'
