@@ -114,22 +114,21 @@ function loadCard(id){
 }
 function loadListings(id){
   var url='https://firestore.googleapis.com/v1/projects/'+FB_PROJECT+'/databases/(default)/documents:runQuery?key='+FB_KEY;
-  var body={ structuredQuery:{ from:[{collectionId:'listing_pages'}], where:{ fieldFilter:{ field:{fieldPath:'agentId'}, op:'EQUAL', value:{stringValue:id} } }, limit:25 }};
+  var body={ structuredQuery:{ from:[{collectionId:'listing_pages'}], where:{ fieldFilter:{ field:{fieldPath:'agentId'}, op:'EQUAL', value:{stringValue:id} } }, limit:200 }};
   return fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
     .then(function(r){ return r.ok?r.json():[]; })
     .then(function(rows){
       if(!Array.isArray(rows)) return [];
       var out = rows.filter(function(x){ return x.document; }).map(function(x){
         var c={}; var f=x.document.fields||{}; Object.keys(f).forEach(function(k){ c[k]=fsVal(f[k]); });
-        if (c.hidden === true || c.archived === true || /sold|closed|withdrawn|expired/i.test(String(c.status||''))) return null;
+        var st = String(c.status||''), tag = /sold|closed/i.test(st) ? 'Sold' : /pending|contract|contingent/i.test(st) ? 'Pending' : '';
         var photos = Array.isArray(c.photos)?c.photos:[];
         var meta=[]; if(c.beds)meta.push(c.beds+' bd'); if(c.baths)meta.push(c.baths+' ba');
         var n = parseInt(String(c.price||'').replace(/[^0-9]/g,''),10);
         return { img: c.mainPhoto || photos[0] || '', price: n ? ('$'+n.toLocaleString('en-US')) : (c.priceText||''),
-          addr: c.address || '', meta: meta.join(' \u00B7 '), url: 'listing.html?id='+x.document.name.split('/').pop(), _s: Number(c.updatedAt)||0 };
-      }).filter(Boolean);
-      out.sort(function(a,b){ return b._s - a._s; });
-      return out.slice(0,6);
+          addr: c.address || '', meta: meta.join(' \u00B7 '), tag: tag, id: x.document.name.split('/').pop(), url: 'listing.html?id='+x.document.name.split('/').pop() };
+      });
+      return out;
     }).catch(function(){ return []; });
 }
 
@@ -172,11 +171,13 @@ function _render(){
   (Array.isArray(b.sections) ? b.sections : []).forEach(function(sec){
     if(!sec || sec.on === false) return;
     if (sec.kind === 'listings') {
-      if (!LISTINGS.length) return;
+      var byId = {}; LISTINGS.forEach(function(l){ byId[l.id] = l; });
+      var picked = (Array.isArray(sec.pick) ? sec.pick : []).map(function(id){ return byId[id]; }).filter(Boolean);
+      if (!picked.length) return;
       if (sec.title) h += '<div class="lb">'+esc(sec.title)+'</div>';
-      LISTINGS.forEach(function(l){
+      picked.forEach(function(l){
         h += '<a class="ls" href="'+esc(l.url)+'">'+(l.img && safeUrl(l.img) ? '<div class="im" style="background-image:url(\''+esc(safeUrl(l.img)).replace(/'/g,'%27')+'\')"></div>' : '')
-          +'<div class="in"><div class="pr">'+esc(l.price)+'</div><div class="ad">'+esc([l.addr,l.meta].filter(Boolean).join(' \u00B7 '))+'</div></div></a>';
+          +'<div class="in"><div class="pr">'+esc(l.price)+(l.tag ? ' <span class="price" style="margin-left:6px;vertical-align:1px;">'+esc(l.tag)+'</span>' : '')+'</div><div class="ad">'+esc([l.addr,l.meta].filter(Boolean).join(' \u00B7 '))+'</div></div></a>';
       });
     } else if (sec.kind === 'signup') {
       var su = b.signup || {};

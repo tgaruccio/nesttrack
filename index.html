@@ -12703,7 +12703,7 @@ function _bioSvg(k, sz){ return '<svg viewBox="0 0 24 24" width="'+(sz||18)+'" h
 function _bioId(p){ return (p||'x') + Date.now().toString(36).slice(-4) + Math.random().toString(36).slice(2,6); }
 function _bioNew(name){
   return { id: _bioId('b'), name: name || 'My links', displayName: '', title: '', tagline: '', showSocials: true, showContact: true,
-    sections: [ { id:'listings', kind:'listings', title:'My listings', on:true }, { id:_bioId('g'), kind:'group', title:'Links', on:true }, { id:'signup', kind:'signup', title:'', on:false } ],
+    sections: [ { id:'listings', kind:'listings', title:'Featured listings', on:true, pick:[] }, { id:_bioId('g'), kind:'group', title:'Links', on:true }, { id:'signup', kind:'signup', title:'', on:false } ],
     links: [], signup: { title:'', text:'', button:'', askPhone:false, thanks:'', segment:'', smartPlanId:'', smartPlanName:'' } };
 }
 function _bioUrl(b){ return 'https://app.nesttrack.io/bio.html?id=' + encodeURIComponent(_bcAgentId()) + (b && _bio.list.indexOf(b) > 0 ? '&b=' + encodeURIComponent(b.id) : ''); }
@@ -12769,6 +12769,18 @@ async function _bioLoad(){
     var j = await _socialApi('/api/v1/pages');
     (j && j.pages || []).forEach(function(p){ if (p && p.link && p.hasHtml) _bio.lps.push({ k: 'cp_' + p.id, name: p.name || 'Custom page', url: p.link, icon: 'link' }); });
   } catch(e){ console.log('bio custom pages:', e.message); }
+  // The agent's listing pages, for the featured listings checklist.
+  _bio.homes = [];
+  try {
+    var lq = await fb.getDocs(fb.query(fb.collection(fb.db,'listing_pages'), fb.where('agentId','==',agentId)));
+    lq.forEach(function(d){
+      var x = d.data() || {}, st = String(x.status || '');
+      var n = parseInt(String(x.price || '').replace(/[^0-9]/g, ''), 10);
+      _bio.homes.push({ id: d.id, addr: x.address || 'Listing', price: n ? ('$' + n.toLocaleString('en-US')) : (x.priceText || ''), photo: x.mainPhoto || (Array.isArray(x.photos) && x.photos[0]) || '',
+        tag: /sold|closed/i.test(st) ? 'Sold' : /pending|contract|contingent/i.test(st) ? 'Pending' : '', at: Number(x.updatedAt) || 0 });
+    });
+    _bio.homes.sort(function(a, c){ return c.at - a.at; });
+  } catch(e){ console.log('bio listings:', e.message); }
   _bioDraw();
 }
 
@@ -12915,9 +12927,26 @@ function _bioDraw(){
     var on = s.on !== false;
     h += '<div class="bio-card' + (on ? '' : ' off') + '" data-sid="' + E(s.id) + '">';
     if (s.kind === 'listings') {
-      h += '<div class="bio-hd"><span class="bio-h" aria-label="Drag to move">' + _bioGrip() + '</span>'
-        + '<input class="bio-ttl" aria-label="Section heading" placeholder="Listings" value="' + E(s.title || '') + '" oninput="_bioSecTitle(\'' + E(s.id) + '\',this.value)"/>'
-        + '<span class="bio-tag">Your listings, updated for you</span>' + _bioSw(on, '_bioSecOn(\'' + E(s.id) + '\',this.checked)', 'Show listings') + '</div>';
+      var pick = Array.isArray(s.pick) ? s.pick : [], lOpen = open === 'listings';
+      var have = {}; (_bio.homes || []).forEach(function(x){ have[x.id] = 1; });
+      var nPick = pick.filter(function(id){ return have[id]; }).length;
+      h += '<div class="' + (lOpen ? 'open' : '') + '"><div class="bio-hd"><span class="bio-h" aria-label="Drag to move">' + _bioGrip() + '</span>'
+        + '<input class="bio-ttl" aria-label="Section heading" placeholder="Featured listings" value="' + E(s.title || '') + '" oninput="_bioSecTitle(\'' + E(s.id) + '\',this.value)"/>'
+        + '<span onclick="_bioOpen(\'listings\')" style="cursor:pointer;display:flex;align-items:center;gap:4px;"><span class="' + (nPick ? 'bio-tag' : 'bio-warn') + '">' + (nPick ? nPick + ' featured' : 'Pick listings') + '</span>' + _bioChev() + '</span>'
+        + _bioSw(on, '_bioSecOn(\'' + E(s.id) + '\',this.checked)', 'Show listings') + '</div>';
+      if (lOpen) {
+        h += '<div class="bio-body"><div class="bio-sub" style="margin:2px 0 6px;">Tick the listings to feature. They show in the order you tick them.</div>';
+        if (!(_bio.homes || []).length) h += '<div class="bio-sub" style="padding:8px 0;">No listing pages yet. Make one from a listing and it shows up here.</div>';
+        (_bio.homes || []).forEach(function(x){
+          var i = pick.indexOf(x.id);
+          h += '<label class="bio-pg" style="cursor:pointer;"><input type="checkbox" style="width:auto;"' + (i > -1 ? ' checked' : '') + ' onchange="_bioHome(\'' + E(x.id) + '\',this.checked)"/>'
+            + '<span style="width:44px;height:34px;border-radius:6px;background:#E5F0EB center/cover no-repeat;flex:none;' + (x.photo && /^https:\/\//.test(x.photo) ? 'background-image:url(\'' + E(x.photo).replace(/'/g, '%27') + '\');' : '') + '"></span>'
+            + '<span style="flex:1;min-width:0;"><span style="display:block;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + E(x.addr) + '</span><span class="bio-sub">' + E(x.price) + '</span></span>'
+            + (x.tag ? '<span class="bio-tag">' + E(x.tag) + '</span>' : '') + (i > -1 ? '<span class="bio-sub" style="flex:none;">#' + (i + 1) + '</span>' : '') + '</label>';
+        });
+        h += '<div class="bio-foot"><span></span><button class="btn btn-sm btn-g" onclick="_bioOpen(null)">Done</button></div></div>';
+      }
+      h += '</div>';
     } else if (s.kind === 'signup') {
       var su = b.signup || {}, sOpen = open === 'signup';
       h += '<div class="' + (sOpen ? 'open' : '') + '"><div class="bio-hd"><span class="bio-h" aria-label="Drag to move">' + _bioGrip() + '</span>'
@@ -13064,6 +13093,13 @@ function _bioAddLp(k){
 function _bioSet(k, v){ var b = _bioCur(); if (!b) return; b[k] = v; _bioTouch(); }
 function _bioSu(k, v){ var b = _bioCur(); if (!b) return; b.signup = b.signup || {}; b.signup[k] = v; _bioTouch(); }
 function _bioPlan(id){ var p = (_smartPlans || []).find(function(x){ return x.id === id; }); var b = _bioCur(); if (!b) return; b.signup = b.signup || {}; b.signup.smartPlanId = id || ''; b.signup.smartPlanName = p ? (p.name || '') : ''; _bioTouch(); }
+function _bioHome(id, on){
+  var b = _bioCur(); if (!b) return;
+  var s = b.sections.find(function(x){ return x.kind === 'listings'; }); if (!s) return;
+  s.pick = (Array.isArray(s.pick) ? s.pick : []).filter(function(x){ return x !== id; });
+  if (on) s.pick.push(id);
+  _bioTouch(); _bioDraw();
+}
 function _bioSecTitle(id, v){ var b = _bioCur(); var s = b && b.sections.find(function(x){ return x.id === id; }); if (s) { s.title = v; _bioTouch(); } }
 function _bioSecOn(id, on){ var b = _bioCur(); var s = b && b.sections.find(function(x){ return x.id === id; }); if (s) { s.on = !!on; _bioTouch(); var el = document.querySelector('#bio-secs [data-sid="' + id + '"]'); if (el) el.classList.toggle('off', !on); } }
 function _bioAddSec(){
@@ -13109,7 +13145,7 @@ function _bioCopy(){
   if (navigator.clipboard) navigator.clipboard.writeText(url).then(function(){ _bcToast('Link copied \u2713'); }).catch(function(){ _bcToast(url); });
   else _bcToast(url);
 }
-window._bioAdd=_bioAdd; window._bioPick=_bioPick; window._bioPickSel=_bioPickSel; window._bioDel=_bioDel; window._bioSave=_bioSave; window._bioCopy=_bioCopy; window._bioSet=_bioSet; window._bioSu=_bioSu; window._bioPlan=_bioPlan; window._bioSecTitle=_bioSecTitle; window._bioSecOn=_bioSecOn; window._bioAddSec=_bioAddSec; window._bioDelSec=_bioDelSec; window._bioOpen=_bioOpen; window._bioNewLink=_bioNewLink; window._bioLf=_bioLf; window._bioLinkDel=_bioLinkDel; window._bioAddLp=_bioAddLp; window._bioPv=_bioPv; window._bioDraw=_bioDraw;
+window._bioAdd=_bioAdd; window._bioPick=_bioPick; window._bioPickSel=_bioPickSel; window._bioDel=_bioDel; window._bioSave=_bioSave; window._bioCopy=_bioCopy; window._bioSet=_bioSet; window._bioSu=_bioSu; window._bioPlan=_bioPlan; window._bioSecTitle=_bioSecTitle; window._bioSecOn=_bioSecOn; window._bioAddSec=_bioAddSec; window._bioDelSec=_bioDelSec; window._bioOpen=_bioOpen; window._bioNewLink=_bioNewLink; window._bioLf=_bioLf; window._bioLinkDel=_bioLinkDel; window._bioAddLp=_bioAddLp; window._bioPv=_bioPv; window._bioDraw=_bioDraw; window._bioHome=_bioHome;
 
 function shareBizCard(){
   var url=bizCardUrl();
