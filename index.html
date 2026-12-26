@@ -12790,7 +12790,7 @@ function _bioCardForPreview(){
   if (!c.photo) c.photo = p.photoUrl || '';
   if (!c.phone) c.phone = p.phone || '';
   if (!c.email) c.email = p.email || '';
-  delete c.bios;
+  delete c.bios; delete c.bioStats;
   return c;
 }
 function _bioPush(){
@@ -12861,7 +12861,18 @@ var BIO_CSS = ''
   + '.bio-x{border:0;background:none;cursor:pointer;color:var(--text3);font-size:18px;line-height:1;padding:4px 6px;flex:none}'
   + '.bio-foot{display:flex;justify-content:space-between;align-items:center;margin-top:12px}'
   + '.bio-pg{display:flex;align-items:center;gap:8px;padding:8px 0;border-top:1px solid var(--border);font-size:13px}'
-  + '.bio-pg:first-child{border-top:0}';
+  + '.bio-pg:first-child{border-top:0}'
+  + '.bio-addp{border:1px solid #2F6B57;border-radius:12px;margin-top:8px;padding:10px 12px 12px;background:var(--surface)}'
+  + '.bio-seg{display:flex;gap:4px;background:var(--surface2);padding:3px;border-radius:9px}'
+  + '.bio-seg button{flex:1;border:0;background:none;border-radius:7px;padding:7px 4px;font:inherit;font-size:12.5px;font-weight:600;color:var(--text3);cursor:pointer}'
+  + '.bio-seg button[aria-pressed="true"]{background:var(--surface);color:var(--text);box-shadow:0 1px 3px rgba(0,0,0,.08)}'
+  + '.bio-th{width:26px;height:26px;border-radius:6px;object-fit:cover;flex:none}'
+  + '.bio-err{font-size:12px;color:#A32D2D;margin-top:6px;min-height:0}'
+  + '.bio-more summary{cursor:pointer;font-size:12.5px;font-weight:600;color:#2F6B57;margin-top:12px;list-style:none}'
+  + '.bio-more summary::-webkit-details-marker{display:none}'
+  + '.bio-2{display:flex;gap:8px}.bio-2>div{flex:1;min-width:0}'
+  + '.bio-qr{position:fixed;inset:0;z-index:10060;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;padding:16px}'
+  + '.bio-qr>div{background:var(--surface);border-radius:16px;padding:20px;max-width:320px;width:100%;text-align:center}';
 
 function _bioGrip(){ return '<svg width="12" height="18" viewBox="0 0 12 18" fill="currentColor" aria-hidden="true"><circle cx="3" cy="4" r="1.6"/><circle cx="9" cy="4" r="1.6"/><circle cx="3" cy="9" r="1.6"/><circle cx="9" cy="9" r="1.6"/><circle cx="3" cy="14" r="1.6"/><circle cx="9" cy="14" r="1.6"/></svg>'; }
 function _bioChev(){ return '<svg class="bio-chev" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>'; }
@@ -12894,8 +12905,10 @@ function _bioDraw(){
     + _bio.list.map(function(x, i){ return '<option value="' + i + '"' + (i === _bio.cur ? ' selected' : '') + '>' + E(x.name || ('Page ' + (i + 1))) + '</option>'; }).join('')
     + (_bio.list.length < BIO_MAX ? '<option value="new">\uFF0B Another bio page</option>' : '') + '</select>'
     + '<span id="bio-save" aria-live="polite" style="font-size:12px;color:var(--text3);">' + (_bio.dirty ? 'Saving\u2026' : 'Saved \u2713') + '</span>'
+    + (_bioVisits(b) ? '<span class="bio-sub">\u00B7 ' + _bioVisits(b) + ' visit' + (_bioVisits(b) === 1 ? '' : 's') + '</span>' : '')
     + '<span style="flex:1"></span>'
     + '<button class="btn btn-sm" onclick="_bioCopy()">Copy link</button>'
+    + '<button class="btn btn-sm" onclick="_bioQr()">QR code</button>'
     + '<button class="btn btn-sm btn-g bio-pvbtn" onclick="_bioPv(1)">Preview</button></div>';
   document.getElementById('bio-top').innerHTML = t;
 
@@ -12977,27 +12990,15 @@ function _bioDraw(){
         + _bioSw(on, '_bioSecOn(\'' + E(s.id) + '\',this.checked)', 'Show this section') + '</div>';
       h += '<div class="bio-links" data-sec="' + E(s.id) + '">';
       (b.links || []).filter(function(l){ return l.section === s.id; }).forEach(function(l){ h += _bioLinkHtml(l); });
-      h += '</div><button class="bio-add" onclick="_bioNewLink(\'' + E(s.id) + '\')">\uFF0B Add link</button>';
+      h += '</div>';
+      if (open === 'add:' + s.id) h += _bioAddPanel(s.id);
+      else h += '<button class="bio-add" onclick="_bioOpen(\'add:' + E(s.id) + '\')">\uFF0B Add</button>';
     }
     h += '</div>';
   });
   h += '</div>';
 
-  h += '<div style="display:flex;gap:8px;margin:4px 0 12px;">'
-    + '<button class="bio-dash" onclick="_bioAddSec()">\uFF0B Section</button>'
-    + '<button class="bio-dash" onclick="_bioOpen(\'pages\')"' + (open === 'pages' ? ' style="border-color:#2F6B57;"' : '') + '>My pages</button></div>';
-  if (open === 'pages') {
-    var have = (b.links || []).map(function(l){ return l.url; });
-    h += '<div class="bio-card" style="padding:10px 14px;"><div style="font-size:13.5px;font-weight:600;margin-bottom:4px;">Your landing and custom pages</div>';
-    if (!_bio.lps.length) h += '<div class="bio-sub" style="padding:6px 0;">No pages yet. Make one in Landing Pages and it shows up here.</div>';
-    _bio.lps.forEach(function(p){
-      var added = have.indexOf(p.url) !== -1;
-      h += '<div class="bio-pg"><span class="bio-ic">' + _bioSvg(p.icon || 'link', 17) + '</span><span style="flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + E(p.name) + '</span>'
-        + (added ? '<span class="bio-sub">Added \u2713</span>' : '<button class="btn btn-sm" onclick="_bioAddLp(\'' + E(p.k) + '\')">Add</button>') + '</div>';
-    });
-    h += '<div class="bio-sub" style="margin-top:8px;">Pages are added to your ' + E(((_bioTargetSec() || {}).title) || 'first') + ' section. Drag them anywhere after.</div>'
-      + '<div class="bio-foot"><span></span><button class="btn btn-sm btn-g" onclick="_bioOpen(null)">Done</button></div></div>';
-  }
+  h += '<div style="display:flex;gap:8px;margin:4px 0 12px;"><button class="bio-dash" onclick="_bioAddSec()">\uFF0B Section</button></div>';
   h += '<div style="text-align:center;margin:6px 0 18px;">' + (_bio.delAsk ? '<span style="font-size:12.5px;color:var(--text3);">Delete \u201C' + E(b.name) + '\u201D? Its link stops working. </span><button class="btn btn-sm" style="color:#E24B4A;" onclick="_bioDel(1)">Delete</button> <button class="btn btn-sm" onclick="_bioDel(0)">Keep</button>'
     : '<button onclick="_bioDel()" style="border:0;background:none;color:var(--text3);font-size:12px;cursor:pointer;font-family:inherit;">Delete this page</button>') + '</div>';
   document.getElementById('bio-ed').innerHTML = h;
@@ -13006,23 +13007,154 @@ function _bioDraw(){
 }
 
 function _bioLinkHtml(l){
-  var E = partnerEsc, isOpen = _bio.open === l.id;
-  var h = '<div class="bio-ln' + (isOpen ? ' open' : '') + '" data-lid="' + E(l.id) + '">'
-    + '<div class="bio-lrow" onclick="_bioOpen(\'' + E(l.id) + '\')"><span class="bio-lh" aria-label="Drag to move" onclick="event.stopPropagation()">' + _bioGrip() + '</span>'
-    + '<span class="bio-ic">' + _bioSvg(l.icon, 18) + '</span><span class="tx">' + E(l.text || 'New link') + '</span>'
+  var E = partnerEsc, isOpen = _bio.open === l.id, isVid = l.kind === 'video', id = E(l.id);
+  var taps = _bioTaps(l.id), when = _bioWhen(l);
+  var h = '<div class="bio-ln' + (isOpen ? ' open' : '') + '" data-lid="' + id + '">'
+    + '<div class="bio-lrow" onclick="_bioOpen(\'' + id + '\')"><span class="bio-lh" aria-label="Drag to move" onclick="event.stopPropagation()">' + _bioGrip() + '</span>'
+    + (l.thumb && !isVid ? '<img class="bio-th" src="' + E(l.thumb) + '" alt="">' : '<span class="bio-ic">' + _bioSvg(isVid ? 'play' : l.icon, 18) + '</span>')
+    + '<span class="tx">' + E(l.text || (isVid ? 'Video' : 'New link')) + '</span>'
+    + (l.hl ? '<span class="bio-tag">Highlighted</span>' : '')
+    + (when ? '<span class="' + (when === 'Ended' ? 'bio-warn' : 'bio-tag') + '">' + E(when) + '</span>' : '')
     + (l.price ? '<span class="bio-tag" data-price>' + E(l.price) + '</span>' : '')
+    + (taps ? '<span class="bio-sub" style="flex:none;">' + taps + ' tap' + (taps === 1 ? '' : 's') + '</span>' : '')
     + (!l.url ? '<span class="bio-warn">Add a link</span>' : '') + _bioChev() + '</div>';
   if (isOpen) {
-    h += '<div class="bio-body">'
-      + '<label class="bio-lb" style="margin-top:2px;">Button text</label><input id="bio-lt-' + E(l.id) + '" class="bio-in" placeholder="e.g. Westlake school guide" value="' + E(l.text || '') + '" oninput="_bioLf(\'' + E(l.id) + '\',\'text\',this.value)"/>'
-      + '<label class="bio-lb">Link</label><input class="bio-in" inputmode="url" placeholder="https://\u2026" value="' + E(l.url || '') + '" oninput="_bioLf(\'' + E(l.id) + '\',\'url\',this.value)" onchange="_bioDraw()"/>'
-      + '<label class="bio-lb">Price <span style="font-weight:400;">(optional, for something you sell)</span></label><input class="bio-in" placeholder="e.g. $97" value="' + E(l.price || '') + '" oninput="_bioLf(\'' + E(l.id) + '\',\'price\',this.value)" onchange="_bioDraw()"/>'
-      + '<div class="bio-sub" style="margin-top:4px;">Selling something? Paste your checkout link (Stripe, Kajabi, Gumroad\u2026). Buyers pay there.</div>'
-      + '<label class="bio-lb">Icon</label><div class="bio-icons">'
-      + Object.keys(BIO_ICONS).map(function(k){ var on = (l.icon || 'link') === k; return '<button type="button" aria-label="' + k + '" aria-pressed="' + on + '" onclick="_bioLf(\'' + E(l.id) + '\',\'icon\',\'' + k + '\',1)">' + _bioSvg(k, 17) + '</button>'; }).join('') + '</div>'
-      + '<div class="bio-foot"><button class="btn btn-sm" style="color:#E24B4A;" onclick="_bioLinkDel(\'' + E(l.id) + '\')">Remove</button><button class="btn btn-sm btn-g" onclick="_bioOpen(null)">Done</button></div></div>';
+    var dates = '<div class="bio-2"><div><label class="bio-lb">Show from</label><input class="bio-in" type="date" value="' + E(l.from || '') + '" onchange="_bioLf(\'' + id + '\',\'from\',this.value,1)"/></div>'
+      + '<div><label class="bio-lb">Until</label><input class="bio-in" type="date" value="' + E(l.until || '') + '" onchange="_bioLf(\'' + id + '\',\'until\',this.value,1)"/></div></div>'
+      + '<div class="bio-sub" style="margin-top:4px;">Leave blank to always show it. Good for open houses and events.</div>';
+    var more = !!(l.price || l.from || l.until || _bio.more === l.id);
+    h += '<div class="bio-body">';
+    if (isVid) {
+      h += '<label class="bio-lb" style="margin-top:2px;">Title <span style="font-weight:400;">(optional)</span></label><input id="bio-lt-' + id + '" class="bio-in" placeholder="e.g. Why I love Bay Village" value="' + E(l.text || '') + '" oninput="_bioLf(\'' + id + '\',\'text\',this.value)"/>'
+        + '<label class="bio-lb">Video link</label><input class="bio-in" inputmode="url" placeholder="YouTube, Vimeo or Loom link" value="' + E(l.url || '') + '" oninput="_bioLf(\'' + id + '\',\'url\',this.value)" onchange="_bioDraw()"/>'
+        + (l.url && !_bioVidOk(l.url) ? '<div class="bio-err">That link won\u2019t play on the page. Use a YouTube, Vimeo or Loom link.</div>' : '')
+        + '<details class="bio-more"' + (more ? ' open' : '') + ' ontoggle="_bio.more=this.open?\'' + id + '\':null"><summary>More options</summary>' + dates + '</details>';
+    } else {
+      h += '<label class="bio-lb" style="margin-top:2px;">Button text</label><input id="bio-lt-' + id + '" class="bio-in" placeholder="e.g. Westlake school guide" value="' + E(l.text || '') + '" oninput="_bioLf(\'' + id + '\',\'text\',this.value)"/>'
+        + '<label class="bio-lb">Link</label><input class="bio-in" inputmode="url" placeholder="https://\u2026" value="' + E(l.url || '') + '" oninput="_bioLf(\'' + id + '\',\'url\',this.value)" onchange="_bioDraw()"/>'
+        + '<label class="bio-ck"><input type="checkbox"' + (l.hl ? ' checked' : '') + ' onchange="_bioLf(\'' + id + '\',\'hl\',this.checked,1)"/>Highlight this link <span class="bio-sub">(makes it stand out)</span></label>'
+        + '<label class="bio-lb">Icon or photo</label>'
+        + (l.thumb
+          ? '<div style="display:flex;align-items:center;gap:10px;margin-top:6px;"><img src="' + E(l.thumb) + '" alt="" style="width:44px;height:44px;border-radius:8px;object-fit:cover;"><button class="btn btn-sm" onclick="_bioLf(\'' + id + '\',\'thumb\',\'\',1)">Use an icon instead</button></div>'
+          : '<div class="bio-icons">' + Object.keys(BIO_ICONS).map(function(k){ var on = (l.icon || 'link') === k; return '<button type="button" aria-label="' + k + '" aria-pressed="' + on + '" onclick="_bioLf(\'' + id + '\',\'icon\',\'' + k + '\',1)">' + _bioSvg(k, 17) + '</button>'; }).join('') + '</div>'
+            + '<label class="btn btn-sm" style="margin-top:8px;display:inline-flex;cursor:pointer;">Use a photo<input type="file" accept="image/*" style="display:none" onchange="_bioThumb(\'' + id + '\',this)"/></label>')
+        + '<details class="bio-more"' + (more ? ' open' : '') + ' ontoggle="_bio.more=this.open?\'' + id + '\':null"><summary>More options</summary>'
+        + '<label class="bio-lb">Price <span style="font-weight:400;">(optional, for something you sell)</span></label><input class="bio-in" placeholder="e.g. $97" value="' + E(l.price || '') + '" oninput="_bioLf(\'' + id + '\',\'price\',this.value)" onchange="_bioDraw()"/>'
+        + '<div class="bio-sub" style="margin-top:4px;">Selling something? Paste your checkout link (Stripe, Kajabi, Gumroad\u2026) above. Buyers pay there.</div>'
+        + dates + '</details>';
+    }
+    h += '<div class="bio-foot"><button class="btn btn-sm" style="color:#E24B4A;" onclick="_bioLinkDel(\'' + id + '\')">Remove</button><button class="btn btn-sm btn-g" onclick="_bioOpen(null)">Done</button></div></div>';
   }
   return h + '</div>';
+}
+
+// The ＋ Add panel inside a section: a new link, one of the agent's pages, or a video.
+function _bioAddPanel(secId){
+  var E = partnerEsc, t = _bio.addTab || 'link', sid = E(secId), b = _bioCur();
+  var tab = function(k, label){ return '<button type="button" aria-pressed="' + (t === k) + '" onclick="_bio.addTab=\'' + k + '\';_bioDraw()">' + label + '</button>'; };
+  var h = '<div class="bio-addp"><div class="bio-seg">' + tab('link', 'New link') + tab('pages', 'My pages') + tab('video', 'Video') + '</div>';
+  if (t === 'pages') {
+    var have = (b.links || []).map(function(l){ return l.url; });
+    h += '<div style="margin-top:6px;">';
+    if (!_bio.lps.length) h += '<div class="bio-sub" style="padding:8px 0;">No pages yet. Make one in Landing Pages and it shows up here.</div>';
+    _bio.lps.forEach(function(p){
+      var added = have.indexOf(p.url) !== -1;
+      h += '<div class="bio-pg"><span class="bio-ic">' + _bioSvg(p.icon || 'link', 17) + '</span><span style="flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + E(p.name) + '</span>'
+        + (added ? '<span class="bio-sub">Added \u2713</span>' : '<button class="btn btn-sm" onclick="_bioAddLp(\'' + E(p.k) + '\',\'' + sid + '\')">Add</button>') + '</div>';
+    });
+    h += '</div>';
+  } else if (t === 'video') {
+    h += '<label class="bio-lb">Video link</label><input id="bio-nv-u" class="bio-in" inputmode="url" placeholder="YouTube, Vimeo or Loom link"/>'
+      + '<label class="bio-lb">Title <span style="font-weight:400;">(optional)</span></label><input id="bio-nv-t" class="bio-in" placeholder="e.g. Why I love Bay Village"/>'
+      + '<div class="bio-sub" style="margin-top:4px;">It plays right on your page.</div><div class="bio-err" id="bio-add-err" aria-live="polite"></div>';
+  } else {
+    h += '<label class="bio-lb">Button text</label><input id="bio-nl-t" class="bio-in" placeholder="e.g. Westlake school guide"/>'
+      + '<label class="bio-lb">Link</label><input id="bio-nl-u" class="bio-in" inputmode="url" placeholder="https://\u2026"/>'
+      + '<div class="bio-err" id="bio-add-err" aria-live="polite"></div>';
+  }
+  h += '<div class="bio-foot"><button class="btn btn-sm" onclick="_bioOpen(null)">' + (t === 'pages' ? 'Done' : 'Cancel') + '</button>'
+    + (t === 'pages' ? '<span></span>' : '<button class="btn btn-sm btn-g" onclick="_bioAddNew(\'' + sid + '\')">' + (t === 'video' ? 'Add video' : 'Add link') + '</button>') + '</div></div>';
+  return h;
+}
+function _bioAddNew(secId){
+  var b = _bioCur(); if (!b) return;
+  var vid = (_bio.addTab || 'link') === 'video';
+  var u = ((document.getElementById(vid ? 'bio-nv-u' : 'bio-nl-u') || {}).value || '').trim();
+  var t = ((document.getElementById(vid ? 'bio-nv-t' : 'bio-nl-t') || {}).value || '').trim();
+  var err = document.getElementById('bio-add-err');
+  if (!u) { if (err) err.textContent = vid ? 'Paste the video link first.' : 'Paste the link first.'; return; }
+  if (vid && !_bioVidOk(u)) { if (err) err.textContent = 'That link won\u2019t play on the page. Use a YouTube, Vimeo or Loom link.'; return; }
+  if (!vid && !t) { if (err) err.textContent = 'Give the button some text.'; return; }
+  if (!/^(https?:|mailto:|tel:)/i.test(u)) u = 'https://' + u.replace(/^\/+/, '');
+  b.links = b.links || [];
+  b.links.push(vid ? { id: _bioId('l'), kind: 'video', text: t, url: u, section: secId }
+                   : { id: _bioId('l'), text: t, url: u, section: secId, price: '', icon: 'link' });
+  _bio.lastSec = secId; _bio.open = null; _bioTouch(); _bioDraw();
+}
+function _bioVidOk(u){
+  u = String(u || '');
+  return /(?:youtube\.com\/(?:watch\?(?:.*&)?v=|embed\/|shorts\/|live\/)|youtu\.be\/)[A-Za-z0-9_-]{11}/.test(u) || /vimeo\.com\/(?:video\/)?\d{5,12}/.test(u)
+    || /loom\.com\/(?:share|embed)\/[A-Za-z0-9]{10,40}/.test(u) || /^https:\/\/[^\s"'<>]+\.(mp4|webm|mov)(\?[^\s"'<>]*)?$/i.test(u);
+}
+function _bioToday(){ var d = new Date(); return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); }
+function _bioWhen(l){
+  var t = _bioToday(), f = function(x){ var p = x.split('-'); return ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][+p[1] - 1] + ' ' + (+p[2]); };
+  if (l.until && t > l.until) return 'Ended';
+  if (l.from && t < l.from) return 'Starts ' + f(l.from);
+  if (l.until) return 'Until ' + f(l.until);
+  return '';
+}
+function _bioStats(b){ var st = (_bio.card && _bio.card.bioStats) || {}; return (b && st[b.id]) || {}; }
+function _bioVisits(b){ return Number(_bioStats(b).v) || 0; }
+function _bioTaps(lid){ var l = _bioStats(_bioCur()).l || {}; return Number(l[lid]) || 0; }
+// A link photo is shrunk to a small square so the page stays fast.
+function _bioThumb(id, input){
+  var f = input.files && input.files[0]; if (!f) return;
+  if (!/^image\//.test(f.type)) { _bcToast('Pick a photo'); return; }
+  var rd = new FileReader();
+  rd.onload = function(){
+    var img = new Image();
+    img.onload = function(){
+      var S = 128, c = document.createElement('canvas'); c.width = S; c.height = S;
+      var m = Math.min(img.width, img.height), sx = (img.width - m) / 2, sy = (img.height - m) / 2;
+      var g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, S, S); g.drawImage(img, sx, sy, m, m, 0, 0, S, S);
+      _bioLf(id, 'thumb', c.toDataURL('image/jpeg', 0.82), 1);
+    };
+    img.onerror = function(){ _bcToast('That photo didn\u2019t open. Try another.'); };
+    img.src = rd.result;
+  };
+  rd.readAsDataURL(f);
+}
+var _bioQrJs = null;
+function _bioQr(){
+  var b = _bioCur(); if (!b) return; var url = _bioUrl(b);
+  var ov = document.createElement('div'); ov.className = 'bio-qr';
+  ov.innerHTML = '<div role="dialog" aria-label="QR code"><div style="font-size:15px;font-weight:600;margin-bottom:12px;">Your page\u2019s QR code</div>'
+    + '<div id="bio-qr-box" style="display:flex;justify-content:center;min-height:220px;align-items:center;color:var(--text3);font-size:13px;">Loading\u2026</div>'
+    + '<div class="bio-sub" style="margin:10px 0 14px;word-break:break-all;">' + partnerEsc(url) + '</div>'
+    + '<div style="display:flex;gap:8px;justify-content:center;"><button class="btn btn-sm" id="bio-qr-close">Close</button><button class="btn btn-sm btn-g" id="bio-qr-dl" disabled>Download</button></div></div>';
+  document.body.appendChild(ov);
+  var close = function(){ ov.remove(); };
+  ov.addEventListener('click', function(e){ if (e.target === ov) close(); });
+  ov.querySelector('#bio-qr-close').onclick = close;
+  if (!_bioQrJs) _bioQrJs = new Promise(function(res, rej){
+    if (window.QRCode) return res();
+    var s = document.createElement('script'); s.src = 'https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js';
+    s.onload = res; s.onerror = function(){ _bioQrJs = null; rej(new Error('qr')); }; document.head.appendChild(s);
+  });
+  _bioQrJs.then(function(){
+    var box = ov.querySelector('#bio-qr-box'); if (!box) return; box.textContent = '';
+    new QRCode(box, { text: url, width: 220, height: 220, colorDark: '#15201B', colorLight: '#ffffff', correctLevel: QRCode.CorrectLevel.M });
+    var dl = ov.querySelector('#bio-qr-dl'); dl.disabled = false;
+    dl.onclick = function(){
+      var cv = box.querySelector('canvas'); if (!cv) return;
+      // A white border so it scans when printed.
+      var P = 24, out = document.createElement('canvas'); out.width = cv.width + P * 2; out.height = cv.height + P * 2;
+      var g = out.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, out.width, out.height); g.drawImage(cv, P, P);
+      var a = document.createElement('a'); a.href = out.toDataURL('image/png'); a.download = (String(b.name || 'link-in-bio').replace(/[^a-z0-9]+/gi, '-').toLowerCase() || 'link-in-bio') + '-qr.png';
+      document.body.appendChild(a); a.click(); a.remove();
+    };
+  }).catch(function(){ var box = ov.querySelector('#bio-qr-box'); if (box) box.textContent = 'The QR code didn\u2019t load. Check your connection and try again.'; });
 }
 
 function _bioDragOn(){
@@ -13059,11 +13191,12 @@ function _bioOpen(k){
     if (l && !l.text && !l.url) { b.links = b.links.filter(function(x){ return x !== l; }); _bioTouch(); }
   }
   _bio.open = next;
+  if (next && String(next).indexOf('add:') === 0 && prev !== next) _bio.addTab = 'link';
   if (_bio.open && (b.links || []).some(function(x){ return x.id === _bio.open; })) {
     var l2 = b.links.find(function(x){ return x.id === _bio.open; }); _bio.lastSec = l2.section;
   }
   _bioDraw();
-  if (_bio.open) { var f = document.getElementById('bio-lt-' + _bio.open); if (f && !f.value) f.focus(); }
+  if (_bio.open) { var f = document.getElementById('bio-lt-' + _bio.open) || document.getElementById('bio-nl-t'); if (f && !f.value) f.focus(); }
 }
 function _bioNewLink(secId){
   var b = _bioCur(); if (!b) return;
@@ -13084,9 +13217,9 @@ function _bioTargetSec(){
   var b = _bioCur(); if (!b) return null;
   return b.sections.find(function(s){ return s.kind === 'group' && s.id === _bio.lastSec; }) || b.sections.find(function(s){ return s.kind === 'group'; }) || null;
 }
-function _bioAddLp(k){
+function _bioAddLp(k, secId){
   var b = _bioCur(), p = (_bio.lps || []).find(function(x){ return x.k === k; }); if (!b || !p) return;
-  var sec = _bioTargetSec();
+  var sec = (secId && b.sections.find(function(x){ return x.id === secId; })) || _bioTargetSec();
   b.links.push({ id: _bioId('l'), text: p.name, url: p.url, section: sec ? sec.id : '', price: '', icon: p.icon || 'link' });
   _bioTouch(); _bioDraw();
 }
@@ -13145,7 +13278,7 @@ function _bioCopy(){
   if (navigator.clipboard) navigator.clipboard.writeText(url).then(function(){ _bcToast('Link copied \u2713'); }).catch(function(){ _bcToast(url); });
   else _bcToast(url);
 }
-window._bioAdd=_bioAdd; window._bioPick=_bioPick; window._bioPickSel=_bioPickSel; window._bioDel=_bioDel; window._bioSave=_bioSave; window._bioCopy=_bioCopy; window._bioSet=_bioSet; window._bioSu=_bioSu; window._bioPlan=_bioPlan; window._bioSecTitle=_bioSecTitle; window._bioSecOn=_bioSecOn; window._bioAddSec=_bioAddSec; window._bioDelSec=_bioDelSec; window._bioOpen=_bioOpen; window._bioNewLink=_bioNewLink; window._bioLf=_bioLf; window._bioLinkDel=_bioLinkDel; window._bioAddLp=_bioAddLp; window._bioPv=_bioPv; window._bioDraw=_bioDraw; window._bioHome=_bioHome;
+window._bioAdd=_bioAdd; window._bioPick=_bioPick; window._bioPickSel=_bioPickSel; window._bioDel=_bioDel; window._bioSave=_bioSave; window._bioCopy=_bioCopy; window._bioSet=_bioSet; window._bioSu=_bioSu; window._bioPlan=_bioPlan; window._bioSecTitle=_bioSecTitle; window._bioSecOn=_bioSecOn; window._bioAddSec=_bioAddSec; window._bioDelSec=_bioDelSec; window._bioOpen=_bioOpen; window._bioNewLink=_bioNewLink; window._bioLf=_bioLf; window._bioLinkDel=_bioLinkDel; window._bioAddLp=_bioAddLp; window._bioPv=_bioPv; window._bioDraw=_bioDraw; window._bioHome=_bioHome; window._bioAddNew=_bioAddNew; window._bioThumb=_bioThumb; window._bioQr=_bioQr; window._bio=_bio;
 
 function shareBizCard(){
   var url=bizCardUrl();
