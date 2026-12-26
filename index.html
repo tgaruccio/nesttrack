@@ -12744,12 +12744,24 @@ async function _bioLoad(){
   _bio.cur = 0; _bio.dirty = false; _bio.edit = null;
   try { if (!(_smartPlans && _smartPlans.length) && typeof loadSmartPlans === 'function') await loadSmartPlans(); } catch(e){}
   // The agent's saved landing pages, offered as one-tap links (they pick which go on).
+  // Every saved landing page (extra signup pages included) plus custom pages that have a page built.
   _bio.lps = [];
   try {
-    var types = Object.keys(LP_TEMPLATES || {});
-    var snaps = await Promise.all(types.map(function(t){ return fb.getDoc(fb.doc(fb.db,'landing_pages', agentId + '_' + t)).catch(function(){ return null; }); }));
-    snaps.forEach(function(s, i){ if (s && s.exists && s.exists()) { var t = types[i]; _bio.lps.push({ t: t, name: (LP_TEMPLATES[t] && LP_TEMPLATES[t].name) || t, url: _lpFileUrl(t) + '?a=' + agentId + '&t=' + t }); } });
-  } catch(e){}
+    var q = await fb.getDocs(fb.query(fb.collection(fb.db,'landing_pages'), fb.where('agentId','==',agentId)));
+    q.forEach(function(d){
+      var x = d.data() || {}, id = d.id, t = x.type || '';
+      if (!t || !LP_TEMPLATES[t]) return;
+      var slug = id.indexOf(agentId + '_signup_') === 0 ? id.slice((agentId + '_signup_').length) : '';
+      if (id !== agentId + '_' + t && !slug) return;
+      var base = (LP_TEMPLATES[t] && LP_TEMPLATES[t].name) || t;
+      var nm = slug ? (x.headline || x.name || (base + ' \u00B7 ' + slug.replace(/-/g,' '))) : base;
+      _bio.lps.push({ k: id, name: nm, url: _lpFileUrl(t) + '?a=' + agentId + '&t=' + t + (slug ? '&p=' + encodeURIComponent(slug) : ''), icon: /valuation|cashoffer|marketreport|sellerquiz/.test(t) ? 'chart' : /firstbuyer|buyer|preapproval/.test(t) ? 'key' : /signup/.test(t) ? 'mail' : 'home' });
+    });
+  } catch(e){ console.log('bio landing pages:', e.message); }
+  try {
+    var j = await _socialApi('/api/v1/pages');
+    (j && j.pages || []).forEach(function(p){ if (p && p.link && p.hasHtml) _bio.lps.push({ k: 'cp_' + p.id, name: p.name || 'Custom page', url: p.link, icon: 'link' }); });
+  } catch(e){ console.log('bio custom pages:', e.message); }
   _bioDraw();
 }
 
@@ -12842,7 +12854,7 @@ function _bioDraw(){
     var have = (b.links || []).map(function(l){ return l.url; });
     var avail = _bio.lps.filter(function(p){ return have.indexOf(p.url) === -1; });
     if (avail.length) h += '<div style="font-size:12px;color:var(--text3);margin:12px 0 6px;">Your landing pages \u2014 tap to add one</div><div style="display:flex;gap:6px;flex-wrap:wrap;">'
-      + avail.map(function(p){ return '<button onclick="_bioAddLp(\'' + E(p.t) + '\')" style="border:1px solid var(--border);background:var(--surface2);border-radius:999px;padding:5px 11px;font-size:12px;cursor:pointer;font-family:inherit;color:var(--text);">\uFF0B ' + E(p.name) + '</button>'; }).join('') + '</div>';
+      + avail.map(function(p){ return '<button onclick="_bioAddLp(\'' + E(p.k) + '\')" style="border:1px solid var(--border);background:var(--surface2);border-radius:999px;padding:5px 11px;font-size:12px;cursor:pointer;font-family:inherit;color:var(--text);">\uFF0B ' + E(p.name) + '</button>'; }).join('') + '</div>';
   }
   h += '</div>';
   // Signup settings
@@ -12909,11 +12921,10 @@ function _bioLinkSave(){
 }
 function _bioLinkDel(){ var b = _bioCur(); if (b && typeof _bio.edit === 'number') { b.links.splice(_bio.edit, 1); _bio.edit = null; _bioTouch(); _bioDraw(); } }
 function _bioEdit(i){ _bio.edit = i; _bioDraw(); var el = document.getElementById('bio-f-text'); if (el) el.focus(); }
-function _bioAddLp(t){
-  var b = _bioCur(), p = (_bio.lps || []).find(function(x){ return x.t === t; }); if (!b || !p) return;
+function _bioAddLp(k){
+  var b = _bioCur(), p = (_bio.lps || []).find(function(x){ return x.k === k; }); if (!b || !p) return;
   var grp = b.sections.find(function(s){ return s.kind === 'group'; });
-  var icon = /valuation|cashoffer|marketreport/.test(t) ? 'chart' : /firstbuyer|buyer|preapproval/.test(t) ? 'key' : 'home';
-  b.links.push({ id: _bioId('l'), text: p.name, url: p.url, section: grp ? grp.id : '', price: '', icon: icon });
+  b.links.push({ id: _bioId('l'), text: p.name, url: p.url, section: grp ? grp.id : '', price: '', icon: p.icon || 'link' });
   _bioTouch(); _bioDraw();
 }
 function _bioSet(k, v, redraw){ var b = _bioCur(); if (!b) return; b[k] = v; _bioTouch(); if (redraw && _bio.list.length > 1) { /* name pill updates on next draw */ } }
