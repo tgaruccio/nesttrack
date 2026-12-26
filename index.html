@@ -12696,6 +12696,7 @@ var BIO_ICONS = {
   mail:'<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/>',
   cart:'<circle cx="6" cy="19" r="2"/><circle cx="17" cy="19" r="2"/><path d="M17 17H6V3H4"/><path d="M6 5l14 1-1 7H6"/>',
   pin:'<circle cx="12" cy="11" r="3"/><path d="M17.66 16.66L13.41 20.9a2 2 0 01-2.83 0l-4.24-4.24a8 8 0 1111.32 0z"/>',
+  globe:'<circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8"/><path d="M11.5 3a17 17 0 000 18M12.5 3a17 17 0 010 18"/>',
   book:'<path d="M3 19a9 9 0 019 0 9 9 0 019 0"/><path d="M3 6a9 9 0 019 0 9 9 0 019 0"/><path d="M3 6v13M12 6v13M21 6v13"/>'
 };
 function _bioSvg(k, sz){ return '<svg viewBox="0 0 24 24" width="'+(sz||18)+'" height="'+(sz||18)+'" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+(BIO_ICONS[k]||BIO_ICONS.link)+'</svg>'; }
@@ -12744,8 +12745,14 @@ async function _bioLoad(){
   _bio.cur = 0; _bio.dirty = false; _bio.edit = null; _bio.open = null;
   try { if (!(_smartPlans && _smartPlans.length) && typeof loadSmartPlans === 'function') await loadSmartPlans(); } catch(e){}
   // The agent's saved landing pages, offered as one-tap links (they pick which go on).
-  // Every saved landing page (extra signup pages included) plus custom pages that have a page built.
+  // Their website first (the card's, else their NestTrack site), then every saved landing page
+  // (extra signup pages included) and custom pages that have a page built.
   _bio.lps = [];
+  try {
+    var wurl = String(_bio.card.website || '').trim();
+    if (!wurl) { var sj = await _socialApi('/api/v1/site'); wurl = (sj && sj.site && sj.site.url) || ''; }
+    if (wurl) { if (!/^https?:\/\//i.test(wurl)) wurl = 'https://' + wurl.replace(/^\/+/, ''); _bio.lps.push({ k: 'website', name: 'My website', url: wurl, icon: 'globe' }); }
+  } catch(e){ console.log('bio website:', e.message); }
   try {
     var q = await fb.getDocs(fb.query(fb.collection(fb.db,'landing_pages'), fb.where('agentId','==',agentId)));
     q.forEach(function(d){
@@ -13142,6 +13149,8 @@ function openBizCardEditor(){
         +'<input type="color" id="bc-accent" value="#1D9E75" style="width:48px;height:38px;padding:2px;border:1px solid var(--border);border-radius:8px;cursor:pointer;"/>'
         +'<span style="font-size:12px;color:var(--text3);">Themes your whole card.</span>'
       +'</div>'
+      +'<label class="flabel">Website <span style="color:var(--text3);font-weight:400;">(adds a Website button to your card)</span></label>'
+      +'<input type="text" id="bc-website" placeholder="e.g. yourname.com" style="margin-bottom:12px;"/>'
       +'<label class="flabel">Intro video link <span style="color:var(--text3);font-weight:400;">(YouTube / Loom / Vimeo &mdash; optional)</span></label>'
       +'<input type="text" id="bc-video" placeholder="Paste a video link" style="margin-bottom:12px;"/>'
       +'<div style="font-size:13px;font-weight:600;margin:6px 0 8px;">Social links <span style="color:var(--text3);font-weight:400;">(only filled ones show)</span></div>'
@@ -13182,6 +13191,9 @@ async function loadBizCard(){
     v('bc-tagline', c.tagline);
     var acc=document.getElementById('bc-accent'); if(acc) acc.value = c.accent || '#1D9E75';
     v('bc-video', c.introVideo);
+    v('bc-website', c.website);
+    // No website saved yet: fill in their NestTrack website if they have one. They can change or clear it.
+    if (!c.website) { try { _socialApi('/api/v1/site').then(function(j){ var u=(j&&j.site&&j.site.url)||''; var el=document.getElementById('bc-website'); if(u && el && !el.value) el.value=u; }).catch(function(){}); } catch(e){} }
     v('bc-instagram', c.instagram); v('bc-facebook', c.facebook); v('bc-tiktok', c.tiktok);
     v('bc-youtube', c.youtube); v('bc-linkedin', c.linkedin);
     v('bc-rev-avg', c.reviewsAvg); v('bc-rev-count', c.reviewsCount);
@@ -13233,6 +13245,7 @@ async function saveBizCard(){
     tagline: g('bc-tagline'),
     accent: g('bc-accent') || '#1D9E75',
     introVideo: g('bc-video'),
+    website: g('bc-website'),
     instagram: g('bc-instagram'), facebook: g('bc-facebook'), tiktok: g('bc-tiktok'),
     youtube: g('bc-youtube'), linkedin: g('bc-linkedin'),
     reviewsAvg: g('bc-rev-avg'), reviewsCount: g('bc-rev-count'),
