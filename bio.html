@@ -156,7 +156,8 @@ function loadListings(id){
         var meta=[]; if(c.beds)meta.push(c.beds+' bd'); if(c.baths)meta.push(c.baths+' ba');
         var n = parseInt(String(c.price||'').replace(/[^0-9]/g,''),10);
         return { img: c.mainPhoto || photos[0] || '', price: n ? ('$'+n.toLocaleString('en-US')) : (c.priceText||''),
-          addr: c.address || '', meta: meta.join(' \u00B7 '), tag: tag, id: x.document.name.split('/').pop(), url: 'listing.html?id='+x.document.name.split('/').pop() };
+          addr: c.address || '', meta: meta.join(' \u00B7 '), tag: tag, id: x.document.name.split('/').pop(), url: 'listing.html?id='+x.document.name.split('/').pop(),
+          active: !(c.hidden === true || c.archived === true || /sold|closed|withdrawn|expired/i.test(st)), at: Number(c.updatedAt) || 0 };
       });
       return out;
     }).catch(function(){ return []; });
@@ -202,13 +203,19 @@ function _render(){
     if(!sec || sec.on === false) return;
     if (sec.kind === 'listings') {
       var byId = {}; LISTINGS.forEach(function(l){ byId[l.id] = l; });
-      var picked = (Array.isArray(sec.pick) ? sec.pick : []).map(function(id){ return byId[id]; }).filter(Boolean);
+      var manual = sec.mode === 'pick' || (!sec.mode && Array.isArray(sec.pick) && sec.pick.length);
+      var picked = manual ? (Array.isArray(sec.pick) ? sec.pick : []).map(function(id){ return byId[id]; }).filter(Boolean)
+        : LISTINGS.filter(function(l){ return l.active; }).sort(function(a, c){ return c.at - a.at; }).slice(0, 5);
       if (!picked.length) return;
       if (sec.title) h += '<div class="lb">'+esc(sec.title)+'</div>';
       picked.forEach(function(l){
         h += '<a class="ls" href="'+esc(l.url)+'">'+(l.img && safeUrl(l.img) ? '<div class="im" style="background-image:url(\''+esc(safeUrl(l.img)).replace(/'/g,'%27')+'\')"></div>' : '')
           +'<div class="in"><div class="pr">'+esc(l.price)+(l.tag ? ' <span class="price" style="margin-left:6px;vertical-align:1px;">'+esc(l.tag)+'</span>' : '')+'</div><div class="ad">'+esc([l.addr,l.meta].filter(Boolean).join(' \u00B7 '))+'</div></div></a>';
       });
+    } else if (sec.kind === 'video') {
+      if (!PREVIEW && !liveNow(sec)) return;
+      var em = videoEmbed(sec.url); if (!em) return;
+      h += '<div class="vd'+(liveNow(sec) ? '' : ' later')+'" style="margin-top:18px;">'+(sec.title ? '<div class="vt">'+esc(sec.title)+'</div>' : '')+'<div class="vf">'+em+'</div></div>';
     } else if (sec.kind === 'signup') {
       var su = b.signup || {};
       h += '<div class="su"><h3>'+esc(su.title || sec.title || 'Stay in touch')+'</h3>'+(su.text ? '<p>'+esc(su.text)+'</p>' : '');
