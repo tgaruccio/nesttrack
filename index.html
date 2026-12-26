@@ -4007,6 +4007,7 @@ textarea.pln-in.short{min-height:140px;}
         <div>
           <label class="flabel" style="color:var(--text2);font-weight:600;">Calendar / Booking Link</label>
           <input type="url" id="ap-calendly" placeholder="https://calendly.com/..."/>
+          <div style="font-size:11px;color:var(--text3);margin-top:4px;">Clients see a Schedule button with it. <a href="#" onclick="_bkUseMine(event)" style="color:var(--green-dk);font-weight:600;">Use my NestTrack booking page</a></div>
         </div>
         <div>
           <label class="flabel" style="color:var(--text2);font-weight:600;">Google Review Link</label>
@@ -48013,7 +48014,7 @@ async function _bkRender(fresh){
   _bkCss();
   var box = document.getElementById('bk-area');
   if (!box) { box = document.createElement('div'); box.id = 'bk-area'; body.appendChild(box); }
-  if (fresh || !_bk.cfg) { box.innerHTML = '<div class="bk-sub" style="padding:12px 0 0;">Loading your booking links\u2026</div>'; _bk.cfg = null; await _bkLoadCfg(); await _bkLoadMine(); if (typeof _smartPlans !== 'undefined' && !_smartPlans.length && typeof loadSmartPlans === 'function') { try { await loadSmartPlans(); } catch(e){} } }
+  if (fresh || !_bk.cfg) { box.innerHTML = '<div class="bk-sub" style="padding:12px 0 0;">Loading your booking links\u2026</div>'; _bk.cfg = null; await Promise.all([_bkLoadCfg(), _bkLoadMine()]); }
   var E = _bkE, c = _bk.cfg, h = '<div style="border-top:1px solid var(--border);margin-top:16px;padding-top:2px;">';
   var pend = _bk.mine.filter(function(b){ return b.status === 'pending'; });
   if (pend.length) {
@@ -48062,7 +48063,8 @@ function _bkNewLink(){
   return { id: 'k' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name: '', len: 30, where: 'phone', place: '', days: days, approve: false,
            segment: '', smartPlanId: '', smartPlanName: '', q: [], buffer: 0, notice: 2, on: true };
 }
-function _bkEdit(id){
+async function _bkEdit(id){
+  if (typeof _smartPlans !== 'undefined' && !_smartPlans.length && typeof loadSmartPlans === 'function') { try { await loadSmartPlans(); } catch(e){} }
   var cur = id ? _bk.cfg.links.find(function(x){ return x.id === id; }) : null;
   _bk.draft = cur ? JSON.parse(JSON.stringify(cur)) : _bkNewLink();
   _bk.isNew = !cur; _bk.err = ''; _bk.more = !!(cur && ((cur.q || []).length || cur.buffer || (cur.notice != null && cur.notice !== 2)));
@@ -48151,8 +48153,28 @@ async function _bkDelete(){
 }
 // Settings › Calendar shows the booking links under the calendar connection.
 var _bkCalBase = calRenderCard;
-calRenderCard = async function(fetch){ await _bkCalBase(fetch); if (_bkOn()) await _bkRender(!!fetch); };
+calRenderCard = async function(fetch){
+  if (!_bkOn()) return _bkCalBase(fetch);
+  var body = document.getElementById('intg-cal-body');
+  if (fetch && body) {
+    body.innerHTML = '<div style="font-size:12.5px;color:var(--text3);padding:6px 0;">Loading\u2026</div>';
+    _bk.cfg = null;
+    await Promise.all([ calStatus(true).catch(function(){}), _bkLoadCfg(), _bkLoadMine() ]);
+  }
+  await _bkCalBase(false);
+  await _bkRender(false);
+};
 window.calRenderCard = calRenderCard;
+// Profile › Booking & Reviews: fill the client Schedule link with the agent's own booking page.
+function _bkUseMine(e){
+  if (e) e.preventDefault();
+  var el = document.getElementById('ap-calendly'); if (!el) return;
+  el.value = _bkUrl(null);
+  try { el.dispatchEvent(new Event('input', { bubbles: true })); } catch(x){}
+  if (typeof _apAutoSave === 'function') _apAutoSave('profile');
+  _bcToast('Booking page link added. Make a booking link in Settings \u203A Calendar if you haven\u2019t yet.');
+}
+window._bkUseMine = _bkUseMine;
 window._bk = _bk; window._bkEdit = _bkEdit; window._bkModal = _bkModal; window._bkDay = _bkDay; window._bkQ = _bkQ; window._bkPlan = _bkPlan;
 window._bkClose = _bkClose; window._bkCommit = _bkCommit; window._bkDelete = _bkDelete; window._bkCopy = _bkCopy; window._bkDecide = _bkDecide; window._bkFlag = _bkFlag;
 
