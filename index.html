@@ -1780,6 +1780,7 @@ setTimeout(function(){
       <button onclick="openBizCardHub()" class="mk-tile"><span class="mk-ic" style="background:#E5F0EB;color:#2F6B57;"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="18" height="12" rx="2"/><circle cx="9" cy="12" r="2"/><path d="M14 10h4M14 14h3"/></svg></span><span class="mk-tx"><span class="mk-tt">Business Card <span onclick="event.stopPropagation();showHelp('businesscard')" class="mk-q">?</span></span><span class="mk-sb">Your shareable digital card</span></span></button>
       <button onclick="openNestTrackerDash()" class="mk-tile"><span id="nt-tile-review-badge" style="display:none;position:absolute;top:10px;right:10px;background:#F7EDE5;color:#8A5A2B;font-size:10px;font-weight:700;padding:2px 8px;border-radius:999px;">review</span><span class="mk-ic" style="background:#F7EDE5;color:#8A5A2B;"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11 12 4l8 7"/><path d="M6 10v9h12v-9"/><path d="M10 19v-5h4v5"/></svg></span><span class="mk-tx"><span class="mk-tt">NestTracker <span onclick="event.stopPropagation();showHelp('nesttracker')" class="mk-q">?</span></span><span class="mk-sb">Home-value digest &mdash; monitor &amp; manage</span></span></button>
       <button id="sp-social-tile" onclick="_soc.tab='planner';go('social',null)" class="mk-tile"><span class="mk-ic" style="background:#EEEDFE;color:#534AB7;"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg></span><span class="mk-tx"><span class="mk-tt">Social <span onclick="event.stopPropagation();showHelp('social')" class="mk-q">?</span></span><span class="mk-sb" id="sp-social-tile-sub">Schedule posts to Facebook and Instagram</span></span></button>
+      <button id="lk-tile" onclick="openLeadKits()" class="mk-tile" style="display:none;grid-column:1/-1;"><span class="mk-ic" style="background:#FBF0E1;color:#8A5A2B;"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l15-6v14L3 13z"/><path d="M7 12.5V18a2 2 0 0 0 4 0v-4"/></svg></span><span class="mk-tx"><span class="mk-tt">Lead kits</span><span class="mk-sb">Run Facebook and Instagram ads that send leads into NestTrack</span></span></button>
     </div>
     <div style="font-size:11px;font-weight:700;color:var(--text3);letter-spacing:0.05em;text-transform:uppercase;margin:0 2px 10px;">Sending connections</div>
     <div id="sp-connect-tiles" style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:18px;">
@@ -46737,6 +46738,7 @@ async function renderMarketing(){
   try { renderConnectTiles(); } catch(e){ console.log('connect tiles err:', e.message); }
   try { socialTileCheck(); } catch(e){ console.log('social tile err:', e.message); }
   try { ntUpdateReviewBadge(); } catch(e){}
+  try { _lkTile(); } catch(e){}
 }
 window.renderMarketing = renderMarketing;
 
@@ -48227,6 +48229,263 @@ document.addEventListener('toggle', function(e){
 document.addEventListener('change', function(e){ var id = e.target && e.target.id; if (id && /^ap-(replyto|digest|ns-)/.test(id)) _settingsDots(); }, true);
 window._bk = _bk; window._bkEdit = _bkEdit; window._bkModal = _bkModal; window._bkDay = _bkDay; window._bkQ = _bkQ; window._bkPlan = _bkPlan;
 window._bkClose = _bkClose; window._bkCommit = _bkCommit; window._bkDelete = _bkDelete; window._bkCopy = _bkCopy; window._bkDecide = _bkDecide; window._bkFlag = _bkFlag;
+
+// ── Lead kits: Facebook & Instagram lead ads run from NestTrack ─────────────────────────
+// Platform owner only (LK_ALL=false) until Meta approves the ad permissions. The worker
+// checks the same thing, so flipping this alone does not open it to anyone.
+var LK_ALL = false;
+function _lkOn(){ return LK_ALL || (typeof isPlatformOwner === 'function' && isPlatformOwner()); }
+var _lk = { st: null, draft: null, view: 'list', err: '', busy: false, del: '' };
+var LK_CSS = '.lk-modc{max-width:560px}.lk-h{font-size:13px;font-weight:700;margin:18px 0 6px}'
+  + '.lk-card{border:1px solid var(--border);border-radius:12px;padding:12px;background:var(--surface)}'
+  + '.lk-pill{display:inline-block;font-size:10.5px;font-weight:700;padding:2px 8px;border-radius:999px;background:var(--surface2);color:var(--text3)}'
+  + '.lk-pill.ok{background:#E5F0EB;color:#2F6B57}.lk-pill.warn{background:#FBF0E1;color:#8A5A2B}'
+  + '.lk-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}.lk-start{text-align:left;border:1px solid var(--border);border-radius:12px;padding:12px;background:var(--surface);cursor:pointer;font:inherit}'
+  + '.lk-start b{display:block;font-size:13.5px;margin-bottom:3px}.lk-start span{font-size:11.5px;color:var(--text3);line-height:1.45}'
+  + '.lk-ad{border:1px solid var(--border);border-radius:12px;overflow:hidden;background:var(--surface);font-size:13px}'
+  + '.lk-ad .top{padding:10px 12px 6px}.lk-ad .pg{font-weight:700;font-size:12.5px}.lk-ad .sp{font-size:11px;color:var(--text3)}'
+  + '.lk-ad .tx{padding:0 12px 10px;white-space:pre-wrap;line-height:1.45}'
+  + '.lk-ad .im{aspect-ratio:1/1;background:var(--surface2) center/cover no-repeat;display:flex;align-items:center;justify-content:center;color:var(--text3);font-size:12px}'
+  + '.lk-ad .bt{display:flex;align-items:center;gap:10px;padding:10px 12px;background:var(--surface2)}.lk-ad .bt .t{flex:1;min-width:0}'
+  + '.lk-ad .bt .hl{font-weight:700;font-size:13px}.lk-ad .bt .ds{font-size:11.5px;color:var(--text3)}'
+  + '.lk-ad .bt .cta{border:0;background:var(--border);border-radius:6px;padding:7px 10px;font:inherit;font-size:12px;font-weight:700;white-space:nowrap}'
+  + '.lk-q{border:1px solid var(--border);border-radius:9px;padding:8px;margin-bottom:6px}.lk-warn{font-size:12px;color:#8A5A2B;background:#FBF0E1;border-radius:9px;padding:8px 10px;margin-top:10px;line-height:1.5}'
+  + '@media(max-width:520px){.lk-grid{grid-template-columns:1fr}}';
+function _lkCss(){ if (typeof _bkCss === 'function') _bkCss(); if (document.getElementById('lk-css')) return; var st = document.createElement('style'); st.id = 'lk-css'; st.textContent = LK_CSS; document.head.appendChild(st); }
+var LK_CTAS = [['LEARN_MORE','Learn more'],['GET_QUOTE','Get quote'],['SIGN_UP','Sign up'],['DOWNLOAD','Download'],['APPLY_NOW','Apply now']];
+var LK_STARTS = {
+  home_value: { name: 'Home value', blurb: 'Homeowners curious what their home is worth.',
+    headline: 'What\u2019s your home worth today?', desc: 'Free, no obligation',
+    text: 'Curious what your home would sell for right now? Get a free home value report from a local agent who knows the market. Takes about 30 seconds.',
+    cta: 'LEARN_MORE', intro: 'Tell me a little about your home and I\u2019ll send your home value report.',
+    questions: [{ label: 'What\u2019s the property address?', options: [] }, { label: 'When are you thinking of selling?', options: ['0\u20133 months','3\u20136 months','6\u201312 months','Just curious'] }],
+    thanks: 'Thanks! I\u2019ll send your home value report within 24 hours.' },
+  cash_offer: { name: 'Cash offer', blurb: 'Sellers who want speed and certainty.',
+    headline: 'Get a cash offer on your home', desc: 'No repairs, no showings',
+    text: 'Want to sell without repairs, showings or waiting? See what a cash offer on your home could look like, and compare it to listing it, so you can pick what nets you more.',
+    cta: 'GET_QUOTE', intro: 'A few quick questions so I can put your options together.',
+    questions: [{ label: 'What\u2019s the property address?', options: [] }, { label: 'What condition is the home in?', options: ['Move-in ready','Needs some work','Needs a lot of work'] }, { label: 'When do you need to sell?', options: ['ASAP','1\u20133 months','3\u20136 months','Not sure yet'] }, { label: 'Open to listing it if that nets you more?', options: ['Yes','No','Maybe'] }],
+    thanks: 'Thanks! I\u2019ll reach out shortly with your options.' },
+  first_buyer: { name: 'First-time buyer', blurb: 'Renters ready to look at buying.',
+    headline: 'Thinking about buying your first home?', desc: 'Free step-by-step plan',
+    text: 'Not sure where to start? Get a free first-time buyer plan: what you can afford, what it really costs, and the steps from pre-approval to keys.',
+    cta: 'DOWNLOAD', intro: 'Answer two quick questions and I\u2019ll send your plan.',
+    questions: [{ label: 'When would you like to move?', options: ['0\u20133 months','3\u20136 months','6\u201312 months','Just exploring'] }, { label: 'Have you talked to a lender yet?', options: ['Yes','Not yet','Not yet, but I\u2019d like to'] }],
+    thanks: 'Thanks! Your first-time buyer plan is on its way.' }
+};
+// Words Meta's housing rules tend to flag: anything that says who a home is or is not for.
+// A heads-up only; the agent decides.
+var LK_FLAG = ['family','families','kids','children','single','singles','couple','couples','young','retire','retiree','senior','christian','church','bachelor','exclusive','safe neighborhood','perfect for','no section 8','students','mother','father','handicap'];
+function _lkFlags(d){
+  var t = [d.text, d.headline, d.desc, d.intro, d.thanks].concat((d.questions || []).map(function(q){ return q.label; })).join(' ').toLowerCase();
+  return LK_FLAG.filter(function(w){ return new RegExp('\\b' + w.replace(/ /g, '\\s+') + '\\b').test(t); });
+}
+function _lkNew(type){
+  var s = LK_STARTS[type] || null;
+  return { id: '', type: s ? type : 'custom', name: s ? s.name : '', headline: s ? s.headline : '', text: s ? s.text : '', desc: s ? s.desc : '',
+    cta: s ? s.cta : 'LEARN_MORE', image: '', intro: s ? s.intro : '', questions: s ? JSON.parse(JSON.stringify(s.questions)) : [{ label: '', options: [] }],
+    thanks: s ? s.thanks : 'Thanks! I\u2019ll be in touch shortly.', budget: 10, days: 7, radius: 15, place: '', segment: '', smartPlanId: '', status: 'draft' };
+}
+function _lkMod(){
+  var m = document.getElementById('lk-mod');
+  if (!m) { m = document.createElement('div'); m.id = 'lk-mod'; m.className = 'bk-mod'; m.addEventListener('click', function(e){ if (e.target === m) _lkClose(); }); document.body.appendChild(m); }
+  return m;
+}
+function _lkClose(){ var m = document.getElementById('lk-mod'); if (m) m.remove(); _lkStopPoll(); _lk.view = 'list'; _lk.draft = null; _lk.err = ''; }
+async function openLeadKits(){
+  if (!_lkOn()) return;
+  _lkCss(); _lk.view = 'list'; _lk.err = '';
+  _lkMod().innerHTML = '<div class="bk-modc lk-modc"><div class="bk-sub" style="padding:20px;text-align:center;">Loading\u2026</div></div>';
+  await _lkLoad(); _lkDraw();
+}
+async function _lkLoad(){
+  try { _lk.st = await _socialApi('/api/v1/ads/status'); _lk.err = ''; }
+  catch(e){ _lk.st = _lk.st || null; _lk.err = (e && e.message) || 'Could not load Lead kits.'; }
+}
+function _lkDraw(){
+  if (!document.getElementById('lk-mod')) return;
+  if (_lk.view === 'edit' && _lk.draft) return _lkEditDraw();
+  var E = _bkE, st = _lk.st || {}, c = st.connection || {}, kits = st.kits || [];
+  var h = '<div class="bk-modc lk-modc" role="dialog" aria-modal="true"><div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;">'
+    + '<div><div style="font-size:17px;font-weight:700;">Lead kits</div><div class="bk-sub">Facebook and Instagram ads that drop leads straight into NestTrack.</div></div>'
+    + '<button onclick="_lkClose()" aria-label="Close" style="background:none;border:0;font-size:22px;line-height:1;cursor:pointer;color:var(--text3);">&times;</button></div>';
+  if (_lk.err) h += '<div class="bk-err">' + E(_lk.err) + '</div>';
+  h += '<div class="lk-h">Your ad account</div>';
+  if (!c.connected) {
+    h += '<div class="lk-card"><div style="font-size:13.5px;font-weight:600;">Connect your Facebook ad account</div>'
+      + '<div class="bk-sub" style="margin:4px 0 10px;">One sign-in. Pick your ad account and business Page when Facebook asks. You pay Meta directly for ads; NestTrack never charges for them.</div>'
+      + '<button class="btn btn-primary" onclick="_lkConnect()"' + (_lk.busy ? ' disabled' : '') + '>Connect Facebook ads</button>'
+      + '<div id="lk-conn-msg" class="bk-sub" style="margin-top:8px;"></div></div>';
+  } else {
+    var acct = (c.adAccounts || []).find(function(a){ return a.id === c.adAccountId; }) || {};
+    var stPill = acct.state === 'active' ? '<span class="lk-pill ok">Ready</span>' : acct.state === 'unpaid' ? '<span class="lk-pill warn">Unpaid balance</span>' : acct.state === 'review' ? '<span class="lk-pill warn">In review at Meta</span>' : '<span class="lk-pill warn">Not active</span>';
+    h += '<div class="lk-card"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;"><div class="bk-sub">Signed in as ' + E(c.account) + '</div>' + stPill + '</div>'
+      + '<div class="bk-2" style="margin-top:6px;"><div><label class="bk-lb">Ad account</label><select class="bk-in" onchange="_lkSelect({adAccountId:this.value})">'
+      + (c.adAccounts || []).map(function(a){ return '<option value="' + E(a.id) + '"' + (a.id === c.adAccountId ? ' selected' : '') + '>' + E(a.name) + (a.business ? ' \u00b7 ' + E(a.business) : '') + '</option>'; }).join('') + '</select></div>'
+      + '<div><label class="bk-lb">Facebook Page</label><select class="bk-in" onchange="_lkSelect({pageId:this.value})">'
+      + (c.pages || []).map(function(p){ return '<option value="' + E(p.id) + '"' + (p.id === c.pageId ? ' selected' : '') + '>' + E(p.name) + '</option>'; }).join('') + '</select></div></div>'
+      + '<label class="bk-lb">Pixel</label>'
+      + ((c.pixels || []).length ? '<select class="bk-in" onchange="_lkSelect({pixelId:this.value})">' + c.pixels.map(function(p){ return '<option value="' + E(p.id) + '"' + (p.id === c.pixelId ? ' selected' : '') + '>' + E(p.name) + ' (' + E(p.id) + ')</option>'; }).join('') + '</select>'
+        : '<div class="bk-sub">No pixel on this ad account yet. NestTrack will set one up for you when you launch your first kit.</div>')
+      + (c.missing && c.missing.length ? '<div class="lk-warn">Some permissions were turned off at sign-in, so launching may not work. Connect again and leave them all on.</div>' : '')
+      + (c.needsReconnect ? '<div class="lk-warn">Facebook wants you to sign in again soon to keep ads running.</div>' : '')
+      + '<div style="display:flex;justify-content:space-between;margin-top:10px;"><button class="btn btn-secondary btn-sm" onclick="_lkConnect()">Connect again</button>'
+      + '<button class="btn btn-secondary btn-sm" onclick="_lkDisconnect()">' + (_lk.del === 'conn' ? 'Tap again to disconnect' : 'Disconnect') + '</button></div>'
+      + '<div id="lk-conn-msg" class="bk-sub" style="margin-top:6px;"></div></div>';
+  }
+  h += '<div class="lk-h">My kits</div>';
+  if (!kits.length) h += '<div class="bk-sub">No kits yet. Start from one below.</div>';
+  kits.forEach(function(k){
+    var pill = k.status === 'live' ? '<span class="lk-pill ok">Live</span>' : k.status === 'paused' ? '<span class="lk-pill warn">Paused</span>' : k.status === 'ended' ? '<span class="lk-pill">Ended</span>' : '<span class="lk-pill">Draft</span>';
+    h += '<div class="bk-row" onclick="_lkEdit(\'' + E(k.id) + '\')"><div class="tx"><div class="nm">' + E(k.name) + '</div><div class="bk-sub">$' + E(k.budget) + '/day \u00b7 ' + (k.days ? E(k.days) + ' days' : 'until you stop it') + ' \u00b7 ' + E(k.radius) + ' mi' + (k.place ? ' around ' + E(k.place) : '') + '</div></div>' + pill + '</div>';
+  });
+  h += '<div class="lk-h">Start a kit</div><div class="lk-grid">';
+  Object.keys(LK_STARTS).forEach(function(t){ var s = LK_STARTS[t]; h += '<button class="lk-start" onclick="_lkStart(\'' + t + '\')"><b>' + E(s.name) + '</b><span>' + E(s.blurb) + '</span></button>'; });
+  h += '<button class="lk-start" onclick="_lkStart(\'custom\')"><b>Build my own</b><span>Start blank and write it your way.</span></button></div>';
+  h += '<div class="bk-sub" style="margin-top:14px;">Only you can see Lead kits while Meta reviews the ad permissions.</div></div>';
+  _lkMod().innerHTML = h;
+}
+var _lkPollT = null;
+function _lkStopPoll(){ if (_lkPollT) { clearInterval(_lkPollT); _lkPollT = null; } }
+async function _lkConnect(){
+  var say = function(t, bad){ var m = document.getElementById('lk-conn-msg'); if (m) { m.style.color = bad ? '#A32D2D' : ''; m.textContent = t; } };
+  var tab = null; try { tab = window.open('', '_blank'); } catch(e){}
+  try { if (tab && tab.document) tab.document.write('<p style="font-family:sans-serif;padding:24px;color:#444;">Opening Facebook sign-in\u2026</p>'); } catch(e){}
+  say('Opening the Facebook sign-in\u2026');
+  try {
+    var j = await _socialApi('/api/v1/ads/start', 'POST', {});
+    if (tab && !tab.closed) tab.location.href = j.url; else { window.location.href = j.url; return; }
+    say('Finish signing in on the other tab. This updates by itself when you are done.');
+    var before = _lk.st && _lk.st.connection ? Number(_lk.st.connection.connectedAt || 0) : 0, t0 = Date.now();
+    _lkStopPoll();
+    _lkPollT = setInterval(async function(){
+      try {
+        var s = await _socialApi('/api/v1/ads/status');
+        if (s.connection && s.connection.connected && Number(s.connection.connectedAt || 0) !== before) { _lkStopPoll(); _lk.st = s; _lkDraw(); if (typeof showToast === 'function') showToast('Ad account connected.'); return; }
+      } catch(e){}
+      if (Date.now() - t0 > 5 * 60 * 1000) { _lkStopPoll(); say('Nothing new was connected. If the sign-in showed an error, try again.', true); }
+    }, 4000);
+  } catch(e){ try { if (tab && !tab.closed) tab.close(); } catch(_e){} say((e && e.message) || 'Could not start the sign-in.', true); }
+}
+async function _lkSelect(p){
+  try { var j = await _socialApi('/api/v1/ads/select', 'POST', p); _lk.st.connection = j.connection; _lk.err = ''; }
+  catch(e){ _lk.err = (e && e.message) || 'Could not save that.'; }
+  _lkDraw();
+}
+async function _lkDisconnect(){
+  if (_lk.del !== 'conn') { _lk.del = 'conn'; _lkDraw(); setTimeout(function(){ if (_lk.del === 'conn') { _lk.del = ''; _lkDraw(); } }, 4000); return; }
+  _lk.del = '';
+  try { var j = await _socialApi('/api/v1/ads/disconnect', 'POST', {}); _lk.st.connection = j.connection; _lk.err = ''; }
+  catch(e){ _lk.err = (e && e.message) || 'Could not disconnect.'; }
+  _lkDraw();
+}
+async function _lkPlans(){ if (typeof _smartPlans !== 'undefined' && !_smartPlans.length && typeof loadSmartPlans === 'function') { try { await loadSmartPlans(); } catch(e){} } }
+async function _lkStart(type){ await _lkPlans(); _lk.draft = _lkNew(type); _lk.isNew = true; _lk.view = 'edit'; _lk.err = ''; _lk.del = ''; _lkDraw(); }
+async function _lkEdit(id){
+  var k = ((_lk.st && _lk.st.kits) || []).find(function(x){ return x.id === id; }); if (!k) return;
+  await _lkPlans(); _lk.draft = JSON.parse(JSON.stringify(k)); if (!_lk.draft.questions) _lk.draft.questions = [];
+  _lk.isNew = false; _lk.view = 'edit'; _lk.err = ''; _lk.del = ''; _lkDraw();
+}
+function _lkSet(k, v){ _lk.draft[k] = v; _lkPrev(); }
+function _lkQ(i, k, v){
+  var q = _lk.draft.questions[i]; if (!q) return;
+  if (k === 'label') q.label = v; else q.options = String(v).split(',').map(function(s){ return s.trim(); }).filter(Boolean);
+}
+function _lkQAdd(){ if (_lk.draft.questions.length < 5) { _lk.draft.questions.push({ label: '', options: [] }); _lkEditDraw(); } }
+function _lkQDel(i){ _lk.draft.questions.splice(i, 1); _lkEditDraw(); }
+function _lkAdHtml(){
+  var E = _bkE, d = _lk.draft, c = (_lk.st && _lk.st.connection) || {};
+  var pg = ((c.pages || []).find(function(p){ return p.id === c.pageId; }) || {}).name || 'Your Page';
+  var cta = (LK_CTAS.find(function(x){ return x[0] === d.cta; }) || LK_CTAS[0])[1];
+  return '<div class="top"><div class="pg">' + E(pg) + '</div><div class="sp">Sponsored</div></div><div class="tx">' + E(d.text || 'Your ad text') + '</div>'
+    + '<div class="im"' + (d.image ? ' style="background-image:url(\'' + E(d.image) + '\')"' : '') + '>' + (d.image ? '' : 'Add a photo') + '</div>'
+    + '<div class="bt"><div class="t"><div class="hl">' + E(d.headline || 'Your headline') + '</div><div class="ds">' + E(d.desc || '') + '</div></div><button type="button" class="cta" tabindex="-1">' + E(cta) + '</button></div>';
+}
+function _lkPrev(){
+  var p = document.getElementById('lk-prev'); if (p) p.innerHTML = _lkAdHtml();
+  var t = document.getElementById('lk-total'); if (t) t.textContent = _lkTotal();
+  var f = document.getElementById('lk-flags'); if (f) f.innerHTML = _lkFlagHtml();
+}
+function _lkTotal(){ var d = _lk.draft, b = +d.budget || 0; return d.days ? '$' + (b * d.days).toLocaleString() + ' total over ' + d.days + ' days' : '$' + b + ' a day until you stop it (about $' + (b * 30).toLocaleString() + ' a month)'; }
+function _lkFlagHtml(){
+  var f = _lkFlags(_lk.draft), b = +_lk.draft.budget || 0, out = '';
+  if (f.length) out += '<div class="lk-warn">Heads-up: Meta\u2019s housing rules often reject ads with words that suggest who a home is for. Found: <b>' + f.map(_bkE).join(', ') + '</b>. Your call.</div>';
+  if (b > 50) out += '<div class="lk-warn">That\u2019s more than $50 a day. Most agents start at $10\u201320 and raise it once leads come in.</div>';
+  return out;
+}
+function _lkEditDraw(){
+  var E = _bkE, d = _lk.draft, qs = d.questions || [];
+  var h = '<div class="bk-modc lk-modc" role="dialog" aria-modal="true"><div style="display:flex;align-items:center;gap:8px;">'
+    + '<button onclick="_lkBack()" style="background:none;border:0;font:inherit;font-size:13px;color:var(--text3);cursor:pointer;padding:0;">&larr; Lead kits</button></div>'
+    + '<div style="font-size:16px;font-weight:600;margin-top:6px;">' + (_lk.isNew ? 'New kit' : 'Edit kit') + '</div>';
+  h += '<label class="bk-lb">Kit name <span style="font-weight:400;">(just for you)</span></label><input class="bk-in" value="' + E(d.name) + '" placeholder="e.g. Westlake home value" oninput="_lkSet(\'name\',this.value)"/>';
+  h += '<div class="lk-h">The ad</div><div id="lk-prev" class="lk-ad">' + _lkAdHtml() + '</div>';
+  h += '<label class="bk-lb">Photo</label><div style="display:flex;gap:8px;align-items:center;"><label class="btn btn-secondary btn-sm" style="cursor:pointer;">' + (d.image ? 'Change photo' : 'Upload photo') + '<input type="file" accept="image/*" style="display:none" onchange="_lkPhoto(event)"/></label>'
+    + (d.image ? '<button class="btn btn-secondary btn-sm" onclick="_lk.draft.image=\'\';_lkEditDraw()">Remove</button>' : '') + '<span id="lk-photo-msg" class="bk-sub">Square photos work best.</span></div>';
+  h += '<label class="bk-lb">Ad text</label><textarea class="bk-in" rows="4" oninput="_lkSet(\'text\',this.value)">' + E(d.text) + '</textarea>';
+  h += '<div class="bk-2"><div><label class="bk-lb">Headline</label><input class="bk-in" maxlength="60" value="' + E(d.headline) + '" oninput="_lkSet(\'headline\',this.value)"/></div>'
+    + '<div><label class="bk-lb">Under the headline</label><input class="bk-in" maxlength="60" value="' + E(d.desc) + '" oninput="_lkSet(\'desc\',this.value)"/></div></div>';
+  h += '<label class="bk-lb">Button</label><select class="bk-in" onchange="_lkSet(\'cta\',this.value)">' + LK_CTAS.map(function(x){ return '<option value="' + x[0] + '"' + (d.cta === x[0] ? ' selected' : '') + '>' + x[1] + '</option>'; }).join('') + '</select>';
+  h += '<div class="lk-h">The form</div><div class="bk-sub">Facebook fills in their name, email and phone for them. Add your own questions below.</div>';
+  h += '<label class="bk-lb">Intro</label><input class="bk-in" value="' + E(d.intro) + '" oninput="_lkSet(\'intro\',this.value)"/>';
+  h += '<label class="bk-lb">Questions <span style="font-weight:400;">(up to 5)</span></label>';
+  qs.forEach(function(q, i){
+    h += '<div class="lk-q"><div style="display:flex;gap:6px;"><input class="bk-in" placeholder="Question" value="' + E(q.label) + '" oninput="_lkQ(' + i + ',\'label\',this.value)"/>'
+      + '<button class="btn btn-secondary btn-sm" onclick="_lkQDel(' + i + ')" aria-label="Remove question">&times;</button></div>'
+      + '<input class="bk-in" style="margin-top:6px;" placeholder="Answer choices, separated by commas (leave blank to let them type)" value="' + E((q.options || []).join(', ')) + '" onchange="_lkQ(' + i + ',\'options\',this.value)"/></div>';
+  });
+  if (qs.length < 5) h += '<button class="btn btn-secondary btn-sm" onclick="_lkQAdd()">+ Add question</button>';
+  h += '<label class="bk-lb">After they submit</label><input class="bk-in" value="' + E(d.thanks) + '" oninput="_lkSet(\'thanks\',this.value)"/>';
+  h += '<div class="lk-h">Who sees it</div><div class="bk-2"><div><label class="bk-lb">Around</label><input class="bk-in" placeholder="Town or address, e.g. Westlake, OH" value="' + E(d.place) + '" oninput="_lkSet(\'place\',this.value)"/></div>'
+    + '<div><label class="bk-lb">Distance</label><select class="bk-in" onchange="_lkSet(\'radius\',+this.value)">' + [15, 20, 25, 30, 40, 50].map(function(n){ return '<option value="' + n + '"' + (+d.radius === n ? ' selected' : '') + '>' + n + ' miles</option>'; }).join('') + '</select></div></div>'
+    + '<div class="bk-sub" style="margin-top:4px;">Real estate ads must reach at least 15 miles and can\u2019t target by age, gender or ZIP. NestTrack sets that up for you.</div>';
+  h += '<div class="lk-h">Budget</div><div class="bk-2"><div><label class="bk-lb">Per day</label><select class="bk-in" onchange="_lkSet(\'budget\',+this.value)">' + [5, 10, 15, 20, 30, 50, 75, 100].map(function(n){ return '<option value="' + n + '"' + (+d.budget === n ? ' selected' : '') + '>$' + n + ' a day</option>'; }).join('') + '</select></div>'
+    + '<div><label class="bk-lb">Run for</label><select class="bk-in" onchange="_lkSet(\'days\',+this.value)">' + [[3,'3 days'],[7,'7 days'],[14,'14 days'],[30,'30 days'],[0,'Until I stop it']].map(function(n){ return '<option value="' + n[0] + '"' + (+d.days === n[0] ? ' selected' : '') + '>' + n[1] + '</option>'; }).join('') + '</select></div></div>'
+    + '<div id="lk-total" class="bk-sub" style="margin-top:4px;">' + _lkTotal() + '</div><div class="bk-sub">Paid to Meta from your ad account, not to NestTrack.</div>';
+  var segs = []; try { segs = (typeof _allSegments === 'function') ? _allSegments() : []; } catch(e){}
+  h += '<div class="lk-h">When a lead comes in</div><div class="bk-2"><div><label class="bk-lb">Add to segment</label>'
+    + '<input class="bk-in" list="lk-seg-list" placeholder="Segment: none" value="' + E(d.segment) + '" oninput="_lk.draft.segment=this.value"/><datalist id="lk-seg-list">' + segs.map(function(x){ return '<option value="' + E(x) + '"></option>'; }).join('') + '</datalist></div>'
+    + '<div><label class="bk-lb">Start Smart Plan</label><select class="bk-in" onchange="_lk.draft.smartPlanId=this.value"><option value="">None</option>'
+    + ((typeof _smartPlans !== 'undefined' && _smartPlans) || []).map(function(p){ return '<option value="' + E(p.id) + '"' + (d.smartPlanId === p.id ? ' selected' : '') + '>' + E(p.name || 'Untitled') + '</option>'; }).join('') + '</select></div></div>';
+  h += '<div id="lk-flags">' + _lkFlagHtml() + '</div>';
+  if (_lk.err) h += '<div class="bk-err">' + E(_lk.err) + '</div>';
+  h += '<div class="bk-foot"><div>' + (_lk.isNew ? '' : '<button class="btn btn-secondary btn-sm" onclick="_lkDelete()">' + (_lk.del === d.id ? 'Tap again to delete' : 'Delete') + '</button>') + '</div>'
+    + '<div style="display:flex;gap:8px;"><button class="btn btn-secondary btn-sm" onclick="_lkBack()">Cancel</button><button class="btn btn-primary btn-sm" onclick="_lkSave()"' + (_lk.busy ? ' disabled' : '') + '>' + (_lk.busy ? 'Saving\u2026' : 'Save kit') + '</button></div></div>'
+    + '<div class="bk-sub" style="margin-top:10px;text-align:right;">Launching comes in the next update.</div></div>';
+  _lkMod().innerHTML = h;
+}
+function _lkBack(){ _lk.view = 'list'; _lk.draft = null; _lk.err = ''; _lk.del = ''; _lkDraw(); }
+async function _lkPhoto(ev){
+  var f = ev.target.files && ev.target.files[0]; if (!f) return;
+  var m = document.getElementById('lk-photo-msg'); if (m) m.textContent = 'Uploading\u2026';
+  try {
+    var dataUrl = await resizeImageToDataUrl(f, 1200, 0.88);
+    var blob = await (await fetch(dataUrl)).blob();
+    var sRef = fb.storageRef(fb.storage, 'newsletter_images/' + currentUser.uid + '/adkit_' + Date.now() + '.jpg');
+    var snap = await fb.uploadBytes(sRef, blob);
+    _lk.draft.image = await fb.getDownloadURL(snap.ref);
+    _lkEditDraw();
+  } catch(e){ if (m) { m.style.color = '#A32D2D'; m.textContent = 'Upload failed: ' + ((e && e.message) || 'try again'); } }
+}
+async function _lkSave(){
+  var d = _lk.draft;
+  if (!String(d.name || '').trim()) { _lk.err = 'Give the kit a name.'; return _lkEditDraw(); }
+  if (!String(d.text || '').trim() || !String(d.headline || '').trim()) { _lk.err = 'Add the ad text and a headline.'; return _lkEditDraw(); }
+  d.questions = (d.questions || []).filter(function(q){ return String(q.label || '').trim(); });
+  _lk.busy = true; _lk.err = ''; _lkEditDraw();
+  try { var j = await _socialApi('/api/v1/ads/kits', 'POST', { kit: d }); _lk.st.kits = j.kits; _lk.busy = false; _lkBack(); if (typeof showToast === 'function') showToast('Kit saved.'); }
+  catch(e){ _lk.busy = false; _lk.err = (e && e.message) || 'Could not save.'; _lkEditDraw(); }
+}
+async function _lkDelete(){
+  var id = _lk.draft && _lk.draft.id; if (!id) return;
+  if (_lk.del !== id) { _lk.del = id; _lkEditDraw(); return; }
+  try { var j = await _socialApi('/api/v1/ads/kits', 'POST', { delete: id }); _lk.st.kits = j.kits; _lkBack(); }
+  catch(e){ _lk.err = (e && e.message) || 'Could not delete.'; _lk.del = ''; _lkEditDraw(); }
+}
+function _lkTile(){ var t = document.getElementById('lk-tile'); if (t) t.style.display = _lkOn() ? '' : 'none'; }
+window.openLeadKits = openLeadKits; window._lk = _lk; window._lkClose = _lkClose; window._lkConnect = _lkConnect; window._lkSelect = _lkSelect;
+window._lkDisconnect = _lkDisconnect; window._lkStart = _lkStart; window._lkEdit = _lkEdit; window._lkSet = _lkSet; window._lkQ = _lkQ; window._lkQAdd = _lkQAdd;
+window._lkQDel = _lkQDel; window._lkBack = _lkBack; window._lkPhoto = _lkPhoto; window._lkSave = _lkSave; window._lkDelete = _lkDelete; window._lkEditDraw = _lkEditDraw; window._lkTile = _lkTile;
 
 function _calEsc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){ return { '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]; }); }
 async function calGoogle(){
