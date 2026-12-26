@@ -48578,6 +48578,7 @@ function _lkDraw(){
         : '<div class="bk-sub">No pixel on this ad account yet. NestTrack will set one up for you when you launch your first kit.</div>')
       + (c.missing && c.missing.length ? '<div class="lk-warn">Some permissions were turned off at sign-in, so launching may not work. Connect again and leave them all on.</div>' : '')
       + (c.needsReconnect ? '<div class="lk-warn">Facebook wants you to sign in again soon to keep ads running.</div>' : '')
+      + _lkPvLine(c)
       + '<div style="display:flex;justify-content:space-between;margin-top:10px;"><button class="btn btn-secondary btn-sm" onclick="_lkConnect()">Connect again</button>'
       + '<button class="btn btn-secondary btn-sm" onclick="_lkDisconnect()">' + (_lk.del === 'conn' ? 'Tap again to disconnect' : 'Disconnect') + '</button></div>'
       + '<div id="lk-conn-msg" class="bk-sub" style="margin-top:6px;"></div></div>';
@@ -48654,7 +48655,7 @@ async function _lkEdit(id){
   var k = ((_lk.st && _lk.st.kits) || []).find(function(x){ return x.id === id; }); if (!k) return;
   await _lkPlans(); _lk.draft = JSON.parse(JSON.stringify(k)); if (!_lk.draft.questions) _lk.draft.questions = [];
   if (!_lk.draft.media) _lk.draft.media = _lk.draft.video ? 'video' : 'image'; if (!_lk.draft.dest) _lk.draft.dest = 'form';
-  _lk.isNew = false; _lk.view = 'edit'; _lk.step = 1; _lk.open = 1; _lk.err = ''; _lk.del = ''; _lk.more = false; _lkDraw(); _lkLoadAll();
+  _lk.isNew = false; _lk.view = 'edit'; _lk.step = 1; _lk.open = 1; _lk.err = ''; _lk.del = ''; _lk.more = false; _lk.res = null; _lkDraw(); _lkLoadAll(); _lkLoadResults();
 }
 // Landing pages and listings load after the editor opens; redraw once they are in.
 async function _lkLoadAll(){
@@ -48818,7 +48819,7 @@ function _lkEditDraw(){
   if (_lk.err) h += '<div class="bk-err">' + E(_lk.err) + '</div>';
   h += '<div class="bk-foot"><div>' + (_lk.isNew ? '' : '<button class="btn btn-secondary btn-sm" onclick="_lkDelete()">' + (_lk.del === d.id ? 'Tap again to delete' : 'Delete') + '</button>') + '</div>'
     + '<div style="display:flex;gap:8px;"><button class="btn btn-secondary btn-sm" onclick="_lkBack()">Cancel</button><button class="btn btn-primary btn-sm" onclick="_lkSave()"' + (_lk.busy ? ' disabled' : '') + '>' + (_lk.busy ? 'Saving\u2026' : 'Save kit') + '</button></div></div>'
-    + '<div class="bk-sub" style="margin-top:10px;text-align:right;">Launching comes in the next update.</div></div>';
+    + _lkLaunchHtml() + '</div>';
   _lkMod().innerHTML = h;
 }
 function _lkStudio(){
@@ -48924,6 +48925,133 @@ async function _lkDelete(){
   try { var j = await _socialApi('/api/v1/ads/kits', 'POST', { delete: id }); _lk.st.kits = j.kits; _lkBack(); }
   catch(e){ _lk.err = (e && e.message) || 'Could not delete.'; _lk.del = ''; _lkEditDraw(); }
 }
+// ── Privacy notice (Facebook forms link to it) ──
+async function _lkPrivacy(then){
+  _lk.pv = { busy: true, then: then || null, edit: false, own: false };
+  _lkPvDraw();
+  try { var j = await _socialApi('/api/v1/ads/privacy'); _lk.pv.data = j.privacy; _lk.pv.own = !!j.privacy.ownUrl; }
+  catch(e){ _lk.pv.err = (e && e.message) || 'Could not load your privacy notice.'; }
+  _lk.pv.busy = false; _lkPvDraw();
+}
+function _lkPvDraw(){
+  var E = _bkE, pv = _lk.pv || {}, d = pv.data || {}, m = document.getElementById('lk-pv');
+  if (!m) { m = document.createElement('div'); m.id = 'lk-pv'; m.className = 'bk-mod'; m.style.zIndex = '10002'; m.addEventListener('click', function(e){ if (e.target === m) _lkPvClose(); }); document.body.appendChild(m); }
+  var h = '<div class="bk-modc lk-modc" role="dialog" aria-modal="true"><div style="display:flex;justify-content:space-between;align-items:center;"><div style="font-size:16px;font-weight:600;">Privacy notice for your forms</div>'
+    + '<button onclick="_lkPvClose()" aria-label="Close" style="background:none;border:0;font-size:22px;line-height:1;cursor:pointer;color:var(--text3);">&times;</button></div>'
+    + '<div class="bk-sub" style="margin-top:4px;">Facebook requires every lead form to link to one. This is what people see when they tap \u201cPrivacy notice\u201d on your form. It\u2019s your notice, built from your profile.</div>';
+  if (pv.busy && !pv.data) h += '<div class="bk-sub" style="padding:16px 0;">Loading\u2026</div>';
+  else if (pv.err && !pv.data) h += '<div class="bk-err">' + E(pv.err) + '</div>';
+  else {
+    if ((d.missing || []).length) h += '<div class="lk-warn">Your profile is missing ' + E(d.missing.join(' and ')) + '. Add it in Settings \u2192 Account so leads know how to reach you.</div>';
+    if (pv.own) {
+      h += '<label class="bk-lb">Your own privacy policy link</label><input id="lk-pv-url" class="bk-in" placeholder="https://\u2026" value="' + E(d.ownUrl) + '"/>'
+        + '<button class="lk-more" onclick="_lk.pv.own=false;_lkPvDraw()">Use the NestTrack notice instead</button>';
+    } else if (pv.edit) {
+      h += '<label class="bk-lb">Wording</label><textarea id="lk-pv-text" class="bk-in" rows="10">' + E(d.text) + '</textarea>';
+    } else {
+      h += '<div class="lk-card" style="margin-top:10px;font-size:13px;line-height:1.55;white-space:pre-wrap;">' + E(d.text) + '</div>'
+        + '<div style="display:flex;gap:14px;"><button class="lk-more" onclick="_lk.pv.edit=true;_lkPvDraw()">Edit wording</button><button class="lk-more" onclick="_lk.pv.own=true;_lkPvDraw()">Use my own link instead</button></div>';
+    }
+    if (pv.err) h += '<div class="bk-err">' + E(pv.err) + '</div>';
+    h += '<div class="bk-foot"><div>' + (d.ok ? '<span class="lk-pill ok">Approved</span>' : '') + '</div><div style="display:flex;gap:8px;"><button class="btn btn-secondary btn-sm" onclick="_lkPvClose()">Cancel</button>'
+      + '<button class="btn btn-primary btn-sm" onclick="_lkPvApprove()"' + (pv.busy ? ' disabled' : '') + '>' + (pv.busy ? 'Saving\u2026' : 'Approve and use it') + '</button></div></div>';
+  }
+  m.innerHTML = h + '</div>';
+}
+function _lkPvClose(){ var m = document.getElementById('lk-pv'); if (m) m.remove(); _lk.pv = null; }
+async function _lkPvApprove(){
+  var pv = _lk.pv; if (!pv) return;
+  var body = { approve: true };
+  if (pv.own) { body.url = String((document.getElementById('lk-pv-url') || {}).value || '').trim(); if (!body.url) { pv.err = 'Paste your privacy policy link, or use the NestTrack notice.'; return _lkPvDraw(); } }
+  else { body.url = ''; var t = document.getElementById('lk-pv-text'); if (t) body.text = t.value; }
+  pv.busy = true; pv.err = ''; _lkPvDraw();
+  try {
+    var j = await _socialApi('/api/v1/ads/privacy', 'POST', body);
+    if (_lk.st && _lk.st.connection) _lk.st.connection.privacyOk = !!j.privacy.ok;
+    var then = pv.then; _lkPvClose();
+    if (typeof showToast === 'function') showToast('Privacy notice approved.');
+    if (then) then(); else _lkDraw();
+  } catch(e){ pv.busy = false; pv.err = (e && e.message) || 'Could not save.'; _lkPvDraw(); }
+}
+function _lkPvLine(c){
+  return '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:10px;font-size:12.5px;"><span>Privacy notice for your forms</span>'
+    + (c.privacyOk ? '<button class="lk-more" style="padding:0;color:var(--green-dk);text-decoration:none;" onclick="_lkPrivacy()">\u2713 Approved</button>' : '<button class="btn btn-secondary btn-sm" onclick="_lkPrivacy()">Review and approve</button>') + '</div>';
+}
+
+// ── Launch, and running kits ──
+function _lkLaunchHtml(){
+  var E = _bkE, d = _lk.draft, s = LK_STARTS[d.type];
+  if (_lk.isNew || !d.id) return '<div class="bk-sub" style="margin-top:10px;text-align:right;">Save the kit, then launch it.</div>';
+  if (d.status === 'draft' || !d.status) {
+    return '<div class="lk-card" style="margin-top:12px;display:flex;justify-content:space-between;align-items:center;gap:10px;"><div style="font-size:12.5px;line-height:1.45;"><b>Ready to run it?</b><br><span class="bk-sub">'
+      + (s && s.openHouse ? 'About $' + ((+d.budget || 0) * 6) + ' over the 6 days before the open house.' : _lkTotal() + '.') + ' Charged by Meta.</span></div>'
+      + '<button class="btn btn-primary btn-sm" onclick="_lkLaunchAsk()">Launch</button></div>';
+  }
+  var r = _lk.res && _lk.res.id === d.id ? _lk.res.r : null;
+  var pill = d.status === 'live' ? '<span class="lk-pill ok">Live</span>' : d.status === 'paused' ? '<span class="lk-pill warn">Paused</span>' : '<span class="lk-pill">Stopped</span>';
+  var rev = r && r.review ? ({ IN_PROCESS: 'Meta is reviewing your ad', PENDING_REVIEW: 'Meta is reviewing your ad', ACTIVE: 'Running', DISAPPROVED: 'Meta rejected this ad', WITH_ISSUES: 'Meta flagged an issue', PAUSED: 'Paused', CAMPAIGN_PAUSED: 'Paused', ADSET_PAUSED: 'Paused' })[r.review] || r.review.toLowerCase().replace(/_/g, ' ') : '';
+  var h = '<div class="lk-card" style="margin-top:12px;"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;"><b style="font-size:13px;">Results</b>' + pill + '</div>';
+  if (!r) h += '<div class="bk-sub" style="margin-top:6px;">Loading results\u2026</div>';
+  else {
+    h += '<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:8px;text-align:center;">'
+      + [['Spent', '$' + (r.spend || 0).toFixed(2)], ['Leads', String(r.leads || 0)], ['Per lead', r.leads ? '$' + (r.spend / r.leads).toFixed(2) : '\u2014']].map(function(x){ return '<div><div style="font-size:17px;font-weight:700;">' + E(x[1]) + '</div><div class="bk-sub">' + x[0] + '</div></div>'; }).join('') + '</div>';
+    if (rev) h += '<div class="bk-sub" style="margin-top:8px;">' + E(rev) + (r.reviewNote ? ': ' + E(r.reviewNote) : '') + '</div>';
+  }
+  if (d.status !== 'ended') h += '<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:10px;">'
+    + (d.status === 'live' ? '<button class="btn btn-secondary btn-sm" onclick="_lkSetStatus(\'paused\')">Pause</button>' : '<button class="btn btn-secondary btn-sm" onclick="_lkSetStatus(\'live\')">Resume</button>')
+    + '<button class="btn btn-secondary btn-sm" onclick="_lkSetStatus(\'ended\')">' + (_lk.del === 'stop' ? 'Tap again to stop' : 'Stop') + '</button></div>';
+  return h + '</div>';
+}
+async function _lkLoadResults(){
+  var d = _lk.draft; if (!d || !d.id || !d.meta || !d.meta.campaignId) return;
+  try { var j = await _socialApi('/api/v1/ads/results?k=' + encodeURIComponent(d.id)); _lk.res = { id: d.id, r: j.results || { spend: 0, leads: 0 } }; }
+  catch(e){ _lk.res = { id: d.id, r: { spend: 0, leads: 0, review: '', reviewNote: (e && e.message) || '' } }; }
+  if (_lk.view === 'edit' && _lk.draft && _lk.draft.id === d.id) _lkEditDraw();
+}
+// The confirmation before any money is spent: what runs, where, and what it costs.
+function _lkLaunchAsk(){
+  var E = _bkE, d = _lk.draft, s = LK_STARTS[d.type], c = (_lk.st && _lk.st.connection) || {};
+  if (!c.connected) { _lk.err = 'Connect your Facebook ad account first (on the Lead kits screen).'; return _lkEditDraw(); }
+  if (d.dest !== 'page' && !c.privacyOk) return _lkPrivacy(_lkLaunchAsk);
+  var acct = ((c.adAccounts || []).find(function(a){ return a.id === c.adAccountId; }) || {}).name || 'your ad account';
+  var m = document.createElement('div'); m.id = 'lk-go'; m.className = 'bk-mod'; m.style.zIndex = '10002';
+  m.innerHTML = '<div class="bk-modc" style="max-width:420px;"><div style="font-size:16px;font-weight:600;">Launch \u201c' + E(d.name) + '\u201d?</div>'
+    + '<div style="font-size:13px;line-height:1.6;margin-top:10px;">'
+    + '<div><b>Spend:</b> $' + E(d.budget) + ' a day' + (s && s.openHouse ? ', the 6 days before the open house (about $' + ((+d.budget || 0) * 6) + ')' : d.days ? ' for ' + E(d.days) + ' days (about $' + ((+d.budget || 0) * d.days) + ')' : ', until you stop it') + '</div>'
+    + '<div><b>Charged to:</b> ' + E(acct) + ', by Meta</div>'
+    + '<div><b>Shown to:</b> people within ' + E(d.radius) + ' miles of ' + E(d.place) + '</div>'
+    + '<div><b>Leads go to:</b> ' + (d.dest === 'page' ? E((d.lpName || 'your landing page').split(' \u00b7 ')[0]) : 'a Facebook form') + '</div></div>'
+    + '<div class="bk-sub" style="margin-top:10px;">Meta reviews every ad first, usually within a day. You can pause or stop it any time.</div>'
+    + '<div id="lk-go-msg"></div>'
+    + '<div class="bk-foot"><div></div><div style="display:flex;gap:8px;"><button class="btn btn-secondary btn-sm" onclick="document.getElementById(\'lk-go\').remove()">Cancel</button><button id="lk-go-btn" class="btn btn-primary btn-sm" onclick="_lkLaunch()">Launch it</button></div></div></div>';
+  document.body.appendChild(m);
+}
+async function _lkLaunch(){
+  var b = document.getElementById('lk-go-btn'), msg = document.getElementById('lk-go-msg'), d = _lk.draft;
+  if (b) { b.disabled = true; b.textContent = d.media === 'video' ? 'Sending your video to Meta\u2026' : 'Launching\u2026'; }
+  try {
+    var j = await _socialApi('/api/v1/ads/launch', 'POST', { kitId: d.id });
+    _lk.st.kits = j.kits; var k = j.kits.find(function(x){ return x.id === d.id; }); if (k) _lk.draft = JSON.parse(JSON.stringify(k));
+    var m = document.getElementById('lk-go'); if (m) m.remove();
+    if (typeof showToast === 'function') showToast('Launched. Meta is reviewing your ad.');
+    _lk.res = null; _lkEditDraw(); _lkLoadResults();
+  } catch(e){
+    if (b) { b.disabled = false; b.textContent = 'Launch it'; }
+    var t = (e && e.message) || 'Could not launch.';
+    if (msg) msg.innerHTML = '<div class="bk-err">' + _bkE(t) + '</div>' + (e && e.data && e.data.tosUrl ? '<a class="btn btn-secondary btn-sm" style="margin-top:6px;" href="' + _bkE(e.data.tosUrl) + '" target="_blank" rel="noopener">Open Facebook\u2019s lead ads terms</a>' : '');
+    if (e && e.data && e.data.needPrivacy) { var mm = document.getElementById('lk-go'); if (mm) mm.remove(); _lkPrivacy(_lkLaunchAsk); }
+  }
+}
+async function _lkSetStatus(to){
+  var d = _lk.draft;
+  if (to === 'ended' && _lk.del !== 'stop') { _lk.del = 'stop'; _lkEditDraw(); setTimeout(function(){ if (_lk.del === 'stop') { _lk.del = ''; _lkEditDraw(); } }, 4000); return; }
+  _lk.del = '';
+  try { var j = await _socialApi('/api/v1/ads/kit-status', 'POST', { kitId: d.id, to: to }); _lk.st.kits = j.kits; var k = j.kits.find(function(x){ return x.id === d.id; }); if (k) _lk.draft = JSON.parse(JSON.stringify(k)); _lk.err = ''; }
+  catch(e){ _lk.err = (e && e.message) || 'Could not change it.'; }
+  _lkEditDraw();
+}
+window._lkPrivacy = _lkPrivacy; window._lkPvClose = _lkPvClose; window._lkPvApprove = _lkPvApprove; window._lkPvDraw = _lkPvDraw;
+window._lkLaunchAsk = _lkLaunchAsk; window._lkLaunch = _lkLaunch; window._lkSetStatus = _lkSetStatus;
 function _lkTile(){ var t = document.getElementById('lk-tile'); if (t) t.style.display = _lkOn() ? '' : 'none'; }
 window.openLeadKits = openLeadKits; window._lk = _lk; window._lkClose = _lkClose; window._lkConnect = _lkConnect; window._lkSelect = _lkSelect;
 window._lkDisconnect = _lkDisconnect; window._lkStart = _lkStart; window._lkEdit = _lkEdit; window._lkSet = _lkSet; window._lkPick = _lkPick; window._lkGo = _lkGo;
