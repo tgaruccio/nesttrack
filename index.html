@@ -48460,12 +48460,12 @@ async function _lkLoadPages(){
   out.sort(function(a, b){ return a.name.localeCompare(b.name); });
   _lk.pages = out; return out;
 }
-async function _lkStart(type){ await _lkPlans(); _lk.draft = _lkNew(type); _lk.isNew = true; _lk.view = 'edit'; _lk.step = 1; _lk.err = ''; _lk.del = ''; _lk.more = false; _lkDraw(); _lkLoadPages(); }
+async function _lkStart(type){ await _lkPlans(); _lk.draft = _lkNew(type); _lk.isNew = true; _lk.view = 'edit'; _lk.step = 1; _lk.open = 1; _lk.err = ''; _lk.del = ''; _lk.more = false; _lkDraw(); _lkLoadPages(); }
 async function _lkEdit(id){
   var k = ((_lk.st && _lk.st.kits) || []).find(function(x){ return x.id === id; }); if (!k) return;
   await _lkPlans(); _lk.draft = JSON.parse(JSON.stringify(k)); if (!_lk.draft.questions) _lk.draft.questions = [];
   if (!_lk.draft.media) _lk.draft.media = _lk.draft.video ? 'video' : 'image'; if (!_lk.draft.dest) _lk.draft.dest = 'form';
-  _lk.isNew = false; _lk.view = 'edit'; _lk.step = 1; _lk.err = ''; _lk.del = ''; _lk.more = false; _lkDraw(); _lkLoadPages();
+  _lk.isNew = false; _lk.view = 'edit'; _lk.step = 1; _lk.open = 1; _lk.err = ''; _lk.del = ''; _lk.more = false; _lkDraw(); _lkLoadPages();
 }
 function _lkSet(k, v){ _lk.draft[k] = v; _lkPrev(); }
 function _lkPick(k, v){ _lk.draft[k] = v; _lkEditDraw(); }
@@ -48498,97 +48498,117 @@ function _lkFlagHtml(){
   if (b > 50) out += '<div class="lk-warn">That\u2019s more than $50 a day. Most agents start at $10\u201320 and raise it once leads come in.</div>';
   return out;
 }
-var LK_STEPS = ['The ad', 'Where it sends people', 'Who and budget', 'Follow-up'];
+// The kit editor: four boxes that open on tap, one at a time, like Settings.
+function _lkTog(el, n){ if (el.open) { _lk.open = n; document.querySelectorAll('#lk-mod details.lk-box[open]').forEach(function(x){ if (x !== el) x.open = false; }); } else if (_lk.open === n) _lk.open = 0; }
+function _lkBox(n, title, status, ok, body){
+  return '<details class="lk-box"' + (_lk.open === n ? ' open' : '') + ' ontoggle="_lkTog(this,' + n + ')" style="background:var(--surface2);border:1px solid var(--border);border-radius:var(--r);margin-bottom:8px;">'
+    + '<summary style="list-style:none;cursor:pointer;padding:13px 14px;"><div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">'
+    + '<div style="font-size:13.5px;font-weight:600;">' + title + '</div>'
+    + '<span style="font-size:10.5px;white-space:nowrap;color:' + (ok ? 'var(--green-dk)' : 'var(--text3)') + ';">' + _bkE(status) + '</span></div></summary>'
+    + '<div style="padding:0 14px 14px;">' + body + '</div></details>';
+}
+function _lkRadio(name, val, cur, label, sub){
+  return '<label style="display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border:1px solid ' + (cur === val ? 'var(--text)' : 'var(--border)') + ';border-radius:10px;background:var(--surface);cursor:pointer;margin-top:6px;">'
+    + '<input type="radio" name="' + name + '" style="margin-top:3px;"' + (cur === val ? ' checked' : '') + ' onchange="_lkPick(\'' + name + '\',\'' + val + '\')"/>'
+    + '<span><span style="font-size:13px;font-weight:600;display:block;">' + label + '</span>' + (sub ? '<span style="font-size:11.5px;color:var(--text3);line-height:1.45;">' + sub + '</span>' : '') + '</span></label>';
+}
+function _lkWhen(type){
+  var day = 0;
+  return (LK_PLANS[type] || []).filter(function(s){ if (s[0] === 'wait') { day += s[1]; return false; } s._d = day; return true; }).map(function(s){
+    var what = s[0] === 'text' ? 'Text' : s[0] === 'email' ? 'Email' : s[0] === 'nesttracker' ? 'NestTracker' : 'To-do';
+    var line = s[0] === 'email' ? s[1] : s[0] === 'text' ? s[1] : s[1];
+    return { when: s._d ? 'Day ' + s._d : 'Right away', what: what, line: line };
+  });
+}
 function _lkEditDraw(){
-  var E = _bkE, d = _lk.draft, s = _lk.step, qs = d.questions || [];
+  var E = _bkE, d = _lk.draft, qs = d.questions || [];
+  if (!_lk.open && _lk.open !== 0) _lk.open = 1;
   var h = '<div class="bk-modc lk-modc" role="dialog" aria-modal="true"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">'
-    + '<button onclick="_lkBack()" style="background:none;border:0;font:inherit;font-size:13px;color:var(--text3);cursor:pointer;padding:0;">&larr; Lead kits</button>'
+    + '<div style="font-size:16px;font-weight:600;">' + (_lk.isNew ? 'New kit' : 'Edit kit') + '</div>'
     + '<button onclick="_lkClose()" aria-label="Close" style="background:none;border:0;font-size:22px;line-height:1;cursor:pointer;color:var(--text3);">&times;</button></div>'
-    + '<input class="bk-in" style="font-size:16px;font-weight:600;margin-top:6px;" value="' + E(d.name) + '" placeholder="Name this kit (just for you)" oninput="_lk.draft.name=this.value"/>'
-    + '<div class="lk-steps">' + LK_STEPS.map(function(t, i){ return '<button class="' + (s === i + 1 ? 'on' : s > i + 1 ? 'done' : '') + '" onclick="_lkGo(' + (i + 1) + ')">' + (i + 1) + '. ' + t + '</button>'; }).join('') + '</div>';
+    + '<label class="bk-lb">Kit name <span style="font-weight:400;">(just for you)</span></label><input class="bk-in" value="' + E(d.name) + '" oninput="_lk.draft.name=this.value"/>'
+    + '<div style="height:12px;"></div>';
 
-  if (s === 1) {
-    h += '<div id="lk-prev" class="lk-ad" style="margin-top:10px;">' + _lkAdHtml() + '</div>';
-    h += '<label class="bk-lb">Photo or video</label><div class="lk-seg"><button class="' + (d.media !== 'video' ? 'on' : '') + '" onclick="_lkPick(\'media\',\'image\')">Photo</button><button class="' + (d.media === 'video' ? 'on' : '') + '" onclick="_lkPick(\'media\',\'video\')">Video</button></div>';
-    if (d.media === 'video') {
-      h += '<div style="display:flex;gap:8px;align-items:center;margin-top:8px;"><label class="btn btn-secondary btn-sm" style="cursor:pointer;">' + (d.video ? 'Change video' : 'Upload video') + '<input type="file" accept="video/mp4,video/quicktime,.mp4,.mov" style="display:none" onchange="_lkVideo(event)"/></label>'
-        + (d.video ? '<button class="btn btn-secondary btn-sm" onclick="_lk.draft.video=\'\';_lk.draft.videoKey=\'\';_lkEditDraw()">Remove</button>' : '') + '</div>'
-        + '<div id="lk-media-msg" class="bk-sub" style="margin-top:4px;">MP4 or MOV. Square or vertical, 15\u201360 seconds works best.</div>';
-    } else {
-      h += '<div style="display:flex;gap:8px;align-items:center;margin-top:8px;"><label class="btn btn-secondary btn-sm" style="cursor:pointer;">' + (d.image ? 'Change photo' : 'Upload photo') + '<input type="file" accept="image/*" style="display:none" onchange="_lkPhoto(event)"/></label>'
-        + (d.image ? '<button class="btn btn-secondary btn-sm" onclick="_lk.draft.image=\'\';_lkEditDraw()">Remove</button>' : '') + '</div>'
-        + '<div id="lk-media-msg" class="bk-sub" style="margin-top:4px;">Square photos work best.</div>';
-    }
-    h += '<label class="bk-lb">What the ad says</label><textarea class="bk-in" rows="4" oninput="_lkSet(\'text\',this.value)">' + E(d.text) + '</textarea>';
-    h += '<label class="bk-lb">Headline</label><input class="bk-in" maxlength="60" value="' + E(d.headline) + '" oninput="_lkSet(\'headline\',this.value)"/>';
-    if (_lk.more) {
-      h += '<div class="bk-2"><div><label class="bk-lb">Under the headline</label><input class="bk-in" maxlength="60" value="' + E(d.desc) + '" oninput="_lkSet(\'desc\',this.value)"/></div>'
-        + '<div><label class="bk-lb">Button</label><select class="bk-in" onchange="_lkSet(\'cta\',this.value)">' + LK_CTAS.map(function(x){ return '<option value="' + x[0] + '"' + (d.cta === x[0] ? ' selected' : '') + '>' + x[1] + '</option>'; }).join('') + '</select></div></div>';
-    } else h += '<button class="lk-more" onclick="_lk.more=true;_lkEditDraw()">More options (line under the headline, button)</button>';
+  // 1. The ad
+  var hasMedia = d.media === 'video' ? !!d.video : !!d.image;
+  var b1 = '<div id="lk-prev" class="lk-ad" style="margin:4px auto 12px;">' + _lkAdHtml() + '</div>'
+    + _lkRadio('media', 'image', d.media === 'video' ? 'video' : 'image', 'Photo', '') + _lkRadio('media', 'video', d.media === 'video' ? 'video' : 'image', 'Video', 'MP4 or MOV, square or vertical, 15\u201360 seconds.');
+  if (d.media === 'video') b1 += '<div style="display:flex;gap:8px;align-items:center;margin-top:8px;"><label class="btn btn-secondary btn-sm" style="cursor:pointer;">' + (d.video ? 'Change video' : 'Upload video') + '<input type="file" accept="video/mp4,video/quicktime,.mp4,.mov" style="display:none" onchange="_lkVideo(event)"/></label>'
+    + (d.video ? '<button class="btn btn-secondary btn-sm" onclick="_lk.draft.video=\'\';_lk.draft.videoKey=\'\';_lkEditDraw()">Remove</button>' : '') + '<span id="lk-media-msg" class="bk-sub"></span></div>';
+  else b1 += '<div style="display:flex;gap:8px;align-items:center;margin-top:8px;"><label class="btn btn-secondary btn-sm" style="cursor:pointer;">' + (d.image ? 'Change photo' : 'Upload photo') + '<input type="file" accept="image/*" style="display:none" onchange="_lkPhoto(event)"/></label>'
+    + (d.image ? '<button class="btn btn-secondary btn-sm" onclick="_lk.draft.image=\'\';_lkEditDraw()">Remove</button>' : '') + '<span id="lk-media-msg" class="bk-sub">Square photos work best.</span></div>';
+  b1 += '<label class="bk-lb">What the ad says</label><textarea class="bk-in" rows="4" oninput="_lkSet(\'text\',this.value)">' + E(d.text) + '</textarea>'
+    + '<label class="bk-lb">Headline</label><input class="bk-in" maxlength="60" value="' + E(d.headline) + '" oninput="_lkSet(\'headline\',this.value)"/>'
+    + '<div class="bk-2"><div><label class="bk-lb">Under the headline</label><input class="bk-in" maxlength="60" value="' + E(d.desc) + '" oninput="_lkSet(\'desc\',this.value)"/></div>'
+    + '<div><label class="bk-lb">Button</label><select class="bk-in" onchange="_lkSet(\'cta\',this.value)">' + LK_CTAS.map(function(x){ return '<option value="' + x[0] + '"' + (d.cta === x[0] ? ' selected' : '') + '>' + x[1] + '</option>'; }).join('') + '</select></div></div>';
+  h += _lkBox(1, 'The ad', hasMedia && d.headline ? '\u2713 ' + (d.media === 'video' ? 'Video' : 'Photo') + ' and text' : (hasMedia ? 'Add a headline' : 'Add a ' + (d.media === 'video' ? 'video' : 'photo')), hasMedia && !!d.headline, b1);
+
+  // 2. Where it sends people
+  var b2 = '<div class="bk-sub">When someone taps the ad, where do they go?</div>'
+    + _lkRadio('dest', 'form', d.dest === 'page' ? 'page' : 'form', 'Facebook form', 'Opens inside Facebook with their name, email and phone filled in. More leads, lower cost.')
+    + _lkRadio('dest', 'page', d.dest === 'page' ? 'page' : 'form', 'My landing page', 'Sends them to one of your NestTrack pages. Fewer leads, but better ones.');
+  if (d.dest === 'page') {
+    var pages = _lk.pages;
+    if (!pages) b2 += '<div class="bk-sub" style="margin-top:10px;">Loading your landing pages\u2026</div>';
+    else if (!pages.length) b2 += '<div class="lk-warn">You don\u2019t have a landing page yet. Make one in Marketing \u2192 Listings &amp; Landing Pages, or use a Facebook form.</div>';
+    else b2 += '<label class="bk-lb">Which page</label><select class="bk-in" onchange="_lkPickPage(this.value);_lkEditDraw()"><option value="">Choose a page\u2026</option>'
+      + pages.map(function(p){ return '<option value="' + E(p.url) + '"' + (d.lpUrl === p.url ? ' selected' : '') + '>' + E(p.name) + '</option>'; }).join('') + '</select>';
+  } else {
+    b2 += '<label class="bk-lb">Questions on the form</label><div class="bk-sub" style="margin-bottom:6px;">Facebook fills in their name, email and phone for them.</div>';
+    qs.forEach(function(q, i){
+      b2 += '<div class="lk-q" style="background:var(--surface);"><div style="display:flex;gap:6px;"><input class="bk-in" placeholder="Question" value="' + E(q.label) + '" oninput="_lkQ(' + i + ',\'label\',this.value)"/>'
+        + '<button class="btn btn-secondary btn-sm" onclick="_lkQDel(' + i + ')" aria-label="Remove question">&times;</button></div>'
+        + '<input class="bk-in" style="margin-top:6px;" placeholder="Answer choices, separated by commas (blank lets them type)" value="' + E((q.options || []).join(', ')) + '" onchange="_lkQ(' + i + ',\'options\',this.value)"/></div>';
+    });
+    if (qs.length < 5) b2 += '<button class="btn btn-secondary btn-sm" onclick="_lkQAdd()">+ Add question</button>';
+    b2 += '<label class="bk-lb">Message after they submit</label><input class="bk-in" value="' + E(d.thanks) + '" oninput="_lkSet(\'thanks\',this.value)"/>';
   }
+  var s2 = d.dest === 'page' ? (d.lpUrl ? '\u2713 ' + (d.lpName || 'Landing page').split(' \u00b7 ')[0] : 'Pick a page') : '\u2713 Facebook form \u00b7 ' + qs.filter(function(q){ return q.label; }).length + ' questions';
+  h += _lkBox(2, 'Where it sends people', s2, d.dest !== 'page' || !!d.lpUrl, b2);
 
-  if (s === 2) {
-    h += '<div class="bk-sub" style="margin-top:10px;">When someone taps the ad, where do they go?</div><div class="lk-grid" style="margin-top:8px;">'
-      + '<button class="lk-start' + (d.dest !== 'page' ? ' on' : '') + '" onclick="_lkPick(\'dest\',\'form\')"><b>Facebook form</b><span>Opens right inside Facebook with their name, email and phone filled in. More leads, lower cost.</span></button>'
-      + '<button class="lk-start' + (d.dest === 'page' ? ' on' : '') + '" onclick="_lkPick(\'dest\',\'page\')"><b>My landing page</b><span>Sends them to one of your NestTrack pages. Fewer leads, but better ones, and your pixel can retarget visitors.</span></button></div>';
-    if (d.dest === 'page') {
-      var pages = _lk.pages;
-      if (!pages) h += '<div class="bk-sub" style="margin-top:10px;">Loading your landing pages\u2026</div>';
-      else if (!pages.length) h += '<div class="lk-warn">You don\u2019t have a landing page yet. Make one in Marketing \u2192 Listings &amp; Landing Pages, or use a Facebook form.</div>';
-      else h += '<label class="bk-lb">Which page</label><select class="bk-in" onchange="_lkPickPage(this.value)"><option value="">Choose a page\u2026</option>'
-        + pages.map(function(p){ return '<option value="' + E(p.url) + '"' + (d.lpUrl === p.url ? ' selected' : '') + '>' + E(p.name) + '</option>'; }).join('') + '</select>'
-        + '<div class="bk-sub" style="margin-top:4px;">The page\u2019s own form collects the lead. Your follow-up in step 4 still applies.</div>';
-    } else {
-      h += '<label class="bk-lb">Questions on the form <span style="font-weight:400;">(up to 5)</span></label>';
-      qs.forEach(function(q, i){
-        h += '<div class="lk-q"><div style="display:flex;gap:6px;"><input class="bk-in" placeholder="Question" value="' + E(q.label) + '" oninput="_lkQ(' + i + ',\'label\',this.value)"/>'
-          + '<button class="btn btn-secondary btn-sm" onclick="_lkQDel(' + i + ')" aria-label="Remove question">&times;</button></div>'
-          + '<input class="bk-in" style="margin-top:6px;" placeholder="Answer choices, separated by commas (blank lets them type)" value="' + E((q.options || []).join(', ')) + '" onchange="_lkQ(' + i + ',\'options\',this.value)"/></div>';
-      });
-      if (qs.length < 5) h += '<button class="btn btn-secondary btn-sm" onclick="_lkQAdd()">+ Add question</button>';
-      h += '<label class="bk-lb">Message after they submit</label><input class="bk-in" value="' + E(d.thanks) + '" oninput="_lkSet(\'thanks\',this.value)"/>';
-      if (_lk.more) h += '<label class="bk-lb">Intro at the top of the form</label><input class="bk-in" value="' + E(d.intro) + '" oninput="_lkSet(\'intro\',this.value)"/>';
-      else h += '<button class="lk-more" onclick="_lk.more=true;_lkEditDraw()">More options (form intro)</button>';
-    }
+  // 3. Who and budget
+  var b3 = '<div class="bk-2"><div><label class="bk-lb">Show it to people around</label><input class="bk-in" placeholder="e.g. Westlake, OH" value="' + E(d.place) + '" oninput="_lk.draft.place=this.value"/></div>'
+    + '<div><label class="bk-lb">Distance</label><select class="bk-in" onchange="_lkSet(\'radius\',+this.value)">' + [15, 20, 25, 30, 40, 50].map(function(n){ return '<option value="' + n + '"' + (+d.radius === n ? ' selected' : '') + '>' + n + ' miles</option>'; }).join('') + '</select></div></div>'
+    + '<div class="bk-sub" style="margin-top:4px;">Real estate ads must reach at least 15 miles and can\u2019t target by age, gender or ZIP. NestTrack sets that up for you.</div>'
+    + '<div class="bk-2" style="margin-top:4px;"><div><label class="bk-lb">Spend per day</label><select class="bk-in" onchange="_lkSet(\'budget\',+this.value)">' + [5, 10, 15, 20, 30, 50, 75, 100].map(function(n){ return '<option value="' + n + '"' + (+d.budget === n ? ' selected' : '') + '>$' + n + ' a day</option>'; }).join('') + '</select></div>'
+    + '<div><label class="bk-lb">Run for</label><select class="bk-in" onchange="_lkSet(\'days\',+this.value)">' + [[3,'3 days'],[7,'7 days'],[14,'14 days'],[30,'30 days'],[0,'Until I stop it']].map(function(n){ return '<option value="' + n[0] + '"' + (+d.days === n[0] ? ' selected' : '') + '>' + n[1] + '</option>'; }).join('') + '</select></div></div>'
+    + '<div id="lk-total" class="bk-sub" style="margin-top:6px;">' + _lkTotal() + '. Paid to Meta from your ad account, not to NestTrack.</div>';
+  h += _lkBox(3, 'Who sees it and budget', '$' + (+d.budget || 0) + '/day \u00b7 ' + (d.days ? d.days + ' days' : 'ongoing'), !!String(d.place || '').trim(), b3);
+
+  // 4. Follow-up
+  var plans = (typeof _smartPlans !== 'undefined' && _smartPlans) || [], cur = plans.find(function(p){ return p.id === d.smartPlanId; }), st = LK_STARTS[d.type];
+  var segs = []; try { segs = (typeof _allSegments === 'function') ? _allSegments() : []; } catch(e){}
+  var b4 = '<label class="bk-lb" style="margin-top:0;">Put new leads in this segment</label><input class="bk-in" list="lk-seg-list" placeholder="No segment" value="' + E(d.segment) + '" oninput="_lk.draft.segment=this.value"/><datalist id="lk-seg-list">' + segs.map(function(x){ return '<option value="' + E(x) + '"></option>'; }).join('') + '</datalist>'
+    + '<label class="bk-lb">Follow-up plan</label><select class="bk-in" onchange="_lkPick(\'smartPlanId\',this.value)">'
+    + (LK_PLANS[d.type] ? '<option value="__auto"' + (d.smartPlanId === '__auto' ? ' selected' : '') + '>NestTrack\u2019s ' + E(st.name.toLowerCase()) + ' plan</option>' : '')
+    + '<option value=""' + (!d.smartPlanId ? ' selected' : '') + '>No follow-up plan</option>'
+    + plans.map(function(p){ return '<option value="' + E(p.id) + '"' + (d.smartPlanId === p.id ? ' selected' : '') + '>' + E(p.name || 'Untitled') + '</option>'; }).join('') + '</select>';
+  var s4 = 'None', ok4 = false;
+  if (d.smartPlanId === '__auto') {
+    b4 += '<div class="bk-sub" style="margin-top:8px;">A starter plan NestTrack wrote for this kit. Nothing sends until you open it in the Smart Plan editor and press Save Plan. Texts always wait for you to tap send.</div>'
+      + '<div style="margin-top:8px;border:1px solid var(--border);border-radius:10px;background:var(--surface);">'
+      + _lkWhen(d.type).map(function(x, i){ return '<div style="display:flex;gap:10px;padding:8px 10px;' + (i ? 'border-top:1px solid var(--border);' : '') + 'font-size:12px;line-height:1.4;"><span style="width:74px;flex:none;color:var(--text3);">' + E(x.when) + '</span><span style="width:76px;flex:none;font-weight:600;">' + E(x.what) + '</span><span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + E(x.line) + '</span></div>'; }).join('') + '</div>'
+      + '<button class="btn btn-primary btn-sm" style="margin-top:10px;" onclick="_lkOpenPlan()"' + (_lk.busy ? ' disabled' : '') + '>Review and edit in Smart Plans</button>';
+    s4 = 'Plan needs your review';
+  } else if (cur) {
+    b4 += '<div class="bk-sub" style="margin-top:8px;">' + (cur.steps || []).filter(function(x){ return x.kind !== 'wait'; }).length + ' steps. ' + (cur.aiDraft ? 'Switched off until you open it and press Save Plan.' : 'On.') + '</div>'
+      + '<button class="btn btn-' + (cur.aiDraft ? 'primary' : 'secondary') + ' btn-sm" style="margin-top:8px;" onclick="_lkOpenPlan()"' + (_lk.busy ? ' disabled' : '') + '>' + (cur.aiDraft ? 'Review and turn on' : 'Open in Smart Plans') + '</button>';
+    s4 = cur.aiDraft ? 'Plan needs your review' : '\u2713 ' + (cur.name || 'Plan on'); ok4 = !cur.aiDraft;
   }
+  if (st && st.gets) b4 += '<div class="bk-sub" style="margin-top:12px;"><b>What they get:</b> ' + E(st.gets) + ' You get a notification for every new lead.</div>';
+  h += _lkBox(4, 'Follow-up', s4, ok4, b4);
 
-  if (s === 3) {
-    h += '<div class="bk-2" style="margin-top:10px;"><div><label class="bk-lb">Show it to people around</label><input class="bk-in" placeholder="Town or address, e.g. Westlake, OH" value="' + E(d.place) + '" oninput="_lkSet(\'place\',this.value)"/></div>'
-      + '<div><label class="bk-lb">Distance</label><select class="bk-in" onchange="_lkSet(\'radius\',+this.value)">' + [15, 20, 25, 30, 40, 50].map(function(n){ return '<option value="' + n + '"' + (+d.radius === n ? ' selected' : '') + '>' + n + ' miles</option>'; }).join('') + '</select></div></div>'
-      + '<div class="bk-sub" style="margin-top:4px;">Real estate ads must reach at least 15 miles and can\u2019t target by age, gender or ZIP. NestTrack sets that up for you.</div>';
-    h += '<div class="bk-2" style="margin-top:6px;"><div><label class="bk-lb">Spend per day</label><select class="bk-in" onchange="_lkSet(\'budget\',+this.value)">' + [5, 10, 15, 20, 30, 50, 75, 100].map(function(n){ return '<option value="' + n + '"' + (+d.budget === n ? ' selected' : '') + '>$' + n + ' a day</option>'; }).join('') + '</select></div>'
-      + '<div><label class="bk-lb">Run for</label><select class="bk-in" onchange="_lkSet(\'days\',+this.value)">' + [[3,'3 days'],[7,'7 days'],[14,'14 days'],[30,'30 days'],[0,'Until I stop it']].map(function(n){ return '<option value="' + n[0] + '"' + (+d.days === n[0] ? ' selected' : '') + '>' + n[1] + '</option>'; }).join('') + '</select></div></div>'
-      + '<div id="lk-total" class="bk-sub" style="margin-top:6px;font-weight:600;color:var(--text);">' + _lkTotal() + '</div><div class="bk-sub">Paid to Meta from your ad account, not to NestTrack.</div>';
-  }
-
-  if (s === 4) {
-    var segs = []; try { segs = (typeof _allSegments === 'function') ? _allSegments() : []; } catch(e){}
-    var plans = (typeof _smartPlans !== 'undefined' && _smartPlans) || [], cur = plans.find(function(p){ return p.id === d.smartPlanId; }), st = LK_STARTS[d.type];
-    h += '<div class="bk-sub" style="margin-top:10px;">What happens the moment a lead comes in.</div>';
-    h += '<label class="bk-lb">Put new leads in this segment</label><input class="bk-in" list="lk-seg-list" placeholder="No segment" value="' + E(d.segment) + '" oninput="_lk.draft.segment=this.value"/><datalist id="lk-seg-list">' + segs.map(function(x){ return '<option value="' + E(x) + '"></option>'; }).join('') + '</datalist>';
-    h += '<label class="bk-lb">Follow-up plan</label><select class="bk-in" onchange="_lkPick(\'smartPlanId\',this.value)">'
-      + (LK_PLANS[d.type] ? '<option value="__auto"' + (d.smartPlanId === '__auto' ? ' selected' : '') + '>Make the ' + E(st.name.toLowerCase()) + ' follow-up plan for me</option>' : '')
-      + '<option value=""' + (!d.smartPlanId ? ' selected' : '') + '>No follow-up plan</option>'
-      + plans.map(function(p){ return '<option value="' + E(p.id) + '"' + (d.smartPlanId === p.id ? ' selected' : '') + '>' + E(p.name || 'Untitled') + '</option>'; }).join('') + '</select>';
-    if (d.smartPlanId === '__auto') {
-      var n = (LK_PLANS[d.type] || []).filter(function(x){ return x[0] !== 'wait'; }).length;
-      h += '<div class="lk-card" style="margin-top:8px;font-size:12.5px;line-height:1.5;">' + n + ' texts, emails and to-dos over ' + _lkPlanDays(d.type) + ' days, written for this kit. It\u2019s added to your Smart Plans when you save, switched off until you look it over and press Save Plan. Texts wait for you to tap send.</div>';
-    } else if (cur) {
-      h += '<div class="lk-card" style="margin-top:8px;font-size:12.5px;line-height:1.5;"><b>' + E(cur.name) + '</b>: ' + (cur.steps || []).filter(function(x){ return x.kind !== 'wait'; }).length + ' steps. '
-        + (cur.aiDraft ? '<span class="lk-pill warn">Needs your review</span> It won\u2019t run until you open it and press Save Plan. ' : '<span class="lk-pill ok">On</span> ')
-        + '<button class="lk-more" style="padding:0;" onclick="_lkReviewPlan(\'' + E(cur.id) + '\')">Open the plan</button></div>';
-    }
-    if (st && st.gets) h += '<div class="bk-sub" style="margin-top:10px;"><b>What they get:</b> ' + E(st.gets) + '</div>';
-    h += '<div class="bk-sub" style="margin-top:6px;">You also get a notification for every new lead, with their answers in the client\u2019s notes.</div>';
-  }
-
-  h += '<div id="lk-flags">' + (s === 1 || s === 2 || s === 3 ? _lkFlagHtml() : '') + '</div>';
+  h += '<div id="lk-flags">' + _lkFlagHtml() + '</div>';
   if (_lk.err) h += '<div class="bk-err">' + E(_lk.err) + '</div>';
-  h += '<div class="bk-foot"><div>' + (s > 1 ? '<button class="btn btn-secondary btn-sm" onclick="_lkGo(' + (s - 1) + ')">Back</button>' : (_lk.isNew ? '' : '<button class="btn btn-secondary btn-sm" onclick="_lkDelete()">' + (_lk.del === d.id ? 'Tap again to delete' : 'Delete kit') + '</button>')) + '</div>'
-    + '<div style="display:flex;gap:8px;">' + (s < 4 ? (_lk.isNew ? '' : '<button class="btn btn-secondary btn-sm" onclick="_lkSave()"' + (_lk.busy ? ' disabled' : '') + '>Save</button>') + '<button class="btn btn-primary btn-sm" onclick="_lkGo(' + (s + 1) + ')">Next</button>'
-      : '<button class="btn btn-primary btn-sm" onclick="_lkSave()"' + (_lk.busy ? ' disabled' : '') + '>' + (_lk.busy ? 'Saving\u2026' : 'Save kit') + '</button>') + '</div></div>'
-    + (s === 4 ? '<div class="bk-sub" style="margin-top:10px;text-align:right;">Launching comes in the next update.</div>' : '') + '</div>';
+  h += '<div class="bk-foot"><div>' + (_lk.isNew ? '' : '<button class="btn btn-secondary btn-sm" onclick="_lkDelete()">' + (_lk.del === d.id ? 'Tap again to delete' : 'Delete') + '</button>') + '</div>'
+    + '<div style="display:flex;gap:8px;"><button class="btn btn-secondary btn-sm" onclick="_lkBack()">Cancel</button><button class="btn btn-primary btn-sm" onclick="_lkSave()"' + (_lk.busy ? ' disabled' : '') + '>' + (_lk.busy ? 'Saving\u2026' : 'Save kit') + '</button></div></div>'
+    + '<div class="bk-sub" style="margin-top:10px;text-align:right;">Launching comes in the next update.</div></div>';
   _lkMod().innerHTML = h;
+}
+// Save the kit (making its starter plan if needed), then open that plan in the Smart Plan editor.
+async function _lkOpenPlan(){
+  var ok = await _lkSave(true);
+  if (ok && _lk.draft && _lk.draft.smartPlanId && _lk.draft.smartPlanId !== '__auto') _lkReviewPlan(_lk.draft.smartPlanId);
 }
 function _lkPickPage(url){ var p = (_lk.pages || []).find(function(x){ return x.url === url; }); _lk.draft.lpUrl = p ? p.url : ''; _lk.draft.lpName = p ? p.name : ''; }
 function _lkBack(){ _lk.view = 'list'; _lk.draft = null; _lk.err = ''; _lk.del = ''; _lkDraw(); }
@@ -48637,16 +48657,17 @@ async function _lkMakePlan(d){
   var plan = { name: 'Lead kit \u00b7 ' + (d.name || st.name), audience: d.type === 'first_buyer' ? 'buyer' : 'seller', autoSegment: '', aiSegment: seg,
                steps: _lkPlanSteps(d.type), triggerType: 'segment', trigger: null, dateSegment: '', aiDraft: true,
                tz: (userProfile && userProfile.timeZone) || (function(){ try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch(e){ return ''; } })(),
-               createdAt: Date.now(), updatedAt: Date.now(), createdBy: _spAgentId() };
+               createdAt: Date.now(), updatedAt: Date.now(), createdBy: _spAgentId(), lkKit: true };
   await fb.setDoc(_spDoc(id), plan);
   try { await loadSmartPlans(); } catch(e){}
   return id;
 }
-async function _lkSave(){
+async function _lkSave(stay){
   var d = _lk.draft;
-  if (!String(d.name || '').trim()) { _lk.err = 'Give the kit a name at the top.'; return _lkEditDraw(); }
-  if (!String(d.text || '').trim() || !String(d.headline || '').trim()) { _lk.err = 'Add what the ad says and a headline (step 1).'; return _lkEditDraw(); }
-  if (d.dest === 'page' && !d.lpUrl) { _lk.err = 'Pick which landing page the ad sends people to (step 2).'; return _lkEditDraw(); }
+  var bad = function(m, n){ _lk.err = m; if (n) _lk.open = n; _lkEditDraw(); return false; };
+  if (!String(d.name || '').trim()) return bad('Give the kit a name at the top.');
+  if (!String(d.text || '').trim() || !String(d.headline || '').trim()) return bad('Add what the ad says and a headline.', 1);
+  if (d.dest === 'page' && !d.lpUrl) return bad('Pick which landing page the ad sends people to.', 2);
   d.questions = (d.questions || []).filter(function(q){ return String(q.label || '').trim(); });
   _lk.busy = true; _lk.err = ''; _lkEditDraw();
   try {
@@ -48655,9 +48676,10 @@ async function _lkSave(){
     var j = await _socialApi('/api/v1/ads/kits', 'POST', { kit: d });
     _lk.st.kits = j.kits; _lk.busy = false;
     if (j.kit) { _lk.draft = JSON.parse(JSON.stringify(j.kit)); _lk.isNew = false; }
-    if (_lk.step === 4) _lkBack(); else _lkEditDraw();
+    if (stay) _lkEditDraw(); else _lkBack();
     if (typeof showToast === 'function') showToast('Kit saved.');
-  } catch(e){ _lk.busy = false; _lk.err = (e && e.message) || 'Could not save.'; _lkEditDraw(); }
+    return true;
+  } catch(e){ _lk.busy = false; _lk.err = (e && e.message) || 'Could not save.'; _lkEditDraw(); return false; }
 }
 async function _lkDelete(){
   var id = _lk.draft && _lk.draft.id; if (!id) return;
@@ -48669,7 +48691,7 @@ function _lkTile(){ var t = document.getElementById('lk-tile'); if (t) t.style.d
 window.openLeadKits = openLeadKits; window._lk = _lk; window._lkClose = _lkClose; window._lkConnect = _lkConnect; window._lkSelect = _lkSelect;
 window._lkDisconnect = _lkDisconnect; window._lkStart = _lkStart; window._lkEdit = _lkEdit; window._lkSet = _lkSet; window._lkPick = _lkPick; window._lkGo = _lkGo;
 window._lkQ = _lkQ; window._lkQAdd = _lkQAdd; window._lkQDel = _lkQDel; window._lkBack = _lkBack; window._lkPhoto = _lkPhoto; window._lkVideo = _lkVideo;
-window._lkSave = _lkSave; window._lkDelete = _lkDelete; window._lkEditDraw = _lkEditDraw; window._lkTile = _lkTile; window._lkPickPage = _lkPickPage; window._lkReviewPlan = _lkReviewPlan;
+window._lkSave = _lkSave; window._lkDelete = _lkDelete; window._lkEditDraw = _lkEditDraw; window._lkTile = _lkTile; window._lkPickPage = _lkPickPage; window._lkReviewPlan = _lkReviewPlan; window._lkTog = _lkTog; window._lkOpenPlan = _lkOpenPlan;
 
 function _calEsc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){ return { '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]; }); }
 async function calGoogle(){
@@ -52744,7 +52766,7 @@ function spEditPlan(id){
   // Built by the agent's AI: saved switched off, with the segment it suggested held aside.
   if(_currentPlan.aiDraft && _currentPlan.aiSegment && !_currentPlan.autoSegment) _currentPlan.autoSegment=_currentPlan.aiSegment;
   spOpenBuilder();
-  if(p.aiDraft){ try { spToast('Your AI built this plan \u2014 check it, then Save Plan to turn it on.'); } catch(e){} }
+  if(p.aiDraft){ try { spToast(p.lkKit ? 'NestTrack\u2019s starter plan for your lead kit \u2014 check it, then Save Plan to turn it on.' : 'Your AI built this plan \u2014 check it, then Save Plan to turn it on.'); } catch(e){} }
 }
 window.spEditPlan = spEditPlan;
 
