@@ -12756,6 +12756,12 @@ async function _bioLoad(){
     if (!wurl) { var sj = await _socialApi('/api/v1/site'); wurl = (sj && sj.site && sj.site.url) || ''; }
     if (wurl) { if (!/^https?:\/\//i.test(wurl)) wurl = 'https://' + wurl.replace(/^\/+/, ''); _bio.lps.push({ k: 'website', name: 'My website', url: wurl, icon: 'globe' }); }
   } catch(e){ console.log('bio website:', e.message); }
+  // Booking links (Settings › Calendar), so a "Book a call" button is one pick away.
+  try {
+    ((_bio.card.booking && _bio.card.booking.links) || []).forEach(function(l){
+      if (l && l.id && l.on !== false) _bio.lps.push({ k: 'bk_' + l.id, name: (l.name || 'Book a time'), url: location.origin + '/booking.html?id=' + encodeURIComponent(agentId) + '&l=' + encodeURIComponent(l.id), icon: 'calendar' });
+    });
+  } catch(e){ console.log('bio booking:', e.message); }
   try {
     var q = await fb.getDocs(fb.query(fb.collection(fb.db,'landing_pages'), fb.where('agentId','==',agentId)));
     q.forEach(function(d){
@@ -47950,6 +47956,206 @@ async function calRenderCard(fetch){
     + '</details>';
 }
 window.calRenderCard = calRenderCard;
+
+// ── Booking links (NestTrack's own Calendly), inside Settings › Calendar ──
+// Links are saved on card_config/{agentId}.booking; bookings come back from the worker.
+// BK_ALL=false: platform owner only while it's tested.
+var BK_ALL = false;
+function _bkOn(){ return BK_ALL || (typeof isPlatformOwner==='function' && isPlatformOwner()); }
+var _bk = { cfg: null, mine: [], draft: null, err: '', loading: false };
+var BK_DAYS_ = [['mon','Mon'],['tue','Tue'],['wed','Wed'],['thu','Thu'],['fri','Fri'],['sat','Sat'],['sun','Sun']];
+var BK_CSS = '.bk-row{display:flex;align-items:center;gap:10px;padding:11px 12px;border:1px solid var(--border);border-radius:9px;background:var(--surface);margin-top:8px;cursor:pointer}'
+  + '.bk-row .tx{flex:1;min-width:0}.bk-row .nm{font-size:13.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.bk-sub{font-size:11.5px;color:var(--text3);line-height:1.5}'
+  + '.bk-h{font-size:12.5px;font-weight:600;margin:16px 0 2px}'
+  + '.bk-mod{position:fixed;inset:0;z-index:10050;background:rgba(0,0,0,.4);display:flex;align-items:center;justify-content:center;padding:16px}'
+  + '.bk-modc{background:var(--surface);border-radius:16px;padding:18px 18px 16px;width:100%;max-width:460px;max-height:calc(100vh - 32px);overflow:auto;box-shadow:0 12px 40px rgba(0,0,0,.2)}'
+  + '.bk-lb{display:block;font-size:12px;font-weight:600;color:var(--text2);margin:12px 0 5px}.bk-in{width:100%;box-sizing:border-box}'
+  + '.bk-2{display:flex;gap:8px}.bk-2>div{flex:1;min-width:0}'
+  + '.bk-day{display:flex;align-items:center;gap:8px;padding:5px 0;font-size:13px}.bk-day input[type=time]{width:110px}'
+  + '.bk-seg{display:flex;gap:4px;background:var(--surface2);padding:3px;border-radius:9px}.bk-seg button{flex:1;border:0;background:none;border-radius:7px;padding:8px 4px;font:inherit;font-size:12.5px;font-weight:600;color:var(--text3);cursor:pointer}'
+  + '.bk-seg button[aria-pressed="true"]{background:var(--surface);color:var(--text);box-shadow:0 1px 3px rgba(0,0,0,.08)}'
+  + '.bk-err{font-size:12px;color:#A32D2D;margin-top:8px}.bk-foot{display:flex;justify-content:space-between;align-items:center;margin-top:16px}'
+  + '.bk-more summary{cursor:pointer;font-size:12.5px;font-weight:600;color:var(--green-dk,#2F6B57);margin-top:14px;list-style:none}.bk-more summary::-webkit-details-marker{display:none}'
+  + '.bk-ck{display:flex;align-items:flex-start;gap:8px;font-size:12.5px;margin-top:10px;cursor:pointer}.bk-ck input{margin-top:2px}';
+function _bkCss(){ if (document.getElementById('bk-css')) return; var st = document.createElement('style'); st.id = 'bk-css'; st.textContent = BK_CSS; document.head.appendChild(st); }
+function _bkAid(){ return (typeof _bcAgentId === 'function' && _bcAgentId()) || (userProfile && userProfile.agentId) || ''; }
+function _bkUrl(l){ return location.origin + '/booking.html?id=' + encodeURIComponent(_bkAid()) + (l ? '&l=' + encodeURIComponent(l.id) : ''); }
+function _bkE(s){ return (typeof partnerEsc === 'function') ? partnerEsc(s) : String(s == null ? '' : s).replace(/[&<>"']/g, function(c){ return { '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]; }); }
+function _bkFmt(m){ var h = Math.floor(m / 60), mm = m % 60, ap = h >= 12 ? 'pm' : 'am', h12 = h % 12 || 12; return h12 + (mm ? ':' + ('0' + mm).slice(-2) : '') + ap; }
+function _bkMin(s){ var m = String(s || '').match(/^(\d{1,2}):(\d{2})$/); return m ? (+m[1]) * 60 + (+m[2]) : null; }
+// "Mon–Fri 9am–5pm · Sat 10am–2pm" from a link's days.
+function _bkHoursText(l){
+  var on = BK_DAYS_.filter(function(d){ var x = (l.days || {})[d[0]]; return x && x.on !== false && _bkMin(x.s) != null && _bkMin(x.e) != null; });
+  if (!on.length) return 'No hours set';
+  var groups = [];
+  on.forEach(function(d){
+    var x = l.days[d[0]], span = _bkFmt(_bkMin(x.s)) + '\u2013' + _bkFmt(_bkMin(x.e)), idx = BK_DAYS_.findIndex(function(y){ return y[0] === d[0]; });
+    var g = groups[groups.length - 1];
+    if (g && g.span === span && g.last === idx - 1) { g.to = d[1]; g.last = idx; } else groups.push({ from: d[1], to: '', span: span, last: idx });
+  });
+  return groups.map(function(g){ return g.from + (g.to ? '\u2013' + g.to : '') + ' ' + g.span; }).join(' \u00B7 ');
+}
+async function _bkLoadCfg(){
+  if (_bk.cfg) return _bk.cfg;
+  var c = {};
+  try { var snap = await fb.getDoc(fb.doc(fb.db, 'card_config', _bkAid())); c = (snap.exists() && snap.data().booking) || {}; } catch(e){ console.log('booking load:', e.message); }
+  _bk.cfg = { links: Array.isArray(c.links) ? c.links : [], showingtime: c.showingtime === true, allDay: c.allDay === true };
+  return _bk.cfg;
+}
+async function _bkSaveCfg(){
+  await fb.setDoc(fb.doc(fb.db, 'card_config', _bkAid()), { booking: JSON.parse(JSON.stringify(_bk.cfg)), agentId: _bkAid(), updatedAt: Date.now() }, { merge: true });
+}
+async function _bkLoadMine(){
+  try { var r = await _socialApi('/api/v1/book/mine'); _bk.mine = r.bookings || []; } catch(e){ _bk.mine = []; console.log('booking list:', e.message); }
+}
+async function _bkRender(fresh){
+  var body = document.getElementById('intg-cal-body'); if (!body || !_bkOn()) return;
+  _bkCss();
+  var box = document.getElementById('bk-area');
+  if (!box) { box = document.createElement('div'); box.id = 'bk-area'; body.appendChild(box); }
+  if (fresh || !_bk.cfg) { box.innerHTML = '<div class="bk-sub" style="padding:12px 0 0;">Loading your booking links\u2026</div>'; _bk.cfg = null; await _bkLoadCfg(); await _bkLoadMine(); if (typeof _smartPlans !== 'undefined' && !_smartPlans.length && typeof loadSmartPlans === 'function') { try { await loadSmartPlans(); } catch(e){} } }
+  var E = _bkE, c = _bk.cfg, h = '<div style="border-top:1px solid var(--border);margin-top:16px;padding-top:2px;">';
+  var pend = _bk.mine.filter(function(b){ return b.status === 'pending'; });
+  if (pend.length) {
+    h += '<div class="bk-h">Waiting for your OK</div>';
+    pend.forEach(function(b){
+      h += '<div class="bk-row" style="cursor:default;"><div class="tx"><div class="nm">' + E(b.name) + ' \u00B7 ' + E(b.linkName) + '</div><div class="bk-sub">' + E(b.when) + (b.phone ? ' \u00B7 ' + E(b.phone) : '') + '</div></div>'
+        + '<button class="btn btn-sm" onclick="_bkDecide(\'' + E(b.id) + '\',\'no\',this)">Decline</button><button class="btn btn-sm btn-g" onclick="_bkDecide(\'' + E(b.id) + '\',\'yes\',this)">Approve</button></div>';
+    });
+  }
+  h += '<div class="bk-h">Booking links</div><div class="bk-sub">Links people use to book time with you. Each one has its own hours.</div>';
+  c.links.forEach(function(l){
+    h += '<div class="bk-row" onclick="_bkEdit(\'' + E(l.id) + '\')"><div class="tx"><div class="nm">' + E(l.name || 'Booking link') + (l.on === false ? ' <span class="bk-sub">(off)</span>' : '') + '</div>'
+      + '<div class="bk-sub">' + E(_bkHoursText(l)) + ' \u00B7 ' + (l.approve ? 'you approve' : 'books instantly') + '</div></div>'
+      + '<button class="btn btn-sm" onclick="event.stopPropagation();_bkCopy(\'' + E(l.id) + '\',this)">Copy link</button></div>';
+  });
+  h += '<button class="btn btn-sm" style="width:100%;margin-top:8px;" onclick="_bkEdit(null)">\uFF0B New booking link</button>';
+  var up = _bk.mine.filter(function(b){ return b.status === 'confirmed'; });
+  if (up.length) {
+    h += '<div class="bk-h">Coming up</div>';
+    up.slice(0, 5).forEach(function(b){ h += '<div class="bk-sub" style="padding:3px 0;">' + E(b.when) + ' \u2014 ' + E(b.name) + ' (' + E(b.linkName) + ')</div>'; });
+  }
+  var hasSt = !!(userProfile && String(userProfile.showingTimeUrl || '').trim());
+  h += '<div class="bk-h">What blocks your time</div><div class="bk-sub">Your connected calendar, your NestTrack appointments and your bookings always do. People only ever see open times, never what\u2019s on your calendar.</div>'
+    + (hasSt ? '<label class="bk-ck"><input type="checkbox"' + (c.showingtime ? ' checked' : '') + ' onchange="_bkFlag(\'showingtime\',this.checked)"/><span>ShowingTime showings block my time <span class="bk-sub">(leave off if most are lockbox showings on your listings)</span></span></label>' : '')
+    + '<label class="bk-ck"><input type="checkbox"' + (c.allDay ? ' checked' : '') + ' onchange="_bkFlag(\'allDay\',this.checked)"/><span>All-day events block the whole day</span></label>'
+    + '</div>';
+  box.innerHTML = h;
+}
+async function _bkFlag(k, v){ _bk.cfg[k] = !!v; try { await _bkSaveCfg(); _bcToast('Saved \u2713'); } catch(e){ _bcToast('That didn\u2019t save. Try again.'); } }
+function _bkCopy(id, btn){
+  var l = _bk.cfg.links.find(function(x){ return x.id === id; }); if (!l) return;
+  var u = _bkUrl(l);
+  var done = function(){ if (btn) { var t = btn.textContent; btn.textContent = 'Copied \u2713'; setTimeout(function(){ btn.textContent = t; }, 1600); } };
+  try { navigator.clipboard.writeText(u).then(done, function(){ prompt('Copy your booking link:', u); }); } catch(e){ prompt('Copy your booking link:', u); }
+}
+async function _bkDecide(id, d, btn){
+  if (btn) btn.disabled = true;
+  try { await _socialApi('/api/v1/book/mine', 'POST', { b: id, d: d }); _bcToast(d === 'yes' ? 'Approved \u2014 they got a confirmation' : 'Declined \u2014 they were asked to pick another time'); }
+  catch(e){ _bcToast(e.message || 'That didn\u2019t work. Try again.'); }
+  await _bkLoadMine(); _bkRender(false);
+}
+
+// The pop-up editor. Changes go into a draft; nothing is saved until Save.
+function _bkNewLink(){
+  var days = {}; BK_DAYS_.forEach(function(d, i){ days[d[0]] = { on: i < 5, s: '09:00', e: '17:00' }; });
+  return { id: 'k' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name: '', len: 30, where: 'phone', place: '', days: days, approve: false,
+           segment: '', smartPlanId: '', smartPlanName: '', q: [], buffer: 0, notice: 2, on: true };
+}
+function _bkEdit(id){
+  var cur = id ? _bk.cfg.links.find(function(x){ return x.id === id; }) : null;
+  _bk.draft = cur ? JSON.parse(JSON.stringify(cur)) : _bkNewLink();
+  _bk.isNew = !cur; _bk.err = ''; _bk.more = !!(cur && ((cur.q || []).length || cur.buffer || (cur.notice != null && cur.notice !== 2)));
+  _bkModal();
+}
+function _bkModal(){
+  var m = document.getElementById('bk-mod');
+  if (!m) { m = document.createElement('div'); m.id = 'bk-mod'; m.className = 'bk-mod'; m.addEventListener('click', function(e){ if (e.target === m) _bkClose(); }); document.body.appendChild(m); }
+  var E = _bkE, d = _bk.draft, h = '<div class="bk-modc" role="dialog" aria-modal="true"><div style="font-size:16px;font-weight:600;">' + (_bk.isNew ? 'New booking link' : 'Edit booking link') + '</div>';
+  h += '<label class="bk-lb">Name</label><input class="bk-in" placeholder="e.g. 15-min phone call" value="' + E(d.name) + '" oninput="_bk.draft.name=this.value"/>';
+  h += '<div class="bk-2"><div><label class="bk-lb">Length</label><select class="bk-in" onchange="_bk.draft.len=+this.value">'
+    + [15, 30, 45, 60, 90, 120].map(function(n){ return '<option value="' + n + '"' + (+d.len === n ? ' selected' : '') + '>' + (n < 60 ? n + ' minutes' : (n / 60) + (n === 60 ? ' hour' : ' hours')) + '</option>'; }).join('') + '</select></div>'
+    + '<div><label class="bk-lb">Where</label><select class="bk-in" onchange="_bk.draft.where=this.value;_bkModal()">'
+    + [['phone','Phone call'],['video','Video call'],['office','In person (my place)'],['theirs','At their place']].map(function(w){ return '<option value="' + w[0] + '"' + (d.where === w[0] ? ' selected' : '') + '>' + w[1] + '</option>'; }).join('') + '</select></div></div>';
+  if (d.where === 'video') h += '<label class="bk-lb">Your video link</label><input class="bk-in" inputmode="url" placeholder="Your Zoom or Google Meet link" value="' + E(d.place) + '" oninput="_bk.draft.place=this.value"/><div class="bk-sub" style="margin-top:4px;">Sent only to people who book.</div>';
+  if (d.where === 'office') h += '<label class="bk-lb">Address</label><input class="bk-in" placeholder="Where you\u2019ll meet" value="' + E(d.place) + '" oninput="_bk.draft.place=this.value"/>';
+  if (d.where === 'theirs') h += '<div class="bk-sub" style="margin-top:6px;">They\u2019ll be asked for their address when they book.</div>';
+  if (d.where === 'phone') h += '<div class="bk-sub" style="margin-top:6px;">They\u2019ll be asked for their phone number, and you call them.</div>';
+  h += '<label class="bk-lb">When people can book</label><div style="border:1px solid var(--border);border-radius:9px;padding:6px 10px;">';
+  BK_DAYS_.forEach(function(x){
+    var dd = d.days[x[0]] || { on: false, s: '09:00', e: '17:00' };
+    h += '<div class="bk-day"><input type="checkbox"' + (dd.on !== false ? ' checked' : '') + ' onchange="_bkDay(\'' + x[0] + '\',\'on\',this.checked)" aria-label="' + x[1] + '"/><span style="width:34px;">' + x[1] + '</span>'
+      + (dd.on !== false ? '<input type="time" value="' + E(dd.s) + '" onchange="_bkDay(\'' + x[0] + '\',\'s\',this.value)" aria-label="' + x[1] + ' start"/><span>\u2013</span><input type="time" value="' + E(dd.e) + '" onchange="_bkDay(\'' + x[0] + '\',\'e\',this.value)" aria-label="' + x[1] + ' end"/>'
+        : '<span class="bk-sub">Unavailable</span>') + '</div>';
+  });
+  h += '</div>';
+  h += '<label class="bk-lb">New bookings</label><div class="bk-seg"><button type="button" aria-pressed="' + !d.approve + '" onclick="_bk.draft.approve=false;_bkModal()">Book instantly</button><button type="button" aria-pressed="' + !!d.approve + '" onclick="_bk.draft.approve=true;_bkModal()">I approve each one</button></div>';
+  h += '<div class="bk-sub" style="margin-top:4px;">' + (d.approve ? 'You get an email with Approve and Decline. The time is held until you decide.' : 'They\u2019re booked right away and get a calendar invite.') + '</div>';
+  var segs = []; try { segs = (typeof _allSegments === 'function') ? _allSegments() : []; } catch(e){}
+  h += '<label class="bk-lb">When they book, add them to <span style="font-weight:400;">(optional)</span></label><div class="bk-2"><div>'
+    + '<input class="bk-in" list="bk-seg-list" placeholder="Segment: none" value="' + E(d.segment) + '" oninput="_bk.draft.segment=this.value"/><datalist id="bk-seg-list">' + segs.map(function(x){ return '<option value="' + E(x) + '"></option>'; }).join('') + '</datalist></div>'
+    + '<div><select class="bk-in" onchange="_bkPlan(this.value)"><option value="">Smart Plan: none</option>'
+    + ((typeof _smartPlans !== 'undefined' && _smartPlans) || []).map(function(p){ return '<option value="' + E(p.id) + '"' + (d.smartPlanId === p.id ? ' selected' : '') + '>' + E(p.name || 'Untitled') + '</option>'; }).join('') + '</select></div></div>';
+  var q = d.q || [];
+  h += '<details class="bk-more"' + (_bk.more ? ' open' : '') + ' ontoggle="_bk.more=this.open"><summary>More options</summary>'
+    + '<label class="bk-lb">Questions to ask <span style="font-weight:400;">(up to 3, optional)</span></label>'
+    + [0, 1, 2].map(function(i){ return '<input class="bk-in" style="margin-bottom:6px;" placeholder="e.g. What are you looking for?" value="' + E(q[i] || '') + '" oninput="_bkQ(' + i + ',this.value)"/>'; }).join('')
+    + '<div class="bk-2"><div><label class="bk-lb">Break between meetings</label><select class="bk-in" onchange="_bk.draft.buffer=+this.value">'
+    + [0, 10, 15, 30, 60].map(function(n){ return '<option value="' + n + '"' + (+(d.buffer || 0) === n ? ' selected' : '') + '>' + (n ? n + ' min' : 'None') + '</option>'; }).join('') + '</select></div>'
+    + '<div><label class="bk-lb">Minimum notice</label><select class="bk-in" onchange="_bk.draft.notice=+this.value">'
+    + [[0,'None'],[1,'1 hour'],[2,'2 hours'],[4,'4 hours'],[12,'12 hours'],[24,'1 day'],[48,'2 days']].map(function(n){ return '<option value="' + n[0] + '"' + (+(d.notice == null ? 2 : d.notice) === n[0] ? ' selected' : '') + '>' + n[1] + '</option>'; }).join('') + '</select></div></div>'
+    + '<label class="bk-ck"><input type="checkbox"' + (d.on !== false ? ' checked' : '') + ' onchange="_bk.draft.on=this.checked"/><span>This link is on <span class="bk-sub">(turn off to stop new bookings)</span></span></label>'
+    + '</details>';
+  h += '<div class="bk-err" aria-live="polite">' + E(_bk.err || '') + '</div>'
+    + '<div class="bk-foot">' + (_bk.isNew ? '<span></span>' : '<button class="btn btn-sm" style="color:#E24B4A;" onclick="_bkDelete()">Delete</button>')
+    + '<span style="display:flex;gap:8px;"><button class="btn btn-sm" onclick="_bkClose()">Cancel</button><button class="btn btn-sm btn-g" onclick="_bkCommit(this)">Save</button></span></div></div>';
+  m.innerHTML = h;
+}
+function _bkDay(k, f, v){ var d = _bk.draft.days[k] = _bk.draft.days[k] || { on: false, s: '09:00', e: '17:00' }; d[f] = v; if (f === 'on') _bkModal(); }
+function _bkQ(i, v){ var q = _bk.draft.q = (_bk.draft.q || []).slice(); q[i] = v; }
+function _bkPlan(id){ var p = ((typeof _smartPlans !== 'undefined' && _smartPlans) || []).find(function(x){ return x.id === id; }); _bk.draft.smartPlanId = id || ''; _bk.draft.smartPlanName = p ? (p.name || '') : ''; }
+function _bkClose(){ var m = document.getElementById('bk-mod'); if (m) m.remove(); _bk.draft = null; _bk.err = ''; }
+async function _bkCommit(btn){
+  var d = _bk.draft; if (!d) return;
+  var fail = function(msg){ _bk.err = msg; _bkModal(); };
+  d.name = String(d.name || '').trim();
+  if (!d.name) return fail('Give the link a name, like \u201C15-min phone call.\u201D');
+  var anyDay = false, bad = '';
+  BK_DAYS_.forEach(function(x){ var dd = d.days[x[0]]; if (dd && dd.on !== false) { anyDay = true; var s = _bkMin(dd.s), e = _bkMin(dd.e); if (s == null || e == null || e - s < (+d.len || 30)) bad = x[1]; } });
+  if (!anyDay) return fail('Pick at least one day people can book.');
+  if (bad) return fail(bad + '\u2019s hours are shorter than the meeting. Fix the times or turn ' + bad + ' off.');
+  if (d.where === 'video' && !/^https?:\/\/\S+$/i.test(String(d.place || '').trim())) return fail('Paste your video link (it starts with https://).');
+  if (d.where === 'office' && !String(d.place || '').trim()) return fail('Add the address where you\u2019ll meet.');
+  d.q = (d.q || []).map(function(x){ return String(x || '').trim(); }).filter(Boolean).slice(0, 3);
+  d.segment = String(d.segment || '').trim();
+  var links = _bk.cfg.links, i = links.findIndex(function(x){ return x.id === d.id; });
+  var before = JSON.stringify(_bk.cfg);
+  if (i > -1) links[i] = d; else links.push(d);
+  if (btn) btn.disabled = true;
+  try { await _bkSaveCfg(); }
+  catch(e){ _bk.cfg = JSON.parse(before); if (btn) btn.disabled = false; return fail('That didn\u2019t save. Check your connection and try again.'); }
+  var isNew = _bk.isNew, saved = d;
+  _bkClose(); _bkRender(false);
+  _bcToast(isNew ? 'Booking link made \u2713' : 'Saved \u2713');
+  if (isNew) setTimeout(function(){ var rows = document.querySelectorAll('#bk-area .bk-row'); var r = rows[rows.length - 1]; if (r) r.scrollIntoView({ block: 'nearest' }); }, 50);
+}
+async function _bkDelete(){
+  var d = _bk.draft; if (!d) return;
+  var btns = document.querySelectorAll('#bk-mod .bk-foot button');
+  if (!_bk.delAsk) { _bk.delAsk = true; _bk.err = 'Tap Delete again to delete this link. People who already booked keep their time.'; _bkModal(); return; }
+  _bk.delAsk = false;
+  var before = JSON.stringify(_bk.cfg);
+  _bk.cfg.links = _bk.cfg.links.filter(function(x){ return x.id !== d.id; });
+  try { await _bkSaveCfg(); _bkClose(); _bkRender(false); _bcToast('Deleted'); }
+  catch(e){ _bk.cfg = JSON.parse(before); _bk.err = 'That didn\u2019t delete. Try again.'; _bkModal(); }
+}
+// Settings › Calendar shows the booking links under the calendar connection.
+var _bkCalBase = calRenderCard;
+calRenderCard = async function(fetch){ await _bkCalBase(fetch); if (_bkOn()) await _bkRender(!!fetch); };
+window.calRenderCard = calRenderCard;
+window._bk = _bk; window._bkEdit = _bkEdit; window._bkModal = _bkModal; window._bkDay = _bkDay; window._bkQ = _bkQ; window._bkPlan = _bkPlan;
+window._bkClose = _bkClose; window._bkCommit = _bkCommit; window._bkDelete = _bkDelete; window._bkCopy = _bkCopy; window._bkDecide = _bkDecide; window._bkFlag = _bkFlag;
+
 function _calEsc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){ return { '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]; }); }
 async function calGoogle(){
   var w = null; try { w = window.open('about:blank','_blank'); } catch(e){}
