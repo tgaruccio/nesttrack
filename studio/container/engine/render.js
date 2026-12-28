@@ -494,7 +494,15 @@ function main() {
       else inputs.push('-ss', ((o.broll.inMs + (from - o.outMs)) / 1000).toFixed(4), '-t', len.toFixed(4), '-i', path.resolve(root, b.m.path));
       // Stills get a slow push-in (Ken Burns), continuous across pieces.
       const kb = isImg ? `,scale=iw*1.08:ih*1.08,zoompan=z='1+0.06*(${((from - o.outMs) / 1000).toFixed(3)}+on/${fps})/${(o.durMs / 1000).toFixed(3)}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s=${F.width}x${F.height}:fps=${fps}` : '';
-      g += `[${idx}:v]${fillFor(b.so)}${kb},setsar=1,setpts=PTS-STARTPTS+${off.toFixed(4)}/TB[br${j}];`;
+      // broll.fit "whole": the whole photo shows (nothing cut off at the sides) over a blurred, dimmed
+      // copy of itself that fills the frame. Default: the photo fills the frame and its edges are cropped.
+      const whole = isImg && o.broll && o.broll.fit === 'whole';
+      const fw = Math.round(F.width * 0.94 / 2) * 2, fh = Math.round(F.height * 0.94 / 2) * 2;
+      const pre = whole
+        ? `split[bA${j}][bB${j}];[bA${j}]scale=${F.width}:${F.height}:force_original_aspect_ratio=increase,crop=${F.width}:${F.height},gblur=sigma=32,eq=brightness=-0.10[bbg${j}];`
+          + `[bB${j}]scale=${fw}:${fh}:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1[bfg${j}];[bbg${j}][bfg${j}]overlay=(W-w)/2:(H-h)/2`
+        : fillFor(b.so);
+      g += `[${idx}:v]${pre}${kb},setsar=1,setpts=PTS-STARTPTS+${off.toFixed(4)}/TB[br${j}];`;
       g += `[${cur}][br${j}]overlay=enable='between(t,${off.toFixed(4)},${(off + len).toFixed(4)})':eof_action=pass[ov${j}];`;
       cur = `ov${j}`;
     });

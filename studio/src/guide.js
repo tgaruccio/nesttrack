@@ -55,7 +55,7 @@ OVERLAYS (anchor each with "src" + "atWord" (a spoken word; if cut, the next kep
 - listing: props { price, beds, baths, sqft, address } — a listing card. Only figures given to you.
 - stamp: props { text: "Just Sold" | "Under Contract" | "Just Listed", y, color }.
 - drive: props { from, to, minutes, y } — a drive-time card.
-- broll: { "kind": "broll", "src": "<clip_id>", "atWord": 26, "toWord": 32, "broll": { "src": "<photo_id or clip_id>", "inMs": 0 } } — covers the picture while the voice keeps playing; photos get a slow push-in. Put each photo exactly where the speaker talks about what it shows (photo names usually say what they are). 2–5 s each.
+- broll: { "kind": "broll", "src": "<clip_id>", "atWord": 26, "toWord": 32, "broll": { "src": "<photo_id or clip_id>", "inMs": 0 } } — covers the picture while the voice keeps playing; photos get a slow push-in. A photo fills the frame and its sides are cropped; for a screenshot, article or anything wide where the edges matter, add "fit": "whole" inside broll (e.g. { "src": "<photo_id>", "inMs": 0, "fit": "whole" }) so the whole photo shows over a blurred copy of itself. Put each photo exactly where the speaker talks about what it shows (photo names usually say what they are). 2–5 s each.
 - endscreen: props { title } — YouTube end screen (16:9 only), last 10–20 s.
 - lowerThird: only if the agent asks for their name on screen. Never by default.
 Every graphic has a matching sound effect automatically (props.sfx: false turns it off). Durations: "durMs" (keyword ~1300, stat ~3000, stamp ~1500).
