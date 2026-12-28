@@ -265,7 +265,13 @@ function main() {
 
   const F = edit.format, fps = F.fps;
   const run = (args) => {
-    const r = spawnSync('ffmpeg', ['-hide_banner', '-nostats', '-y', ...args], { stdio: ['ignore', 'ignore', 'pipe'], maxBuffer: 1 << 26 });
+    // Every input gets -reinit_filter 0: when a source's frames change size or format part-way
+    // (phone video, screenshots used as B-roll), FFmpeg would otherwise try to rebuild the whole
+    // filter graph mid-render and stop with "Error reinitializing filters!". With it, the graph
+    // stays as built and the changed frames are scaled to fit.
+    const withIn = [];
+    for (let i = 0; i < args.length; i++) { if (args[i] === '-i') withIn.push('-reinit_filter', '0'); withIn.push(args[i]); }
+    const r = spawnSync('ffmpeg', ['-hide_banner', '-nostats', '-y', ...withIn], { stdio: ['ignore', 'ignore', 'pipe'], maxBuffer: 1 << 26 });
     const err = r.stderr ? r.stderr.toString() : '';
     if (r.status !== 0) throw new Error('ffmpeg failed (' + (r.status ?? r.signal) + '): ' + err.slice(-1500));
     return err;
@@ -447,8 +453,11 @@ function main() {
       const style = tIn.style || XF[tIn.type][0], tl = Math.min(d * 0.8, (tIn.ms || XF[tIn.type][1]) / 1000);
       const a = picAt(k - 1, true), A = srcOf(a.src);
       const i0 = nIn(); inputs.push('-ss', (a.ms / 1000).toFixed(4), '-t', (tl + 0.2).toFixed(4), '-i', path.resolve(root, A.m.path));
-      g += `[${i0}:v]${chainFor(A.so, k - 1, 'end')},tpad=stop_mode=clone:stop_duration=${tl.toFixed(4)},trim=end=${tl.toFixed(4)},setpts=PTS-STARTPTS,settb=AVTB[ta];`
-        + `[${cur}]settb=AVTB[tb];[ta][tb]xfade=transition=${style}:duration=${tl.toFixed(4)}:offset=0[tx];`;
+      // xfade needs both sides identical (size, frame rate, pixel format, time base). Phone video is
+      // often variable frame rate, so both sides are pinned to the output's fps and size first.
+      const norm = `fps=${fps},scale=${F.width}:${F.height},setsar=1,format=yuv420p`;
+      g += `[${i0}:v]${chainFor(A.so, k - 1, 'end')},${norm},tpad=stop_mode=clone:stop_duration=${tl.toFixed(4)},trim=end=${tl.toFixed(4)},setpts=PTS-STARTPTS,settb=AVTB[ta];`
+        + `[${cur}]${norm},settb=AVTB[tb];[ta][tb]xfade=transition=${style}:duration=${tl.toFixed(4)}:offset=0[tx];`;
       cur = 'tx';
     } else if (tIn && tIn.type === 'jcut') {          // J-cut: this segment's audio starts under the previous picture for ms
       const tl = Math.min(d * 0.8, (tIn.ms || 500) / 1000), a = picAt(k - 1, true), A = srcOf(a.src);
@@ -457,7 +466,7 @@ function main() {
       cur = 'tjo';
     } else if (tIn && tIn.type === 'punch') {         // zoom punch: snaps from 1.22x back to 1.0 over ms
       const n = Math.max(2, Math.round(((tIn.ms || 260) / 1000) * fps)), z = tIn.zoom || 1.22;
-      g += `[${cur}]scale=${F.width * 2}:${F.height * 2},zoompan=z='if(lte(on,${n}),${z}-(${z}-1)*on/${n},1)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s=${F.width}x${F.height}:fps=${fps},setsar=1[tp];`;
+      g += `[${cur}]fps=${fps},scale=${F.width * 2}:${F.height * 2},zoompan=z='if(lte(on,${n}),${z}-(${z}-1)*on/${n},1)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s=${F.width}x${F.height}:fps=${fps},setsar=1[tp];`;
       cur = 'tp';
     }
     // L-cut: the NEXT segment's picture appears under the end of this piece's audio (next.transIn.type === 'lcut').
