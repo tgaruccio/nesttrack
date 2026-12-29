@@ -24562,10 +24562,10 @@ async function _aitTest(uid){
   };
   go.onclick = send; inp.onkeydown = function(e){ if (e.key === 'Enter') send(); };
   // How the conversation starts: a new lead, or the text that follows an AI call nobody answered.
-  var start = async function(reason){
+  var start = async function(reason, unknown){
     log.innerHTML = '<div style="font-size:12px;color:var(--text3);">Starting\u2026</div>';
     try {
-      var j0 = await _socialApi('/api/v1/ai-texts/test', 'POST', { clientId: uid, reason: reason });
+      var j0 = await _socialApi('/api/v1/ai-texts/test', 'POST', { clientId: uid, reason: reason, unknown: !!unknown });
       chatId = j0.chatId; log.innerHTML = '';
       show(j0.messages);
       if (!(j0.messages||[]).length) add('tool', 'The AI is waiting for the lead. Type a first reply (for example "hi").');
@@ -24574,9 +24574,13 @@ async function _aitTest(uid){
   };
   log.innerHTML = '<div style="font-size:12.5px;color:var(--text2);margin-bottom:4px;">Start the test as:</div>'
     + '<button class="btn btn-sm" id="ait-new" style="align-self:flex-start;">A new lead</button>'
-    + '<button class="btn btn-sm" id="ait-miss" style="align-self:flex-start;">After a missed AI call</button>';
+    + '<button class="btn btn-sm" id="ait-miss" style="align-self:flex-start;">After a missed AI call</button>'
+    + '<button class="btn btn-sm" id="ait-in" style="align-self:flex-start;">They text your AI number (a lead you know)</button>'
+    + '<button class="btn btn-sm" id="ait-unk" style="align-self:flex-start;">They text your AI number (someone new)</button>';
   ov.querySelector('#ait-new').onclick = function(){ start('web_lead'); };
   ov.querySelector('#ait-miss').onclick = function(){ start('missed_call'); };
+  ov.querySelector('#ait-in').onclick = function(){ start('inbound'); };
+  ov.querySelector('#ait-unk').onclick = function(){ start('inbound', true); };
 }
 window._aitTest = _aitTest;
 async function _aicStart(uid){
@@ -27079,8 +27083,17 @@ function _aicPlanPaint(j){
     // Texting needs the number approved by the phone carriers first (2\u20133 weeks), so say where it stands.
     + (j.textOn ? '<div style="margin-bottom:8px;">AI texting: <b style="color:var(--green-dk);">On</b>. Missed calls get a follow-up text, and replies are answered by your AI assistant.</div>'
       : '<div style="margin:0 0 8px;padding:8px 10px;background:#FFF7E6;border:1px solid #F3D9A4;border-radius:8px;">AI texting turns on once your number is approved for texting by the phone carriers. That takes about 2\u20133 weeks. AI calls work now.</div>')
+    // Your choice: hear about every text that comes in, or only when it matters (booked, call me, a question, stop).
+    + '<label style="display:flex;align-items:flex-start;gap:8px;margin:0 0 8px;cursor:pointer;"><input type="checkbox" id="aic-pushall" '+((userProfile && userProfile.aiTextPushAll) ? 'checked ' : '')+'onchange="_aicPushAll(this)" style="width:16px;height:16px;margin-top:2px;"/>'
+    + '<span>Tell me every time a lead texts my AI number. <span style="color:var(--text3);">Off: you hear only when it matters (a showing or booking, &ldquo;call me&rdquo;, a question, or stop).</span></span></label>'
     + (j.tester ? '<div style="font-size:11.5px;color:var(--text3);">Owner number. Not billed.</div>' : '<div style="font-size:11.5px;color:var(--text3);">'+(j.periodEnd ? 'Resets ' + new Date(j.periodEnd).toLocaleDateString('en-US',{month:'short',day:'numeric'}) + '. ' : '')+'Start calls from a client\u2019s card or add an AI call step to a Smart Plan. To cancel, use Manage billing.</div>');
 }
+async function _aicPushAll(el){
+  var on = !!el.checked;
+  try { await fb.updateDoc(fb.doc(fb.db, 'users', currentUser.uid), { aiTextPushAll: on }); if (userProfile) userProfile.aiTextPushAll = on; if (typeof showToast === 'function') showToast(on ? 'You\u2019ll get a push for every text.' : 'You\u2019ll hear only when it matters.'); }
+  catch(e){ el.checked = !on; alert('Could not save that: ' + (e && e.message)); }
+}
+window._aicPushAll = _aicPushAll;
 async function _aicPlanBuy(b){
   var t = b.textContent; b.disabled = true; b.textContent = 'Opening checkout\u2026';
   try { var j = await _socialApi('/api/v1/ai-calls/checkout', 'POST', {}); if (j.url) { location.href = j.url; return; } throw new Error('Checkout could not start.'); }
