@@ -7792,12 +7792,21 @@ function dtHintText(){
   var t=dtState.tool, who=dtState.who||'me';
   if (!t) return 'Pick a tool, then click the form. It snaps to the blank line and suggests a label. Click a box to change it.';
   var nm={ check:'checkbox', date:'date', custom:'text box', number:'number box', sig:'signature', init:'initials', datesigned:'date signed', prefill:dtPrefillLabel(dtState.toolBind) }[t];
+  if (_dtOneShot(t)) return dtState.lock ? '<b>Placing: '+escapeHtml(nm)+' for '+escapeHtml(who)+'.</b> Every click adds one. <button type="button" class="btn btn-sm" onclick="dtSetTool(\''+t+'\')">Done</button>'
+    : '<b>On: '+escapeHtml(nm)+'.</b> Click the spot on the form. It places one, then turns off. Double-click the tool to keep it on.';
   return '<b>On: '+escapeHtml(nm)+'.</b> Click each spot on the form. Click the tool again or press Esc to stop.'+(t==='prefill'||t==='sig'||t==='init'||t==='datesigned'?'':(who==='me'?' You fill it in Quick fill.':' '+escapeHtml(who)+' fills it in while signing.'));
 }
 function dtSetWho(v){ dtState.who=v; if (v!=='me') window._dtLastRole=v; dtRenderPalette(); }
+// Signature, initials and date signed place one box and turn off; a double-click keeps them on
+// (dtState.lock). The palette redraws on every click, so the second click is timed instead.
+function _dtOneShot(t){ return t==='sig' || t==='init' || t==='datesigned'; }
 function dtSetTool(t, bind){
-  if (dtState.tool===t && (t!=='prefill' || dtState.toolBind===bind)) { dtState.tool=null; dtState.toolBind=null; }
-  else { dtState.tool=t; dtState.toolBind=bind||null;
+  var nowT=Date.now();
+  if (dtState.tool===t && (t!=='prefill' || dtState.toolBind===bind)) {
+    if (_dtOneShot(t) && !dtState.lock && nowT-(dtState.toolAt||0)<450) dtState.lock=true;
+    else { dtState.tool=null; dtState.toolBind=null; dtState.lock=false; }
+  }
+  else { dtState.tool=t; dtState.toolBind=bind||null; dtState.lock=false; dtState.toolAt=nowT;
     // Signatures always belong to a person.
     if ((t==='sig'||t==='init'||t==='datesigned') && (dtState.who||'me')==='me') dtState.who=window._dtLastRole||'Buyer 1'; }
   var sc=document.getElementById('dt-palette'), st=sc?sc.scrollTop:0;
@@ -7940,6 +7949,11 @@ function dtFindCand(scan, fx, fy, wantBox){
 }
 async function dtPlace(type, bind, fx, fy){
   var b=dtAddBox(type, bind, fx, fy, true); if (!b) return;
+  // One signature, initials or date signed, then the tool turns off (unless it was double-clicked on).
+  if (_dtOneShot(type) && dtState.tool===type && !dtState.lock) {
+    dtState.tool=null; dtState.toolBind=null; dtRenderPalette();
+    var w=document.getElementById('dt-pages'); if (w) w.style.cursor='';
+  }
   var scan=await dtScanPage(b.page);
   var c=dtFindCand(scan, fx, fy, type==='check');
   if (c) {
@@ -42149,7 +42163,7 @@ function _sgeChrome(){
     + '<div style="background:var(--surface2);border-bottom:1px solid var(--border);">'
     + '<div class="sge-row" id="sge-chips" style="padding-top:8px;"></div>'
     + '<div class="sge-row">'
-    + tools.map(function(t){ return t==='|' ? '<span class="sge-sep"></span>' : '<button class="btn btn-sm sge-tool" data-tool="'+t[0]+'" onclick="sgeTool(\''+t[0]+'\')">'+t[1]+'</button>'; }).join('')
+    + tools.map(function(t){ return t==='|' ? '<span class="sge-sep"></span>' : '<button class="btn btn-sm sge-tool" data-tool="'+t[0]+'" onclick="sgeTool(\''+t[0]+'\')"'+(_sgeOneShot(t[0])?' ondblclick="sgeToolLock(\''+t[0]+'\')" title="Places one box. Double-click to keep it on."':'')+'>'+t[1]+'</button>'; }).join('')
     + (SGE.dealId ? '<button class="btn btn-sm sge-tool" data-tool="bind" onclick="sgeAutofillOpen()" style="background:#FBF1E4;color:#8A5A2B;">Autofill</button><span class="sge-sep"></span>' : '')
     + '<button class="btn btn-sm sge-tool" onclick="sgeZoom(-1)" title="Zoom out">\u2212</button><span id="sge-zl" style="font-size:11px;color:var(--text3);min-width:34px;text-align:center;flex-shrink:0;">100%</span><button class="btn btn-sm sge-tool" onclick="sgeZoom(1)" title="Zoom in">+</button></div>'
     + '<div id="sge-hint" style="font-size:11.5px;color:var(--text3);padding:0 14px 7px;"></div></div>'
@@ -42390,7 +42404,8 @@ function _sgeOwnerName(o){
 }
 function _sgeToolbar(){
   document.querySelectorAll('.sge-tool[data-tool]').forEach(function(b){ var on=b.dataset.tool===SGE.tool;
-    b.style.background=on?'var(--text)':(b.dataset.tool==='bind'?'#FBF1E4':''); b.style.color=on?'#fff':(b.dataset.tool==='bind'?'#8A5A2B':''); });
+    b.style.background=on?'var(--text)':(b.dataset.tool==='bind'?'#FBF1E4':''); b.style.color=on?'#fff':(b.dataset.tool==='bind'?'#8A5A2B':'');
+    b.style.boxShadow=(on && SGE.lock)?'0 0 0 2px #2563EB':''; });
   var ch=document.getElementById('sge-chips');
   if (ch) {
     ch.innerHTML=_sgeChipsHtml();
@@ -42420,12 +42435,21 @@ function _sgeToolbar(){
     bind:'Tap where '+(SGE.bindLabel||'it')+' goes. Tap \u26a1 Autofill again to pick something else.' };
   h.textContent = (sel && sel.locked) ? 'Locked: this was on the page when someone signed, so it can\u2019t be changed.'
     : (sel && sel.auto) ? 'Initials for a change made after signing. It stays until they initial it.'
-    : SGE.tool ? (tips[SGE.tool]||'')+' Stays on: tap the button again or press Esc to stop.'+keys+(signedAny ? '  Someone has signed: anything you add now gets initial boxes for them.' : '')
+    : SGE.tool ? (tips[SGE.tool]||'')+(_sgeOneShot(SGE.tool) && !SGE.lock ? ' Places one box, then turns off. Double-click the button to keep it on.' : ' Stays on: tap the button again or press Esc to stop.')+keys+(signedAny ? '  Someone has signed: anything you add now gets initial boxes for them.' : '')
     : 'Pick who it\u2019s for, then a tool, then tap the page. Tap any box to move, resize or change it.'+(window.innerWidth<820?' Pinch to zoom.':'')+keys;
+  // A signing tool kept on: say so plainly, with a way to stop.
+  if (SGE.tool && SGE.lock && _sgeOneShot(SGE.tool)) {
+    var nm={ sig:'Signatures', init:'Initials', date:'Dates signed' }[SGE.tool];
+    h.innerHTML='<b>Placing: '+nm+' for '+partnerEsc(them?'you':who)+'</b> \u00b7 every tap adds one. <button class="btn btn-sm" style="margin-left:6px;" onclick="sgeTool(\'select\')">Done</button>';
+  }
 }
 function _sgeSel(){ return SGE && SGE.sel ? SGE.items.find(function(i){ return i.id===SGE.sel; }) : null; }
-// Tapping the tool that is on turns it off.
-function sgeTool(t){ SGE.tool = (t==='select' || SGE.tool===t) ? null : t; if (t==='radio' && SGE.tool) SGE.group=''; SGE.sel=null; _sgeToolbar(); _sgeDrawAll(); }
+// Tapping the tool that is on turns it off. Signature, initials and date signed place one box and
+// turn off (so a stray tap can't drop more); double-click one of them to keep it on (SGE.lock).
+function _sgeOneShot(t){ return t==='sig' || t==='init' || t==='date'; }
+function sgeTool(t){ SGE.tool = (t==='select' || SGE.tool===t) ? null : t; SGE.lock=false; if (t==='radio' && SGE.tool) SGE.group=''; SGE.sel=null; _sgeToolbar(); _sgeDrawAll(); }
+function sgeToolLock(t){ SGE.tool=t; SGE.lock=true; SGE.sel=null; _sgeToolbar(); _sgeDrawAll(); }
+window.sgeToolLock = sgeToolLock;
 function sgeRole(r){ sgeOwner(r); }
 function sgeDelete(){ var s=_sgeSel(); if (!s || s.locked || s.auto || s.signedAt) return; SGE.items=SGE.items.filter(function(i){ return i.id!==s.id; }); SGE.sel=null; SGE.dirty=true; _sgeToolbar(); _sgeDrawAll(); }
 window.sgeTool=sgeTool; window.sgeRole=sgeRole; window.sgeDelete=sgeDelete;
@@ -42831,7 +42855,11 @@ function _sgeWire(){
     var p=SGE.pend; SGE.pend=null;
     if (p) {
       var it=_sgeNewItem(SGE.tool, p.n, p.fx, p.fy);
-      if (it) { SGE.items.push(it); SGE.sel=it.id; SGE._picked=null; SGE.dirty=true; if ((it.kind==='text'||it.kind==='number') && !it.role && !it.bind) SGE._focus=true; _sgeDraw(p.n); _sgeToolbar(); }
+      if (it) {
+        SGE.items.push(it); SGE.sel=it.id; SGE._picked=null; SGE.dirty=true; if ((it.kind==='text'||it.kind==='number') && !it.role && !it.bind) SGE._focus=true;
+        if (_sgeOneShot(SGE.tool) && !SGE.lock) SGE.tool=null;   // one box, then the tool turns off
+        _sgeDraw(p.n); _sgeToolbar();
+      }
       return;
     }
     var dg=SGE.drag; if (!dg) return;
