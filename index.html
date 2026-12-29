@@ -7966,6 +7966,13 @@ async function dtPlace(type, bind, fx, fy){
   }
   // It landed on a box that's already there: take it back and pick that box instead.
   var hit=_dtHits(b);
+  // In a tight spot it first tries to come up smaller to fit (checkboxes keep their size).
+  if (hit.length && b.type!=='check') {
+    var mn={ sig:[0.07,0.018], init:[0.03,0.015] }[b.type] || [0.03,0.012];
+    var fit={ x:b.x, y:b.y, w:b.w, h:b.h };
+    var near=(dtState.boxes||[]).filter(function(o){ return o.id!==b.id && (o.page||1)===(b.page||1); });
+    if (_boxFit(fit, near, mn[0], mn[1])) { b.x=fit.x; b.y=fit.y; b.w=fit.w; b.h=fit.h; hit=[]; }
+  }
   if (hit.length) {
     dtState.boxes=dtState.boxes.filter(function(x){ return x.id!==b.id; });
     dtState.selId=hit[0];
@@ -42801,6 +42808,23 @@ function _sgeHits(it){
 }
 // A change is OK if it overlaps nothing new (boxes that already overlapped in older documents can still move).
 function _sgeHitsOk(it, before){ return _sgeHits(it).every(function(id){ return before.indexOf(id)!==-1; }); }
+// A new box that would run into its neighbors comes up smaller to fit the open space (both editors use this).
+// b: {x,y,w,h} in page fractions; others: boxes on the same page; minW/minH: smallest it may get.
+// Returns true when it fits (b is changed in place), false when there's no room for it.
+function _boxFit(b, others, minW, minH){
+  var e=0.0005;
+  var hit=function(o){ return b.x < o.x+o.w-e && o.x < b.x+b.w-e && b.y < o.y+o.h-e && o.y < b.y+b.h-e; };
+  for (var pass=0; pass<6; pass++){
+    var hits=others.filter(hit); if (!hits.length) break;
+    hits.forEach(function(o){
+      if (o.x > b.x+e) b.w=Math.min(b.w, o.x-b.x);                 // a box to the right: stop short of it
+      else if (o.y > b.y+e) b.h=Math.min(b.h, o.y-b.y);            // one below: come up shorter
+      else if (o.y+o.h < b.y+b.h-e) { var bot=b.y+b.h; b.y=o.y+o.h; b.h=bot-b.y; }   // one above: start under it
+    });
+    if (b.w < minW-e || b.h < minH-e) return false;
+  }
+  return !others.some(hit) && b.w >= minW-e && b.h >= minH-e;
+}
 function _sgeNewItem(tool, n, fx, fy){
   var dm=SGE.dims[n], id='e'+Date.now().toString(36)+Math.floor(Math.random()*1e4);
   var hpt=function(pt){ return pt/dm.h; }, wpt=function(pt){ return pt/dm.w; }, it=null;
@@ -42897,6 +42921,17 @@ function _sgeWire(){
       var it=_sgeNewItem(SGE.tool, p.n, p.fx, p.fy);
       // It would land on a box that's already there: pick that box instead of stacking a new one.
       var hit=it ? _sgeHits(it) : [];
+      // In a tight spot it first tries to come up smaller to fit (checkboxes keep their size).
+      if (hit.length && it.kind!=='check' && it.kind!=='radio') {
+        var dmF=SGE.dims[p.n], mn={ sig:[40,12], init:[18,10] }[it.kind] || [20,8];
+        var fit={ x:it.x, y:it.y, w:it.w, h:it.h };
+        var near=SGE.items.filter(function(o){ return o.page===it.page && o.kind!=='strike'; });
+        if (_boxFit(fit, near, mn[0]/dmF.w, mn[1]/dmF.h)) {
+          it.x=fit.x; it.y=fit.y; it.w=fit.w; it.h=fit.h;
+          if (it.fs) it.fs=Math.max(6, Math.min(it.fs, Math.floor(it.h*dmF.h*0.8)));   // text shrinks with a shorter box
+          hit=[];
+        }
+      }
       if (hit.length) {
         SGE.sel=hit[0]; SGE._picked=hit[0]; _sgeDraw(p.n); _sgeToolbar();
         if (typeof showToast==='function') showToast('There\u2019s already a box there. Tap an open spot.');
