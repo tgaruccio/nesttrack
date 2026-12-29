@@ -24361,16 +24361,54 @@ async function _aicLoad(uid, msg){
       + (c.transcript ? '<details style="margin-top:4px;"><summary style="font-size:12px;color:var(--green-dk);cursor:pointer;">Transcript</summary><div style="white-space:pre-wrap;font-size:12px;color:var(--text2);line-height:1.55;margin-top:6px;max-height:260px;overflow:auto;">'+_aicEsc(c.transcript)+'</div></details>' : '')
       + '</div>';
   }).join('');
-  host.innerHTML = '<div style="display:flex;align-items:center;gap:10px;margin-bottom:8px;">'
-    + '<div style="width:30px;height:30px;border-radius:8px;background:var(--surface);border:1px solid var(--border);display:flex;align-items:center;justify-content:center;font-size:15px;flex-shrink:0;">&#128222;</div>'
-    + '<div style="font-size:13px;font-weight:700;color:var(--text2);flex:1;">AI calls</div>'
-    + '<button class="btn btn-sm btn-g" id="aic-btn-'+uid+'" onclick="_aicStart(\''+uid+'\')" '+(busy?'disabled':'')+'>'+(busy?'Calling…':'Call with AI')+'</button></div>'
+  _aicOk = true;
+  var btns = '';
+  if (j.dnc) btns = '<span style="font-size:11.5px;color:var(--red-dk);font-weight:600;">Asked not to be called</span>';
+  else if (!j.consent) btns = '<button class="btn btn-sm" onclick="_aicConsent(\''+uid+'\')" title="Use only if they told you it is OK to call and text them">They OK\u2019d calls</button>';
+  else if (j.stopped) btns = '<button class="btn btn-sm" onclick="_aicTakeover(\''+uid+'\',false)">Let AI call again</button>';
+  else btns = '<button class="btn btn-sm" onclick="_aicTakeover(\''+uid+'\',true)" title="Stops all AI calls to this person">Take over</button>'
+    + '<button class="btn btn-sm btn-g" id="aic-btn-'+uid+'" onclick="_aicStart(\''+uid+'\')" '+(busy?'disabled':'')+'>'+(busy?'Calling…':'Call with AI')+'</button>';
+  var state = j.dnc ? '' : (!j.consent ? 'No OK for calls and texts on file, so the AI won\u2019t call.'
+    : (j.stopped ? 'AI calls are stopped for this person. You\u2019re handling them.' : ''));
+  if (j.planPaused === 'consent') state = 'Their Smart Plan is paused until you confirm they OK\u2019d calls and texts.';
+  host.innerHTML = '<div style="display:flex;align-items:center;gap:6px;margin-bottom:6px;flex-wrap:wrap;">'
+    + '<div style="font-size:12.5px;font-weight:700;color:var(--text2);flex:1;">&#128222; AI calls</div>' + btns + '</div>'
+    + (state ? '<div style="font-size:11.5px;color:var(--text3);margin-bottom:6px;">'+_aicEsc(state)+'</div>' : '')
     + '<div id="aic-msg-'+uid+'" style="font-size:12px;color:var(--text2);'+(msg?'':'display:none;')+'margin-bottom:6px;">'+_aicEsc(msg||'')+'</div>'
-    + (rows || '<div style="font-size:12px;color:var(--text3);">No AI calls yet. The AI only calls leads who OK\u2019d calls and texts.</div>');
+    + (rows || '<div style="font-size:12px;color:var(--text3);">No AI calls yet.</div>');
   host.style.display = 'block';
   // Keep checking while a call is in progress (the result lands a few seconds after it ends).
   clearTimeout(_aicPoll[uid]);
   if (busy) _aicPoll[uid] = setTimeout(function(){ if(document.getElementById('aic-'+uid)) _aicLoad(uid); }, 10000);
+}
+function _aicRefreshPlanRow(uid, patch){
+  var b=(allBuyers||myBuyers||[]).find(function(x){return x.uid===uid;});
+  if(b){ Object.assign(b, patch||{}); var row=document.getElementById('sp-contact-row-'+uid); if(row) row.innerHTML=spContactRowHtml(b); }
+}
+async function _aicConsent(uid){
+  var ok = await new Promise(function(res){
+    var ov=document.createElement('div');
+    ov.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:10060;display:flex;align-items:center;justify-content:center;padding:20px;';
+    ov.innerHTML='<div style="background:var(--surface);border-radius:var(--r);max-width:380px;width:100%;padding:20px;">'
+      +'<div style="font-size:15px;font-weight:700;margin-bottom:8px;">They OK\u2019d calls and texts?</div>'
+      +'<div style="font-size:13px;color:var(--text2);line-height:1.6;margin-bottom:14px;">Confirm only if this person told you it\u2019s OK for you to call and text them, including automated and AI calls. This is saved on their record with your name and today\u2019s date, and you are responsible for it.</div>'
+      +'<div style="display:flex;gap:8px;justify-content:flex-end;"><button class="btn" id="aic-cn">Cancel</button><button class="btn btn-g" id="aic-cy">Yes, they OK\u2019d it</button></div></div>';
+    document.body.appendChild(ov);
+    ov.querySelector('#aic-cn').onclick=function(){ ov.remove(); res(false); };
+    ov.querySelector('#aic-cy').onclick=function(){ ov.remove(); res(true); };
+  });
+  if(!ok) return;
+  try {
+    var j = await _socialApi('/api/v1/ai-calls/consent', 'POST', { clientId: uid });
+    if (j.resumed) _aicRefreshPlanRow(uid, { smartPlanStatus:'active' });
+    _aicLoad(uid, j.resumed ? 'Saved. Their Smart Plan picked back up.' : 'Saved. The AI can call them now.');
+  } catch(e){ spToast(e.message); }
+}
+async function _aicTakeover(uid, stop){
+  try {
+    await _socialApi('/api/v1/ai-calls/takeover', 'POST', { clientId: uid, stop: stop });
+    _aicLoad(uid, stop ? 'AI calls stopped. You\u2019re handling them.' : 'The AI can call them again.');
+  } catch(e){ spToast(e.message); }
 }
 async function _aicStart(uid){
   var btn = document.getElementById('aic-btn-'+uid), m = document.getElementById('aic-msg-'+uid);
@@ -24492,7 +24530,6 @@ async function openBuyerDetail(uid, scrollTo) {
       </div>
       </div>
     </div>
-    <div id="aic-${uid}" style="display:none;background:var(--surface2);border:1px solid var(--border);border-radius:var(--r);padding:12px 14px;margin-bottom:12px;"></div>
     <div style="background:var(--surface2);border:1px solid var(--border);border-radius:var(--r);padding:12px 14px;margin-bottom:12px;">
       <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px;"><div style="width:30px;height:30px;border-radius:8px;background:var(--surface);border:1px solid var(--border);display:flex;align-items:center;justify-content:center;font-size:15px;flex-shrink:0;">&#128196;</div><div style="font-size:13px;font-weight:700;color:var(--text2);">Transactions</div></div>
     ${renderClientDealsSection(uid)}
@@ -24518,7 +24555,8 @@ async function openBuyerDetail(uid, scrollTo) {
       <div style="margin-top:10px;padding-top:10px;border-top:0.5px dashed var(--border);">${b.ntEnrolled ? `<span style="font-size:11.5px;color:#0F7A52;font-weight:600;">&#127968; On NestTracker</span>${b.ntValue?` <span style="font-size:11px;color:var(--text2);font-weight:600;">&mdash; est. $${Number(b.ntValue).toLocaleString()}</span>`:''} <a href="https://app.nesttrack.io/report.html?t=${b.ntToken||''}&preview=1" target="_blank" style="font-size:11px;color:#185FA5;text-decoration:underline;margin-left:6px;">View report</a> <span onclick="ntEnroll('${uid}')" title="Update purchase price, loan, rate — needed for the equity review" style="font-size:11px;color:#185FA5;cursor:pointer;text-decoration:underline;margin-left:6px;">Edit details</span> <span onclick="ntWalkthrough('${uid}')" title="Add or edit the home's systems and filter sizes" style="font-size:11px;color:#185FA5;cursor:pointer;text-decoration:underline;margin-left:6px;">Home details</span> <span onclick="ntRemove('${uid}')" style="font-size:11px;color:#B91C1C;cursor:pointer;text-decoration:underline;margin-left:6px;">Remove</span><span onclick="showHelp('nesttracker')" title="How NestTracker works" style="width:15px;height:15px;border-radius:50%;background:var(--surface2);border:1px solid var(--border);display:inline-flex;align-items:center;justify-content:center;font-size:9px;cursor:pointer;color:var(--text3);vertical-align:middle;margin-left:6px;">?</span>` : `<button id="coach-nesttracker" class="btn btn-sm" onclick="ntEnroll('${uid}',this)">&#127968; Add to NestTracker</button> <span onclick="ntWalkthrough('${uid}')" title="Capture furnace, water heater, filter sizes at the walkthrough — applies when you enroll after closing" style="font-size:11px;color:#185FA5;cursor:pointer;text-decoration:underline;margin-left:8px;">Set up their home</span><span onclick="showHelp('nesttracker')" title="How NestTracker works" style="width:15px;height:15px;border-radius:50%;background:var(--surface2);border:1px solid var(--border);display:inline-flex;align-items:center;justify-content:center;font-size:9px;cursor:pointer;color:var(--text3);vertical-align:middle;margin-left:6px;">?</span>`}</div>
     
       <div style="margin-top:10px;padding-top:10px;border-top:0.5px dashed var(--border);" id="bd-mls-feed-${uid}">${mlsFeedRowHtml(b)}</div>
-      <div style="margin-top:10px;padding-top:10px;border-top:0.5px dashed var(--border);" id="bd-sold-feed-${uid}">${soldFeedRowHtml(b)}</div></div>
+      <div style="margin-top:10px;padding-top:10px;border-top:0.5px dashed var(--border);" id="bd-sold-feed-${uid}">${soldFeedRowHtml(b)}</div>
+      <div id="aic-${uid}" style="display:none;margin-top:10px;padding-top:10px;border-top:0.5px dashed var(--border);"></div></div>
     <div style="background:var(--surface2);border:1px solid var(--border);border-radius:var(--r);padding:12px 14px;margin-bottom:12px;">
       <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px;"><div style="width:30px;height:30px;border-radius:8px;background:var(--surface);border:1px solid var(--border);display:flex;align-items:center;justify-content:center;font-size:15px;flex-shrink:0;">&#128202;</div><div style="font-size:13px;font-weight:700;color:var(--text2);">Activity</div></div>
     <details open style="border-bottom:1px solid var(--border);">
@@ -46777,8 +46815,13 @@ var SP_CHANNELS = {
   nesttracker: { label:'Add to NestTracker', icon:'🏡', color:'#2F6B57', bg:'#E5F0EB', desc:'Auto-enroll in the home-value report' },
   setstatus:   { label:'Change status',      icon:'🔀', color:'#A0662F', bg:'#FBF1E4', desc:'Move to a pipeline stage (cold, nurture…)' },
   setsegment:  { label:'Change segment',     icon:'🏷️', color:'#7C3AED', bg:'#F3E8FF', desc:'Re-tag the contact into a segment' },
-  todo:        { label:'To-do for you',      icon:'\u2705', color:'#2F6B57', bg:'#EEF5F1', desc:'Adds a to-do to your list (call them, drop off a gift\u2026)' }
+  todo:        { label:'To-do for you',      icon:'\u2705', color:'#2F6B57', bg:'#EEF5F1', desc:'Adds a to-do to your list (call them, drop off a gift\u2026)' },
+  aicall:      { label:'AI call',            icon:'\uD83E\uDD16', color:'#0F766E', bg:'#E6F4F1', desc:'Your AI assistant calls them and tries to book you' }
 };
+// The AI call step only shows for accounts with AI calling turned on.
+var _aicOk = false;
+function _spChKeys(){ return Object.keys(SP_CHANNELS).filter(function(k){ return k !== 'aicall' || _aicOk; }); }
+async function _aicCheck(){ try { var j = await _socialApi('/api/v1/ai-calls/status'); _aicOk = !!(j && j.allowed); } catch(e){ _aicOk = false; } }
 
 function _spAgentId(){ return (userProfile && userProfile.agentId) || ''; }
 function _spCol(){ return fb.collection(fb.db,'agents',_spAgentId(),'smartPlans'); }
@@ -46786,7 +46829,7 @@ function _spDoc(id){ return fb.doc(fb.db,'agents',_spAgentId(),'smartPlans',id);
 function _spId(){ return 'sp_'+Date.now()+'_'+Math.random().toString(36).slice(2,7); }
 
 async function renderMarketing(){
-  await loadSmartPlans();
+  await Promise.all([loadSmartPlans(), _aicCheck()]);
   spRenderList();
   try { renderConnectTiles(); } catch(e){ console.log('connect tiles err:', e.message); }
   try { socialTileCheck(); } catch(e){ console.log('social tile err:', e.message); }
@@ -53407,6 +53450,7 @@ function _spStepCard(s,i){
   else if(s.channel==='setstatus'){ _rdy=!!(s.newStatus&&s.newStatus.trim()); _rdyLabel=_rdy?('✓ Move to: '+s.newStatus):'⚠ Pick a status — tap Edit'; }
   else if(s.channel==='setsegment'){ _rdy=!!(s.newSegment&&s.newSegment.trim()); _rdyLabel=_rdy?('✓ Set segment: '+s.newSegment):'⚠ Pick a segment — tap Edit'; }
   else if(s.channel==='todo'){ _rdy=!!(s.content&&s.content.trim()); _rdyLabel=_rdy?('✓ '+s.content):'⚠ Say what to do — tap Edit'; }
+  else if(s.channel==='aicall'){ _rdy=true; _rdyLabel='✓ AI calls them 9am–8pm Eastern, if they OK\u2019d calls'; }
   else { _rdy=!!(s.content&&s.content.trim()); _rdyLabel=_rdy?'✓ Zapier step ready':'⚠ Add a label — tap Edit'; }
   return '<div style="background:var(--surface);border:0.5px solid var(--border);border-left:3px solid '+c.color+';border-radius:var(--r);padding:12px 16px;">'
     +'<div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px;">'
@@ -53430,7 +53474,7 @@ function spAddStep(idx){
     +'<div style="font-size:15px;font-weight:600;margin-bottom:14px;">Add a step</div>'
     +'<div style="display:flex;flex-direction:column;gap:8px;">'
       +'<button class="btn" onclick="spInsertStep('+idx+',\'wait\')" style="justify-content:flex-start;text-align:left;">Wait — delay before next step</button>'
-      +Object.keys(SP_CHANNELS).map(function(k){ var c=SP_CHANNELS[k]; return '<button class="btn" onclick="spInsertStep('+idx+',\''+k+'\')" style="justify-content:flex-start;text-align:left;">'+c.icon+' '+c.label+' <span style=\"font-size:11px;color:var(--text3);margin-left:4px;\">'+partnerEsc(spChannelDesc(k))+'</span></button>'; }).join('')
+      +_spChKeys().map(function(k){ var c=SP_CHANNELS[k]; return '<button class="btn" onclick="spInsertStep('+idx+',\''+k+'\')" style="justify-content:flex-start;text-align:left;">'+c.icon+' '+c.label+' <span style=\"font-size:11px;color:var(--text3);margin-left:4px;\">'+partnerEsc(spChannelDesc(k))+'</span></button>'; }).join('')
     +'</div>'
     +'<button class="btn btn-sm" onclick="document.getElementById(\'sp-pick-overlay\').remove()" style="margin-top:14px;width:100%;">Cancel</button>'
   +'</div>';
@@ -53512,7 +53556,7 @@ function spEditStep(i){
       +'<div style="font-size:15px;font-weight:600;">'+(c.icon||'')+' '+(c.label||'Action')+'</div>'
       +'<select onchange="spChangeStepType('+i+',this.value)" title="Change this step to a different kind" style="font-size:12px;padding:5px 6px;border:1px solid var(--border);border-radius:var(--r-sm);background:var(--surface);max-width:150px;">'
         +'<option value="">Change to\u2026</option>'
-        +Object.keys(SP_CHANNELS).filter(function(k){ return k!==s.channel; }).map(function(k){ return '<option value="'+k+'">'+SP_CHANNELS[k].icon+' '+SP_CHANNELS[k].label+'</option>'; }).join('')
+        +_spChKeys().filter(function(k){ return k!==s.channel; }).map(function(k){ return '<option value="'+k+'">'+SP_CHANNELS[k].icon+' '+SP_CHANNELS[k].label+'</option>'; }).join('')
       +'</select></div>';
     if(s.channel==='texttap'){
       inner=hdr
@@ -53665,6 +53709,16 @@ function spEditStep(i){
         +'<label style="font-size:12px;font-weight:700;color:var(--text3);">What to do</label>'
         +'<input type="text" id="sp-step-content" placeholder="e.g. Call {first} for their home anniversary" value="'+partnerEsc(s.content||'')+'" style="width:100%;box-sizing:border-box;font-size:13px;padding:9px 10px;margin-top:4px;border:1px solid var(--border);border-radius:var(--r-sm);font-family:inherit;"/>'
         +'<div style="font-size:11px;color:var(--text3);margin-top:6px;">{first}, {last} and {years} fill in.</div>';
+    } else if(s.channel==='aicall'){
+      inner=hdr
+        +'<div style="font-size:12px;color:var(--text2);line-height:1.6;margin-bottom:12px;background:#E6F4F1;border-radius:var(--r-sm);padding:12px 13px;">When a contact reaches this step, your AI assistant <strong>calls them</strong> and tries to book a quick call or a meeting at the property with you. The summary, recording and result land on their client card.</div>'
+        +'<div style="font-size:11.5px;color:var(--text3);line-height:1.65;margin-bottom:12px;">'
+          +'&bull; Calls go out <strong>9am&ndash;8pm Eastern</strong>. After hours, the plan waits and calls at the next opening.<br>'
+          +'&bull; Only people who <strong>OK\u2019d calls and texts</strong>. If there\u2019s no OK on file, the plan pauses and you\u2019re alerted to confirm it.<br>'
+          +'&bull; If they book, want to talk, or say no thanks, the plan <strong>pauses</strong> and you take it from there.<br>'
+          +'&bull; Never more than one AI call to the same person every 4 hours.</div>'
+        +'<label style="font-size:12px;font-weight:700;color:var(--text3);">Label / note</label>'
+        +'<input type="text" id="sp-step-content" placeholder="e.g. First AI call" value="'+partnerEsc(s.content||'')+'" style="width:100%;box-sizing:border-box;font-size:13px;padding:9px 10px;margin-top:4px;border:1px solid var(--border);border-radius:var(--r-sm);font-family:inherit;"/>';
     } else {
       var _tid = s.triggerId || ('trig_' + Math.random().toString(36).slice(2,8) + Math.random().toString(36).slice(2,6));
       if(!s.triggerId) s.triggerId = _tid;
@@ -58074,6 +58128,17 @@ function _spContactRowMain(b){
       +'<div style="font-size:10.5px;color:var(--text3);width:100%;margin-top:2px;">Steps auto-fire on schedule (usually within a minute of being due) — or tap <strong>Fire now</strong> to run the next step immediately.</div>'
       +'</div>';
   }
+  if (b && b.smartPlanId && b.smartPlanStatus==='paused'){
+    var why = b.smartPlanPauseReason==='consent' ? 'waiting for you to confirm they OK\u2019d calls'
+            : (b.smartPlanPauseReason==='ai_call' ? 'they talked to your AI assistant \u2014 your turn' : 'paused');
+    return '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">'
+      +'<div style="font-size:12px;color:var(--text);"><span style="font-size:11px;font-weight:700;color:#A0662F;">PAUSED</span> '+partnerEsc(b.smartPlanName||'Plan')
+      +' <span style="color:var(--text3);">· '+why+'</span></div>'
+      +'<div style="display:flex;gap:6px;flex-wrap:wrap;">'
+        +'<button class="btn btn-sm btn-g" onclick="spResumeForContact(\''+b.uid+'\')">Resume plan</button>'
+        +'<button class="btn btn-sm" style="color:#E24B4A;" onclick="spStopForContact(\''+b.uid+'\')">Stop</button>'
+      +'</div></div>';
+  }
   if (b && b.followUp===true && b.smartPlanStatus==='stopped'){
     return '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">'
       +'<div style="font-size:12px;color:var(--green-dk);"><span style="font-weight:700;">✓ In your follow-up list</span> <span style="color:var(--text3);">· hot · first touch today</span></div>'
@@ -59629,6 +59694,16 @@ async function spStopForContact(uid){
   } catch(e){ alert('Failed to stop plan: '+e.message); }
 }
 window.spStopForContact = spStopForContact;
+// A plan paused by an AI call picks up where it stopped (its next step and timing are kept).
+async function spResumeForContact(uid){
+  try {
+    await fb.updateDoc(fb.doc(fb.db,'users',uid), { smartPlanStatus:'active' });
+    var b=(allBuyers||myBuyers||[]).find(function(x){return x.uid===uid;});
+    if(b){ b.smartPlanStatus='active'; b.smartPlanPauseReason=''; var row=document.getElementById('sp-contact-row-'+uid); if(row) row.innerHTML=spContactRowHtml(b); }
+    spToast('Plan resumed');
+  } catch(e){ spToast('Could not resume the plan: '+e.message); }
+}
+window.spResumeForContact = spResumeForContact;
 
 // Brief floating confirmation toast
 function spToast(msg){
