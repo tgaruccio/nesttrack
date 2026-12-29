@@ -20585,6 +20585,7 @@ async function renderOwnerAdmin(){
   var billingTab='<div id="admintab-billing" style="display:'+(tab==='billing'?'block':'none')+';padding-top:14px;">'
     +'<div id="admin-billing-status" class="card" style="padding:16px;margin-bottom:12px;"><div style="font-size:12px;color:var(--text3);">Loading who\u2019s paying\u2026</div></div>'
     +'<div id="admin-pricing-tiers" class="card" style="padding:16px;margin-bottom:12px;"><div style="font-size:12px;color:var(--text3);">Loading pricing\u2026</div></div>'
+    +'<div id="admin-aic-pricing" class="card" style="padding:16px;margin-bottom:12px;"><div style="font-size:12px;color:var(--text3);">Loading AI Calling pricing\u2026</div></div>'
     +'<div class="card" style="padding:16px;">'
       +'<div style="font-size:14px;font-weight:700;margin-bottom:4px;">Seats &amp; Billing</div>'
       +'<div style="font-size:12.5px;color:var(--text3);line-height:1.5;margin-bottom:12px;">Per-seat billing by team \u2014 each leader is billed for their seats (leader + members) at their assigned tier.</div>'
@@ -20623,7 +20624,7 @@ async function renderOwnerAdmin(){
     +statStrip+tabs+peopleTab+billingTab+financeTab+helpTab;
 
   if(tab==='finance'){ adminLoadFinance(); }
-  if(tab==='billing'){ if(typeof renderPricingTiers==='function') renderPricingTiers(); if(typeof renderBillingStatus==='function') renderBillingStatus(); }
+  if(tab==='billing'){ if(typeof renderAicPricing==='function') renderAicPricing(); if(typeof renderPricingTiers==='function') renderPricingTiers(); if(typeof renderBillingStatus==='function') renderBillingStatus(); }
   if(tab==='help'){ if(typeof renderHelpAdmin==='function') renderHelpAdmin(); if(typeof renderObEmailAdmin==='function') renderObEmailAdmin(); }
   if(typeof _loadBillTiers==='function') _loadBillTiers();
   if(window._adminQ && tab==='people'){ var si=document.getElementById('admin-search'); if(si){ si.value=window._adminQ; adminFilter(window._adminQ); } }
@@ -20925,6 +20926,48 @@ async function renderPricingTiers(){
     +'<div style="display:flex;flex-direction:column;gap:8px;">'+rows+'</div>';
 }
 window.renderPricingTiers=renderPricingTiers;
+
+// Owner Admin › AI Calling pricing: which Stripe prices checkout uses, minutes included, overage rate.
+// Saved to billing_config/ai_calling; the worker reads it at checkout and on every call.
+async function renderAicPricing(){
+  var box = document.getElementById('admin-aic-pricing'); if(!box) return;
+  var cfg = {};
+  try { var snap = await fb.getDoc(fb.doc(fb.db,'billing_config','ai_calling')); cfg = snap.exists() ? snap.data() : {}; } catch(e){}
+  var prices = [];
+  try { var r = await fetch(PROXY_URL,{method:'POST',headers:{'Content-Type':'application/json','X-Action':'stripe-list-prices'},body:JSON.stringify({ all:true })}); var d = await r.json(); prices = d.prices || []; } catch(e){}
+  var opts = function(sel, oneTime){
+    return '<option value="">NestTrack default ($99)</option>' + prices.filter(function(p){ return oneTime ? p.interval==='one time' : p.interval!=='one time'; }).map(function(p){
+      return '<option value="'+partnerEsc(p.id)+'" '+(p.id===sel?'selected':'')+'>'+partnerEsc(p.product||p.id)+' \u2014 $'+((p.amount||0)/100).toFixed(2)+(oneTime?' one time':'/'+(p.interval||'mo'))+'</option>';
+    }).join('');
+  };
+  var inc = cfg.includedMin || 200, oc = (cfg.overCents !== undefined && cfg.overCents !== null && cfg.overCents !== '') ? cfg.overCents : 35;
+  var lab = 'style="font-size:12px;font-weight:600;color:var(--text2);display:block;margin-bottom:4px;"';
+  box.innerHTML = '<div style="font-size:14px;font-weight:700;margin-bottom:6px;">AI Calling pricing</div>'
+    + '<div style="font-size:11.5px;color:var(--text3);line-height:1.5;margin-bottom:12px;">The add-on agents buy in Settings \u203A AI Calling. To change a price, create a new one in Stripe (monthly for the plan, one-time for setup), then pick it here. New subscribers get the new price; current ones stay on theirs. Minutes and the overage rate apply to everyone from their next bill.</div>'
+    + '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px;">'
+    +   '<div><label '+lab+'>Monthly price</label><select id="aicp-monthly">'+opts(cfg.monthlyPriceId||'', false)+'</select></div>'
+    +   '<div><label '+lab+'>Setup fee (one-time price)</label><select id="aicp-setup">'+opts(cfg.setupPriceId||'', true)+'</select></div>'
+    +   '<div><label '+lab+'>Minutes included each month</label><input id="aicp-inc" type="number" min="1" step="1" value="'+partnerEsc(String(inc))+'"/></div>'
+    +   '<div><label '+lab+'>Overage, cents per minute</label><input id="aicp-over" type="number" min="0" step="1" value="'+partnerEsc(String(oc))+'"/></div>'
+    + '</div>'
+    + '<div style="display:flex;align-items:center;gap:10px;"><button class="btn btn-sm btn-g" onclick="saveAicPricing(this)">Save AI Calling pricing</button><span id="aicp-msg" style="font-size:12px;color:var(--text3);"></span></div>';
+}
+window.renderAicPricing = renderAicPricing;
+async function saveAicPricing(b){
+  var m = document.getElementById('aicp-msg');
+  var mo = document.getElementById('aicp-monthly').value, se = document.getElementById('aicp-setup').value;
+  var inc = parseInt(document.getElementById('aicp-inc').value, 10), oc = parseInt(document.getElementById('aicp-over').value, 10);
+  if (!(inc > 0)) { m.style.color='var(--red-dk)'; m.textContent='Minutes included must be 1 or more.'; return; }
+  if (!(oc >= 0)) { m.style.color='var(--red-dk)'; m.textContent='Overage must be 0 or more cents.'; return; }
+  if (!!mo !== !!se) { m.style.color='var(--red-dk)'; m.textContent='Pick both prices, or leave both on the NestTrack default.'; return; }
+  b.disabled = true;
+  try {
+    await fb.setDoc(fb.doc(fb.db,'billing_config','ai_calling'), { monthlyPriceId: mo, setupPriceId: se, includedMin: inc, overCents: oc, updatedAt: Date.now() }, { merge:true });
+    m.style.color='var(--green-dk)'; m.textContent='Saved.';
+  } catch(e){ m.style.color='var(--red-dk)'; m.textContent='Could not save: ' + (e && e.message || '') + (/permission/i.test(String(e&&e.message)) ? ' (the billing_config Firestore rule may not cover this doc)' : ''); }
+  b.disabled = false;
+}
+window.saveAicPricing = saveAicPricing;
 
 async function pricingAddTier(){ await pricingEditTier(null); }
 window.pricingAddTier=pricingAddTier;
@@ -26901,6 +26944,7 @@ window.openBillingPortal = openBillingPortal;
 
 // ─── Settings › AI Calling: buy it ($99 setup + $99/mo, 200 minutes), get your number, minutes used ───
 var _aicPlan = { at: 0, j: null };
+function _aicMoney(c){ c = Number(c||0); return '$' + (c % 100 ? (c/100).toFixed(2) : String(c/100)); }
 function _aicPhone(n){ var d = String(n||'').replace(/\D/g,'').replace(/^1(?=\d{10}$)/,''); return d.length===10 ? '('+d.slice(0,3)+') '+d.slice(3,6)+'-'+d.slice(6) : String(n||''); }
 async function _aicPlanLoad(sid, force){
   var card = document.getElementById('intg-acc-aic'), host = document.getElementById('aic-plan-body'), dot = document.getElementById('intg-dot-acc-aic');
@@ -26925,7 +26969,7 @@ function _aicPlanPaint(j){
     var held = (j.number && j.releaseAt) ? '<div style="margin:0 0 10px;padding:9px 11px;background:#FFF7E6;border:1px solid #F3D9A4;border-radius:8px;">Your number <b>'+_aicEsc(_aicPhone(j.number))+'</b> is held until <b>'+new Date(j.releaseAt).toLocaleDateString('en-US',{month:'short',day:'numeric'})+'</b>. Turn AI calling back on before then to keep it.</div>' : '';
     host.innerHTML = held
       + '<div style="margin-bottom:8px;">Your AI assistant calls leads who OK\u2019d calls, books them on your calendar, and hands them to you live when they want to talk now. Calls go out from your own local number.</div>'
-      + '<div style="margin-bottom:10px;"><b>$99 setup, then $99 a month.</b> 200 minutes a month included, then $0.35 a minute. Cancel anytime in Manage billing.</div>'
+      + '<div style="margin-bottom:10px;"><b>'+_aicMoney(j.setupCents)+' setup, then '+_aicMoney(j.monthlyCents)+' a month.</b> '+(j.includedMin||200)+' minutes a month included, then '+_aicMoney(j.overCents)+' a minute. Cancel anytime in Manage billing.</div>'
       + '<button '+btn+' onclick="_aicPlanBuy(this)">Turn on AI calling</button>';
     return;
   }
@@ -26941,7 +26985,7 @@ function _aicPlanPaint(j){
   var used = Number(j.usedMin||0), inc = Number(j.includedMin||200), over = Math.max(0, used - inc), pct = Math.min(100, Math.round(used / inc * 100));
   setDot('\u2713 ' + _aicPhone(j.number), true);
   host.innerHTML = '<div style="margin-bottom:8px;">Your AI calling number: <b>'+_aicEsc(_aicPhone(j.number))+'</b></div>'
-    + '<div style="margin-bottom:4px;">Minutes this month: <b>'+used+'</b> of '+inc+(over ? ' <span style="color:var(--red-dk);">(' + over + ' extra at $0.35 = $' + (over*0.35).toFixed(2) + ')</span>' : '')+'</div>'
+    + '<div style="margin-bottom:4px;">Minutes this month: <b>'+used+'</b> of '+inc+(over ? ' <span style="color:var(--red-dk);">(' + over + ' extra at ' + _aicMoney(j.overCents) + ' = ' + _aicMoney(over * Number(j.overCents||0)) + ')</span>' : '')+'</div>'
     + '<div style="height:6px;background:var(--border);border-radius:4px;overflow:hidden;margin-bottom:8px;"><div style="height:100%;width:'+pct+'%;background:'+(over?'var(--red-dk)':'var(--green-dk)')+';"></div></div>'
     + (j.tester ? '<div style="font-size:11.5px;color:var(--text3);">Owner number. Not billed.</div>' : '<div style="font-size:11.5px;color:var(--text3);">'+(j.periodEnd ? 'Resets ' + new Date(j.periodEnd).toLocaleDateString('en-US',{month:'short',day:'numeric'}) + '. ' : '')+'Start calls from a client\u2019s card or add an AI call step to a Smart Plan. To cancel, use Manage billing.</div>');
 }
