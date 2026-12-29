@@ -4414,6 +4414,16 @@ textarea.pln-in.short{min-height:140px;}
         </summary>
         <div style="padding:0 14px 14px;"><div style="font-size:12px;color:var(--text3);margin-bottom:8px;line-height:1.5;">Update your card, view invoices, or manage your subscription and any NestTracker add-ons. Opens a secure Stripe page &mdash; you&rsquo;ll only see what&rsquo;s on your own account.</div><div><button class="btn btn-sm btn-g" onclick="openBillingPortal()">Manage billing</button></div></div>
       </details>
+      <details class="intg-card" id="intg-acc-aic" style="display:none;background:var(--surface2);border:1px solid var(--border);border-radius:var(--r);margin-bottom:0;margin-top:8px;">
+        <summary style="list-style:none;cursor:pointer;padding:13px 14px;">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+            <div style="font-size:13.5px;font-weight:600;display:flex;align-items:center;">AI Calling</div>
+            <span id="intg-dot-acc-aic" style="font-size:10.5px;color:var(--text3);white-space:nowrap;"></span>
+          </div>
+          <div style="font-size:11.5px;color:var(--text2);line-height:1.5;margin-top:3px;">Your AI assistant calls new leads and books them on your calendar, from your own number.</div>
+        </summary>
+        <div id="aic-plan-body" style="padding:0 14px 14px;font-size:12.5px;color:var(--text2);line-height:1.55;">Loading&hellip;</div>
+      </details>
     </div>
 
     <!-- CARD: NET SHEET DEFAULTS -->
@@ -26879,7 +26889,7 @@ window.startSubscribe = startSubscribe;
 
 async function openBillingPortal(){
   try {
-    var custId = (userProfile && (userProfile.stripeCustomerId || userProfile.ntBlockCustomerId)) || '';
+    var custId = (userProfile && (userProfile.stripeCustomerId || userProfile.ntBlockCustomerId || userProfile.aiCustomerId)) || '';
     if (!custId) { alert('No billing account yet \u2014 start a subscription or add NestTracker homes first.'); return; }
     var r = await fetch(PROXY_URL, { method:'POST', headers:{'Content-Type':'application/json','X-Action':'stripe-portal'}, body: JSON.stringify({ customerId: custId, returnUrl: _billUrl('?billing=return') }) });
     var d = await r.json();
@@ -26888,6 +26898,69 @@ async function openBillingPortal(){
   } catch(e){ alert('Could not open billing portal \u2014 try again.'); }
 }
 window.openBillingPortal = openBillingPortal;
+
+// ─── Settings › AI Calling: buy it ($99 setup + $99/mo, 200 minutes), get your number, minutes used ───
+var _aicPlan = { at: 0, j: null };
+function _aicPhone(n){ var d = String(n||'').replace(/\D/g,'').replace(/^1(?=\d{10}$)/,''); return d.length===10 ? '('+d.slice(0,3)+') '+d.slice(3,6)+'-'+d.slice(6) : String(n||''); }
+async function _aicPlanLoad(sid, force){
+  var card = document.getElementById('intg-acc-aic'), host = document.getElementById('aic-plan-body'), dot = document.getElementById('intg-dot-acc-aic');
+  if (!card || !host || !isAgent) return null;
+  if (!sid && !force && _aicPlan.j && Date.now() - _aicPlan.at < 60000) { _aicPlanPaint(_aicPlan.j); return _aicPlan.j; }
+  var j = null;
+  try { j = await _socialApi('/api/v1/ai-calls/plan' + (sid ? '?session_id=' + encodeURIComponent(sid) : '')); }
+  catch(e){ if (_aicPlan.j) _aicPlanPaint(_aicPlan.j); return null; }
+  _aicPlan = { at: Date.now(), j: j };
+  _aicPlanPaint(j);
+  return j;
+}
+function _aicPlanPaint(j){
+  var card = document.getElementById('intg-acc-aic'), host = document.getElementById('aic-plan-body'), dot = document.getElementById('intg-dot-acc-aic');
+  if (!card || !host) return;
+  if (!j || !j.canBuy) { card.style.display = 'none'; return; }
+  card.style.display = '';
+  var setDot = function(t, ok){ if (dot) { dot.textContent = t; dot.style.color = ok ? 'var(--green-dk)' : 'var(--text3)'; } };
+  var btn = 'class="btn btn-sm btn-g"';
+  if (!j.live) {
+    setDot('Off', false);
+    var held = (j.number && j.releaseAt) ? '<div style="margin:0 0 10px;padding:9px 11px;background:#FFF7E6;border:1px solid #F3D9A4;border-radius:8px;">Your number <b>'+_aicEsc(_aicPhone(j.number))+'</b> is held until <b>'+new Date(j.releaseAt).toLocaleDateString('en-US',{month:'short',day:'numeric'})+'</b>. Turn AI calling back on before then to keep it.</div>' : '';
+    host.innerHTML = held
+      + '<div style="margin-bottom:8px;">Your AI assistant calls leads who OK\u2019d calls, books them on your calendar, and hands them to you live when they want to talk now. Calls go out from your own local number.</div>'
+      + '<div style="margin-bottom:10px;"><b>$99 setup, then $99 a month.</b> 200 minutes a month included, then $0.35 a minute. Cancel anytime in Manage billing.</div>'
+      + '<button '+btn+' onclick="_aicPlanBuy(this)">Turn on AI calling</button>';
+    return;
+  }
+  if (!j.number) {
+    setDot('Pick your number', false);
+    var tzNote = j.timeZone ? 'Calls only go out during the day in your time zone (<b>'+_aicEsc((function(){ var o = document.querySelector('#ap-timezone option[value="'+String(j.timeZone).replace(/"/g,'')+'"]'); return o ? o.textContent : String(j.timeZone).split('/').pop().replace(/_/g,' '); })())+'</b>). Change it under Profile if that\u2019s wrong.' : '<span style="color:var(--red-dk);">Pick your time zone under Profile first.</span>';
+    host.innerHTML = '<div style="margin-bottom:8px;">You\u2019re paid up. Last step: your own number. Pick the area code your leads should see.</div>'
+      + '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px;"><input id="aic-area" inputmode="numeric" maxlength="3" placeholder="216" value="'+_aicEsc(j.suggestAreaCode||'')+'" style="width:80px;"/>'
+      + '<button '+btn+' onclick="_aicPlanNumber(this)">Get my number</button></div>'
+      + '<div style="font-size:11.5px;color:var(--text3);">'+tzNote+'</div><div id="aic-area-msg" style="font-size:12px;margin-top:6px;"></div>';
+    return;
+  }
+  var used = Number(j.usedMin||0), inc = Number(j.includedMin||200), over = Math.max(0, used - inc), pct = Math.min(100, Math.round(used / inc * 100));
+  setDot('\u2713 ' + _aicPhone(j.number), true);
+  host.innerHTML = '<div style="margin-bottom:8px;">Your AI calling number: <b>'+_aicEsc(_aicPhone(j.number))+'</b></div>'
+    + '<div style="margin-bottom:4px;">Minutes this month: <b>'+used+'</b> of '+inc+(over ? ' <span style="color:var(--red-dk);">(' + over + ' extra at $0.35 = $' + (over*0.35).toFixed(2) + ')</span>' : '')+'</div>'
+    + '<div style="height:6px;background:var(--border);border-radius:4px;overflow:hidden;margin-bottom:8px;"><div style="height:100%;width:'+pct+'%;background:'+(over?'var(--red-dk)':'var(--green-dk)')+';"></div></div>'
+    + (j.tester ? '<div style="font-size:11.5px;color:var(--text3);">Owner number. Not billed.</div>' : '<div style="font-size:11.5px;color:var(--text3);">'+(j.periodEnd ? 'Resets ' + new Date(j.periodEnd).toLocaleDateString('en-US',{month:'short',day:'numeric'}) + '. ' : '')+'Start calls from a client\u2019s card or add an AI call step to a Smart Plan. To cancel, use Manage billing.</div>');
+}
+async function _aicPlanBuy(b){
+  var t = b.textContent; b.disabled = true; b.textContent = 'Opening checkout\u2026';
+  try { var j = await _socialApi('/api/v1/ai-calls/checkout', 'POST', {}); if (j.url) { location.href = j.url; return; } throw new Error('Checkout could not start.'); }
+  catch(e){ b.disabled = false; b.textContent = t; alert(e.message); }
+}
+async function _aicPlanNumber(b){
+  var ac = String((document.getElementById('aic-area')||{}).value||'').replace(/\D/g,''), msg = document.getElementById('aic-area-msg');
+  if (!/^[2-9]\d\d$/.test(ac)) { if (msg) { msg.style.color = 'var(--red-dk)'; msg.textContent = 'Enter a 3-digit area code.'; } return; }
+  var t = b.textContent; b.disabled = true; b.textContent = 'Getting your number\u2026';
+  try {
+    var j = await _socialApi('/api/v1/ai-calls/number', 'POST', { areaCode: ac });
+    await _aicPlanLoad('', true);
+    if (j.number && typeof showToast === 'function') showToast('Your AI calling number is ' + _aicPhone(j.number));
+  } catch(e){ b.disabled = false; b.textContent = t; if (msg) { msg.style.color = 'var(--red-dk)'; msg.textContent = e.message; } }
+}
+window._aicPlanLoad = _aicPlanLoad; window._aicPlanBuy = _aicPlanBuy; window._aicPlanNumber = _aicPlanNumber;
 
 async function syncSeats(){
   // Push current billable member count to Stripe. No-op until subscribed.
@@ -27114,6 +27187,22 @@ window._applyMemberGate = _applyMemberGate;
       _confirmWhenReady();
     }
     if (q.get('billing')) { history.replaceState(null,'',location.pathname); setTimeout(function(){ if(typeof _applyBillingGate==='function') _applyBillingGate(); if(typeof _writeTeamBilling==='function') _writeTeamBilling(); }, 1200); }
+    // Returning from the AI calling checkout: confirm with Stripe, then point them to picking their number.
+    if (q.get('aicall')==='paid' || q.get('aicall')==='cancel') {
+      var _aicSess = q.get('aicall')==='paid' ? (q.get('session_id')||'') : '';
+      history.replaceState(null,'',location.pathname);
+      if (_aicSess) {
+        var _aicTries = 0;
+        var _aicWhenReady = function(){
+          if ((!currentUser || typeof _aicPlanLoad !== 'function' || !document.getElementById('intg-acc-aic')) && _aicTries < 40) { _aicTries++; setTimeout(_aicWhenReady, 500); return; }
+          _aicPlanLoad(_aicSess, true).then(function(j){
+            if ((!j || !j.live) && _aicTries < 50) { _aicTries++; setTimeout(_aicWhenReady, 1500); return; }
+            setTimeout(function(){ alert(j && j.live ? 'AI calling is on. Last step: open Settings \u203A AI Calling and pick the area code for your number.' : 'Your payment went through. Open Settings \u203A AI Calling in a minute to pick your number.'); }, 300);
+          });
+        };
+        _aicWhenReady();
+      }
+    }
     // Returning from the NestTracker +100 block checkout.
     if (q.get('ntblock')==='success') {
       var _ntSess = q.get('session_id')||'';
@@ -48343,6 +48432,7 @@ function _settingsDots(){
   try { var r = String((document.getElementById('ap-replyto') || {}).value || '').trim(); set('intg-dot-acc-reply', r ? '\u2713 ' + r : 'Using login email', !!r); } catch(e){}
   try { var d = document.getElementById('ap-digest'); set('intg-dot-acc-notif', d && d.checked ? '\u2713 On' : 'Off', !!(d && d.checked)); } catch(e){}
   try { var cust = ['ap-ns-transfer','ap-ns-proration','ap-ns-title'].some(function(id){ var el = document.getElementById(id); return el && String(el.value).trim(); }); set('intg-dot-netsheet', cust ? '\u2713 Your numbers' : 'Ohio defaults', cust); } catch(e){}
+  try { if (typeof _aicPlanLoad === 'function') _aicPlanLoad(); } catch(e){}
 }
 window._settingsDots = _settingsDots;
 document.addEventListener('toggle', function(e){
