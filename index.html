@@ -7964,6 +7964,16 @@ async function dtPlace(type, bind, fx, fy){
     if ((type==='custom' || type==='date') && !dtIsOwned(b)) { var g=dtBindGuess(c.before); if (g) b.sugBind=g; }
     b.ctx=c.ctx||'';
   }
+  // It landed on a box that's already there: take it back and pick that box instead.
+  var hit=_dtHits(b);
+  if (hit.length) {
+    dtState.boxes=dtState.boxes.filter(function(x){ return x.id!==b.id; });
+    dtState.selId=hit[0];
+    if (_dtOneShot(type) && !dtState.tool) { dtState.tool=type; dtState.toolBind=bind||null; dtRenderPalette(); var pw=document.getElementById('dt-pages'); if (pw) pw.style.cursor='crosshair'; }
+    dtRenderBoxes(); dtRenderConfig();
+    if (typeof showToast==='function') showToast('There\u2019s already a box there. Click an open spot.');
+    return;
+  }
   dtRenderBoxes(); dtRenderConfig();
   if (type!=='prefill' && !dtIsSignBox(b)) setTimeout(function(){ var i=document.getElementById('dt-lbl'); if (i) i.focus(); }, 30);
 }
@@ -8104,6 +8114,13 @@ function dtTagGroupToggle(h){
 }
 window.dtTagGroupToggle = dtTagGroupToggle;
 
+// No box sits on top of another (like Dotloop). Returns the ids of the boxes `b` overlaps on its page.
+function _dtHits(b){
+  var e=0.0005, pg=b.page||1;
+  return (dtState.boxes||[]).filter(function(o){
+    return o.id!==b.id && (o.page||1)===pg && b.x < o.x+o.w-e && o.x < b.x+b.w-e && b.y < o.y+o.h-e && o.y < b.y+b.h-e;
+  }).map(function(o){ return o.id; });
+}
 function dtAddBox(type, bind, fx, fy, quiet){
   if(!dtState.pdf) return null;
   var who=dtState.who||'me';
@@ -8179,6 +8196,8 @@ function dtWireDragOnce(){
     if(dtState && dtState.pend && (Math.abs(e.clientX-dtState.pend.x)>8 || Math.abs(e.clientY-dtState.pend.y)>8)) dtState.pend=null;
     var dg=dtState&&dtState.drag; if(!dg) return;
     var b=dtFindBox(dg.id); if(!b) return;
+    var prev={ x:b.x, y:b.y, w:b.w, h:b.h };
+    if(!dg.hits) dg.hits=_dtHits(b);   // what it already overlapped when the drag began (older templates)
     if(dg.mode==='move'){
       delete b.ctx;   // it moved: the words around it are read again on save
       b.x=Math.max(0,Math.min(1-b.w, dg.ox+(e.clientX-dg.sx)/dg.rw));
@@ -8187,6 +8206,8 @@ function dtWireDragOnce(){
       b.w=Math.max(0.01,Math.min(1-b.x, dg.ow+(e.clientX-dg.sx)/dg.rw));
       b.h=Math.max(0.008,Math.min(1-b.y, dg.oh+(e.clientY-dg.sy)/dg.rh));
     }
+    // Moving or resizing onto another box: it stops where it was.
+    if(!_dtHits(b).every(function(id){ return dg.hits.indexOf(id)!==-1; })){ b.x=prev.x; b.y=prev.y; b.w=prev.w; b.h=prev.h; }
     dtRenderBoxes();
   });
   document.addEventListener('pointerup', function(){
@@ -42762,9 +42783,24 @@ function sgeDup(){
   delete c.at; delete c.by; delete c.after;
   var dy=s.h+0.012; if (c.y+dy+c.h>1) dy=-(s.h+0.012);
   c.y=Math.max(0, Math.min(1-c.h, c.y+dy));
+  // The copy goes in the next open spot below (or above), never on another box.
+  for (var tries=0; tries<40 && _sgeHits(c).length; tries++) c.y=Math.max(0, Math.min(1-c.h, c.y+dy));
+  if (_sgeHits(c).length) { if (typeof showToast==='function') showToast('No open spot for a copy here. Move it, then copy.'); return; }
   SGE.items.push(c); SGE.sel=c.id; SGE._picked=null; SGE.dirty=true; _sgeDraw(c.page); _sgeToolbar();
 }
 window.sgeDup = sgeDup;
+// No box sits on top of another (like Dotloop). Strike lines are left out: they cross text.
+// Returns the ids of the boxes that `it` overlaps on its page.
+function _sgeHits(it){
+  if (!it || it.kind==='strike') return [];
+  var e=0.0005;   // touching edges are fine
+  return SGE.items.filter(function(o){
+    return o.id!==it.id && o.page===it.page && o.kind!=='strike'
+      && it.x < o.x+o.w-e && o.x < it.x+it.w-e && it.y < o.y+o.h-e && o.y < it.y+it.h-e;
+  }).map(function(o){ return o.id; });
+}
+// A change is OK if it overlaps nothing new (boxes that already overlapped in older documents can still move).
+function _sgeHitsOk(it, before){ return _sgeHits(it).every(function(id){ return before.indexOf(id)!==-1; }); }
 function _sgeNewItem(tool, n, fx, fy){
   var dm=SGE.dims[n], id='e'+Date.now().toString(36)+Math.floor(Math.random()*1e4);
   var hpt=function(pt){ return pt/dm.h; }, wpt=function(pt){ return pt/dm.w; }, it=null;
@@ -42839,6 +42875,8 @@ function _sgeWire(){
     var dg=SGE.drag; if (!dg) return;
     var it=SGE.items.find(function(i){ return i.id===dg.id; }); if (!it) return;
     if (!dg.moved && dg.mode!=='strike' && Math.abs(e.clientX-dg.sx)<4 && Math.abs(e.clientY-dg.sy)<4) return;
+    var prev={ x:it.x, y:it.y, w:it.w, h:it.h };
+    if (dg.mode!=='strike' && !dg.hits) dg.hits=_sgeHits(it);   // what it already overlapped when the drag began
     if (dg.mode==='strike') {
       var fx=(e.clientX-dg.rect.left)/dg.rect.width;
       it.x=Math.max(0, Math.min(dg.sx, fx)); it.w=Math.max(0.002, Math.min(1-it.x, Math.abs(fx-dg.sx)));
@@ -42847,6 +42885,8 @@ function _sgeWire(){
     } else {
       it.w=Math.max(0.01, Math.min(1-it.x, dg.ow+(e.clientX-dg.sx)/dg.rw)); it.h=Math.max(0.006, Math.min(1-it.y, dg.oh+(e.clientY-dg.sy)/dg.rh));
     }
+    // Moving or resizing onto another box: it stops where it was.
+    if (dg.mode!=='strike' && !_sgeHitsOk(it, dg.hits)) { it.x=prev.x; it.y=prev.y; it.w=prev.w; it.h=prev.h; }
     if (!dg.moved && dg.typing) { try { window.getSelection().removeAllRanges(); } catch(_){} }
     dg.moved=true; SGE.dirty=true; SGE._focus=false; _sgeDraw(it.page);
   });
@@ -42855,6 +42895,13 @@ function _sgeWire(){
     var p=SGE.pend; SGE.pend=null;
     if (p) {
       var it=_sgeNewItem(SGE.tool, p.n, p.fx, p.fy);
+      // It would land on a box that's already there: pick that box instead of stacking a new one.
+      var hit=it ? _sgeHits(it) : [];
+      if (hit.length) {
+        SGE.sel=hit[0]; SGE._picked=hit[0]; _sgeDraw(p.n); _sgeToolbar();
+        if (typeof showToast==='function') showToast('There\u2019s already a box there. Tap an open spot.');
+        return;
+      }
       if (it) {
         SGE.items.push(it); SGE.sel=it.id; SGE._picked=null; SGE.dirty=true; if ((it.kind==='text'||it.kind==='number') && !it.role && !it.bind) SGE._focus=true;
         if (_sgeOneShot(SGE.tool) && !SGE.lock) SGE.tool=null;   // one box, then the tool turns off
