@@ -24462,6 +24462,8 @@ async function _aicLoad(uid, msg){
   else if (j.stopped) btns = '<button class="btn btn-sm" onclick="_aicTakeover(\''+uid+'\',false)">Let AI call again</button>';
   else btns = '<button class="btn btn-sm" onclick="_aicTakeover(\''+uid+'\',true)" title="Stops all AI calls to this person">Take over</button>'
     + '<button class="btn btn-sm btn-g" id="aic-btn-'+uid+'" onclick="_aicStart(\''+uid+'\')" '+(busy?'disabled':'')+'>'+(busy?'Calling…':'Call with AI')+'</button>';
+  // Testing AI texting before real texts are on: you type as the lead. Owner's account only.
+  if (userProfile && userProfile.agentId === 'tom' && !j.dnc) btns += '<button class="btn btn-sm" onclick="_aitTest(\''+uid+'\')" title="Try the texting AI with you playing the lead. Nothing is texted to anyone.">Test AI text</button>';
   var state = j.dnc ? '' : (!j.consent ? 'No OK for calls and texts on file, so the AI won\u2019t call.'
     : (j.stopped ? 'AI calls are stopped for this person. You\u2019re handling them.' : ''));
   if (j.planPaused === 'consent') state = 'Their Smart Plan is paused until you confirm they OK\u2019d calls and texts.';
@@ -24504,6 +24506,45 @@ async function _aicTakeover(uid, stop){
     _aicLoad(uid, stop ? 'AI calls stopped. You\u2019re handling them.' : 'The AI can call them again.');
   } catch(e){ spToast(e.message); }
 }
+// Test the texting AI: a chat window where you play the lead. The real AI answers, checks the
+// real calendar and books for real (no email or text goes to the lead). Nothing is texted to anyone.
+async function _aitTest(uid){
+  var old = document.getElementById('ait-test'); if (old) old.remove();
+  var ov = document.createElement('div'); ov.id = 'ait-test';
+  ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:10060;display:flex;align-items:center;justify-content:center;padding:16px;';
+  ov.innerHTML = '<div style="background:var(--surface);border-radius:var(--r);max-width:420px;width:100%;display:flex;flex-direction:column;max-height:86vh;">'
+    + '<div style="display:flex;align-items:center;padding:12px 14px;border-bottom:1px solid var(--border);"><div style="flex:1;"><div style="font-size:14px;font-weight:700;">Test AI text</div>'
+    + '<div style="font-size:11.5px;color:var(--text3);">You\u2019re the lead. Nothing is texted to anyone. A booking goes on your calendar for real.</div></div>'
+    + '<button class="btn btn-sm" id="ait-x">Close</button></div>'
+    + '<div id="ait-log" style="flex:1;overflow:auto;padding:12px 14px;display:flex;flex-direction:column;gap:8px;min-height:220px;"><div style="font-size:12px;color:var(--text3);">Starting\u2026</div></div>'
+    + '<div style="display:flex;gap:6px;padding:10px 14px;border-top:1px solid var(--border);"><input id="ait-in" placeholder="Reply as the lead" style="flex:1;font-size:14px;padding:8px 10px;" disabled/><button class="btn btn-g btn-sm" id="ait-go" disabled>Send</button></div></div>';
+  document.body.appendChild(ov);
+  var log = ov.querySelector('#ait-log'), inp = ov.querySelector('#ait-in'), go = ov.querySelector('#ait-go'), chatId = '';
+  ov.querySelector('#ait-x').onclick = function(){ ov.remove(); try { _aicLoad(uid); } catch(e){} };
+  var add = function(role, text){
+    var d = document.createElement('div'), me = role === 'user', tool = role === 'tool';
+    d.style.cssText = tool ? 'font-size:11px;color:var(--text3);font-family:monospace;word-break:break-word;'
+      : 'max-width:85%;font-size:13.5px;line-height:1.45;padding:8px 11px;border-radius:14px;white-space:pre-wrap;' + (me ? 'align-self:flex-end;background:var(--green-dk);color:#fff;' : 'align-self:flex-start;background:var(--surface2);color:var(--text);');
+    d.textContent = text; log.appendChild(d); log.scrollTop = log.scrollHeight;
+  };
+  var show = function(msgs){ (msgs || []).forEach(function(m){ if (m.role !== 'user') add(m.role, m.text); }); };
+  var send = async function(){
+    var t = inp.value.trim(); if (!t || !chatId) return;
+    inp.value = ''; add('user', t); inp.disabled = true; go.disabled = true;
+    try { var j = await _socialApi('/api/v1/ai-texts/test', 'POST', { clientId: uid, chatId: chatId, text: t }); show(j.messages); if (!(j.messages||[]).length) add('tool', '(no reply)'); }
+    catch(e){ add('tool', 'Error: ' + e.message); }
+    inp.disabled = false; go.disabled = false; inp.focus();
+  };
+  go.onclick = send; inp.onkeydown = function(e){ if (e.key === 'Enter') send(); };
+  try {
+    var j0 = await _socialApi('/api/v1/ai-texts/test', 'POST', { clientId: uid });
+    chatId = j0.chatId; log.innerHTML = '';
+    show(j0.messages);
+    if (!(j0.messages||[]).length) add('tool', 'The AI is waiting for the lead. Type a first reply (for example "hi").');
+    inp.disabled = false; go.disabled = false; inp.focus();
+  } catch(e){ log.innerHTML = ''; add('tool', 'Could not start: ' + e.message); }
+}
+window._aitTest = _aitTest;
 async function _aicStart(uid){
   var btn = document.getElementById('aic-btn-'+uid), m = document.getElementById('aic-msg-'+uid);
   if (btn) { btn.disabled = true; btn.textContent = 'Calling…'; }
