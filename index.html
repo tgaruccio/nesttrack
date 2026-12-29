@@ -41962,8 +41962,7 @@ function _sgeRoles(){
 // The person's name for a role ("Buyer 1" -> "Practice Client") when the deal or the signer list has one.
 function _sgeWhoName(role){
   try {
-    var r=_ptRoster(_sgeDeal()).find(function(x){ return x.role===role; }); if (r && r.name) return String(r.name);
-    var p=(SGE && SGE.people || []).find(function(x){ return x && x.role===role && x.name; }); if (p) return String(p.name);
+    var ps=_sgePerson(role); if (ps && ps.name && !ps.off) return String(ps.name);   // typed for this document, else Parties
     var sg=(SGE && SGE.doc && SGE.doc.signers || []).find(function(x){ return x && x.role===role && x.name; }); if (sg) return String(sg.name);
   } catch(_){}
   return role;
@@ -41971,8 +41970,8 @@ function _sgeWhoName(role){
 function _sgeWhoShort(role){ var nm=_sgeWhoName(role); return nm===role ? _sgShort(role) : nm.split(/\s+/)[0]; }
 function _sgeRoleName(role){
   var deal=_sgeDeal();
-  var r=_ptRoster(deal).find(function(x){ return x.role===role; });
-  return r && r.name ? role+' \u00b7 '+r.name : role;
+  var r=_sgePerson(role);
+  return r && r.name && !r.off ? role+' \u00b7 '+r.name : role;
 }
 async function sgOpen(id, dealId){
   if (!_sgEngines()) return;
@@ -42116,7 +42115,10 @@ function _sgePeopleHtml(){
 var SGE_NAME_BIND = { 'Buyer 1':'buyerName','Buyer 2':'buyer2','Buyer 3':'buyer3','Buyer 4':'buyer4','Seller 1':'sellerName','Seller 2':'seller2','Seller 3':'seller3','Seller 4':'seller4' };
 function _sgePerson(role){
   var deal=_sgeDeal(), r=_ptRoster(deal).find(function(x){ return x.role===role; }), p=(SGE&&SGE.people||[]).find(function(x){ return x.role===role; });
-  return { name:(r&&r.name)||(p&&p.name)||'', email:(r&&r.email)||(p&&p.email)||'', known:!!(r&&r.email), off:!!(p&&p.off) };
+  // Someone typed in Who's signing for this document wins over the deal's Parties (the deal stays as it is).
+  // Only when Parties has a different person for that role; a new person still gets saved to Parties.
+  if (p && !p.off && p.name && r && r.name && r.name!==p.name) return { name:p.name, email:p.email||'', known:false, off:false, typed:true };
+  return { name:(r&&r.name)||(p&&p.name)||'', email:(r&&r.email)||(p&&p.email)||'', known:!!(r&&r.email), off:!!(p&&p.off), typed:false };
 }
 function _sgeWhoRoles(){
   if (!SGE) return [];
@@ -42146,12 +42148,13 @@ function _sgeUnpark(role){
 // Name boxes (Seller Name, Buyer 2…) take the names: from the deal on a deal, from the card on a one-off.
 function _sgeNameVals(){
   var deal=_sgeDeal(), pf=SGE.dealId ? dtResolvePrefills(deal) : {}, v={};
-  Object.keys(SGE_NAME_BIND).forEach(function(role){ var p=_sgePerson(role); var k=SGE_NAME_BIND[role]; v[k]=(pf[k]||'') || (p.off ? '' : p.name); });
+  var typedB=false, typedS=false;
+  Object.keys(SGE_NAME_BIND).forEach(function(role){ var p=_sgePerson(role); var k=SGE_NAME_BIND[role]; if (p.typed) { if (/^Buyer/.test(role)) typedB=true; else typedS=true; } v[k]=(p.typed ? p.name : '') || (pf[k]||'') || (p.off ? '' : p.name); });
   var join=function(a){ a=a.filter(Boolean); return a.length<=2 ? a.join(' and ') : a.slice(0,-1).join(', ')+' and '+a[a.length-1]; };
-  v.allBuyers=pf.allBuyers || join([v.buyerName,v.buyer2,v.buyer3,v.buyer4]);
-  v.allSellers=pf.allSellers || join([v.sellerName,v.seller2,v.seller3,v.seller4]);
+  v.allBuyers=(!typedB && pf.allBuyers) || join([v.buyerName,v.buyer2,v.buyer3,v.buyer4]);
+  v.allSellers=(!typedS && pf.allSellers) || join([v.sellerName,v.seller2,v.seller3,v.seller4]);
   var b1=_sgePerson('Buyer 1'), s1=_sgePerson('Seller 1');
-  v.buyerEmail=pf.buyerEmail || (b1.off?'':b1.email); v.sellerEmail=pf.sellerEmail || (s1.off?'':s1.email);
+  v.buyerEmail=(b1.typed ? b1.email : '') || pf.buyerEmail || (b1.off?'':b1.email); v.sellerEmail=(s1.typed ? s1.email : '') || pf.sellerEmail || (s1.off?'':s1.email);
   return v;
 }
 // ── Change who someone is on a one-off (Buyer 1 → Seller 1) before it's sent ──
@@ -42185,12 +42188,13 @@ function _sgeRecast(from, to){
 }
 function _sgeFillNames(){
   var deal=_sgeDeal(), pf=SGE.dealId ? dtResolvePrefills(deal) : {}, v={};
-  Object.keys(SGE_NAME_BIND).forEach(function(role){ var p=_sgePerson(role); var k=SGE_NAME_BIND[role]; v[k]=(pf[k]||'') || (p.off ? '' : p.name); });
+  var typedB=false, typedS=false;
+  Object.keys(SGE_NAME_BIND).forEach(function(role){ var p=_sgePerson(role); var k=SGE_NAME_BIND[role]; if (p.typed) { if (/^Buyer/.test(role)) typedB=true; else typedS=true; } v[k]=(p.typed ? p.name : '') || (pf[k]||'') || (p.off ? '' : p.name); });
   var join=function(a){ a=a.filter(Boolean); return a.length<=2 ? a.join(' and ') : a.slice(0,-1).join(', ')+' and '+a[a.length-1]; };
-  v.allBuyers=pf.allBuyers || join([v.buyerName,v.buyer2,v.buyer3,v.buyer4]);
-  v.allSellers=pf.allSellers || join([v.sellerName,v.seller2,v.seller3,v.seller4]);
+  v.allBuyers=(!typedB && pf.allBuyers) || join([v.buyerName,v.buyer2,v.buyer3,v.buyer4]);
+  v.allSellers=(!typedS && pf.allSellers) || join([v.sellerName,v.seller2,v.seller3,v.seller4]);
   var b1=_sgePerson('Buyer 1'), s1=_sgePerson('Seller 1');
-  v.buyerEmail=pf.buyerEmail || (b1.off?'':b1.email); v.sellerEmail=pf.sellerEmail || (s1.off?'':s1.email);
+  v.buyerEmail=(b1.typed ? b1.email : '') || pf.buyerEmail || (b1.off?'':b1.email); v.sellerEmail=(s1.typed ? s1.email : '') || pf.sellerEmail || (s1.off?'':s1.email);
   var n=0;
   SGE.items.forEach(function(i){ if (i.bind && v[i.bind]!==undefined && i.kind==='text' && !i.locked && !i.role && v[i.bind] && i.text!==v[i.bind]) { i.text=v[i.bind]; n++; } });
   return n;
@@ -42248,7 +42252,7 @@ function sgeWho(opt){
     // Blank rows with no spots on the form are just dropped.
     SGE.people=rows.filter(function(r){ return !r.off || (SGE.parked||[]).some(function(i){ return i.role===r.role; }); }).map(function(r){ return { role:r.role, name:r.off?'':r.name, email:r.off?'':r.email, off:!!r.off }; });
     try {
-      if (SGE.dealId) await _sgSaveParties(SGE.dealId, rows.filter(function(r){ return !r.off && r.name && !_sgePerson(r.role).known; }).map(function(r){ return { role:r.role, name:r.name, email:r.email||'' }; }));
+      if (SGE.dealId) await _sgSaveParties(SGE.dealId, rows.filter(function(r){ var pr=_sgePerson(r.role); return !r.off && r.name && !pr.known && !pr.typed; }).map(function(r){ return { role:r.role, name:r.name, email:r.email||'' }; }));
       _sgeFillNames();
       SGE.dirty=true; SGE._whoSkip=true;
       await sgeSave(true);
@@ -42898,7 +42902,8 @@ async function sgSendModal(id, dealId, doc, inPerson){
   var rows=roles.map(function(role, k){
     var s=(doc.signers||[]).find(function(x){ return x.role===role; }), r=roster.find(function(x){ return x.role===role; })||{};
     var pp=(doc.people||[]).find(function(x){ return x.role===role; })||{};   // typed in Who's signing
-    var name=(s&&s.name)||r.name||pp.name||'', email=(s&&s.email)||r.email||pp.email||'', col=_sgColor(role);
+    var pick=(pp.name && !pp.off && r.name && r.name!==pp.name) ? pp : r;   // a different person typed for this document wins over Parties
+    var name=(s&&s.name)||pick.name||pp.name||'', email=(s&&s.email)||(pick===pp ? pp.email||'' : (r.email||pp.email||'')), col=_sgColor(role);
     var locked=s && s.status==='signed';
     return '<div class="sgs-row" data-role="'+partnerEsc(role)+'" data-had="'+(r.email?'1':'')+'" style="border:1px solid var(--border);border-left:4px solid '+col+';border-radius:8px;padding:8px 10px;margin-bottom:8px;">'
       + '<div style="display:flex;align-items:center;gap:4px;margin-bottom:5px;"><span class="sgs-mv" style="display:'+(doc.ordered?'inline-flex':'none')+';gap:3px;"><button type="button" class="btn btn-sm sgs-up" title="Move up" style="font-size:11px;padding:1px 7px;">\u2191</button><button type="button" class="btn btn-sm sgs-dn" title="Move down" style="font-size:11px;padding:1px 7px;">\u2193</button></span>'
