@@ -27,7 +27,8 @@
     subtitle:attr('subtitle','Tell me a bit about what you need and I\u2019ll reach out personally.'),
     button:attr('button','Send'),
     source:attr('source','Website Contact'),
-    fields:attr('fields','name,email,phone,address,message')
+    fields:attr('fields','name,email,phone,address,message'),
+    aiTopic:attr('ai-topic','')
   };
 
   function esc(s){ return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
@@ -121,7 +122,8 @@
       leadStatus:(CFG.leadStatus||'pipeline'),
       leadSegment:(CFG.leadSegment||''),
       smartPlanId:(CFG.smartPlanId||''),
-      smartPlanName:(CFG.smartPlanName||'')
+      smartPlanName:(CFG.smartPlanName||''),
+      aiTopic:(CFG.aiTopic||'')
     };
     fetch(WORKER_URL,{method:'POST',headers:{'Content-Type':'application/json','X-Action':'inbound-lead'},body:JSON.stringify(payload)})
       .then(function(r){ return r.json().catch(function(){return{};}); })
@@ -137,7 +139,7 @@
       .then(function(r){ return r.ok?r.json():null; })
       .then(function(d){ if(d&&d.fields){ var k,o={}; for(k in d.fields){ o[k]=fsVal(d.fields[k]); }
         // doc overrides data- attributes only where set
-        ['accent','title','subtitle','button','source','fields','leadStatus','leadSegment','smartPlanId','smartPlanName'].forEach(function(key){ if(o[key]!==undefined&&o[key]!=='') CFG[key]=o[key]; });
+        ['accent','title','subtitle','button','source','fields','leadStatus','leadSegment','smartPlanId','smartPlanName','aiTopic'].forEach(function(key){ if(o[key]!==undefined&&o[key]!=='') CFG[key]=o[key]; });
         if(o.humanCheck===true||o.humanCheck==='true') HC=true;
       } cb(); })
       .catch(function(){ cb(); });
