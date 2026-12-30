@@ -1791,6 +1791,7 @@ setTimeout(function(){
   <div class="ph"><div class="pt">AI Assistant <span onclick="showHelp('aicalling')" title="What is this? How does it work?" style="width:16px;height:16px;border-radius:50%;background:var(--surface2);border:1px solid var(--border);display:inline-flex;align-items:center;justify-content:center;font-size:10px;cursor:pointer;color:var(--text3);vertical-align:middle;">?</span></div></div>
   <div id="aia-video"></div>
   <div id="aia-settings" style="margin-bottom:18px;"></div>
+  <div id="aia-rules-sec"></div>
   <div id="aia-activity"></div>
   <div id="aia-try"></div>
 </div>
@@ -27205,46 +27206,64 @@ function _aicPlanPaint(j){
     // One switch that holds every automatic AI call and text, for a vacation or a busy week.
     + '<label style="display:flex;align-items:flex-start;gap:8px;margin:0 0 8px;cursor:pointer;"><input type="checkbox" id="aic-pauseall" onchange="_aicPauseAll(this)" style="width:16px;height:16px;margin-top:2px;"/>'
     + '<span><b>Pause all AI</b> <span style="color:var(--text3);">Holds every automatic AI call and text (AI follow-up and Smart Plan AI steps) until you turn this back off. One AI call now on a client card still works.</span></span></label>'
-    + '<div id="aic-rules" style="margin:4px 0 10px;"></div>'
     + (j.tester ? '<div style="font-size:11.5px;color:var(--text3);">Owner number. Not billed.</div>' : '<div style="font-size:11.5px;color:var(--text3);">'+(j.periodEnd ? 'Resets ' + new Date(j.periodEnd).toLocaleDateString('en-US',{month:'short',day:'numeric'}) + '. ' : '')+'Start calls from a client\u2019s card or add an AI call step to a Smart Plan. To cancel, use Manage billing.</div>');
   _aicPauseLoad();
-  _aicRulesLoad();
 }
 // AI follow-up rules: new leads from the sources and segments picked here get AI follow-up by themselves.
 var _aicRules = { sources: [], segments: [] };
-function _aicRuleSourceList(){
-  // Lead sources already in the CRM, plus the landing page templates' and custom pages' own.
-  var seen = {}, out = [];
-  var add = function(s){ s = String(s||'').trim(); if (!s || seen[s.toLowerCase()]) return; seen[s.toLowerCase()] = 1; out.push(s); };
-  (_aicRules.sources||[]).forEach(add);
-  try { Object.keys(LP_TEMPLATES).forEach(function(k){ var d = LP_TEMPLATES[k].defaults||{}; if (d.source) add(d.source); }); } catch(e){}
-  try { (_cp && _cp.list || []).forEach(function(p){ if (p && p.name) add('Custom page: '+p.name); }); } catch(e){}
-  var cnt = {}; (allBuyers||myBuyers||[]).forEach(function(b){ var s = String(b && b.source || '').trim(); if (s) cnt[s] = (cnt[s]||0) + 1; });
-  Object.keys(cnt).sort(function(a,b){ return cnt[b]-cnt[a]; }).slice(0, 40).forEach(add);
-  return out;
+// Where a rule's lead sources come from: your own landing pages first (the templates you've set up
+// and your custom pages, each with the lead source its form saves), then any other source already
+// on contacts in your CRM (lead emails, imports, Zapier...), folded away.
+async function _aicRuleSources(){
+  var agent = _lpAgentId(), pages = [], seen = {};
+  var addPage = function(label, src){ src = String(src||'').trim(); if (!src || seen[src.toLowerCase()]) return; seen[src.toLowerCase()] = 1; pages.push({ label: label, source: src }); };
+  try {
+    var keys = Object.keys(LP_TEMPLATES);
+    var snaps = await Promise.all(keys.map(function(k){ return fb.getDoc(fb.doc(fb.db,'landing_pages', agent+'_'+k)).catch(function(){ return null; }); }));
+    keys.forEach(function(k, i){ var s = snaps[i]; if (!s || !s.exists()) return; var d = s.data()||{}; addPage(LP_TEMPLATES[k].name, d.source || (LP_TEMPLATES[k].defaults||{}).source); });
+  } catch(e){}
+  try {
+    var cp = (await _socialApi('/api/v1/pages')).pages || [];
+    var ws = await Promise.all(cp.map(function(p){ return p.widget ? fb.getDoc(fb.doc(fb.db,'landing_pages', agent+'_widget_'+p.widget)).catch(function(){ return null; }) : null; }));
+    cp.forEach(function(p, i){ var w = ws[i] && ws[i].exists() ? (ws[i].data()||{}) : {}; addPage(p.name || 'Custom page', w.source || ('Custom page: '+(p.name||''))); });
+  } catch(e){}
+  var cnt = {};
+  (allBuyers||myBuyers||[]).forEach(function(b){ var s = String(b && b.source || '').trim(); if (s && !seen[s.toLowerCase()]) cnt[s] = (cnt[s]||0) + 1; });
+  (_aicRules.sources||[]).forEach(function(s){ if (!seen[String(s).toLowerCase()] && !cnt[s]) cnt[s] = 0; });
+  var other = Object.keys(cnt).sort(function(a,b){ return cnt[b]-cnt[a]; }).slice(0, 40).map(function(s){ return { source: s, n: cnt[s] }; });
+  return { pages: pages, other: other };
 }
 async function _aicRulesLoad(){
   var host = document.getElementById('aic-rules'); if (!host) return;
-  try { var j = await _socialApi('/api/v1/ai-rules'); _aicRules = { sources: j.sources||[], segments: j.segments||[] }; } catch(e){ host.innerHTML = ''; return; }
+  try {
+    var r = await Promise.all([_socialApi('/api/v1/ai-rules'), null]);
+    _aicRules = { sources: r[0].sources||[], segments: r[0].segments||[] };
+    _aicRules.list = await _aicRuleSources();
+  } catch(e){ host.innerHTML = '<div class="aia-empty">'+_aicEsc(e.message)+'</div>'; return; }
   _aicRulesPaint();
 }
 function _aicRulesPaint(){
   var host = document.getElementById('aic-rules'); if (!host) return;
-  var has = function(list, s){ return list.some(function(x){ return String(x).toLowerCase() === String(s).toLowerCase(); }); };
-  var box = function(kind, s, on){ return '<label style="display:flex;align-items:center;gap:7px;font-size:12.5px;padding:3px 0;cursor:pointer;"><input type="checkbox" class="aic-rule-'+kind+'" value="'+_aicEsc(s)+'"'+(on?' checked':'')+' style="width:15px;height:15px;"/>'+_aicEsc(s)+'</label>'; };
+  var L = _aicRules.list || { pages: [], other: [] };
+  var has = function(list, s){ return (list||[]).some(function(x){ return String(x).toLowerCase() === String(s).toLowerCase(); }); };
+  var box = function(kind, val, label, sub, on){ return '<label style="display:flex;align-items:flex-start;gap:8px;font-size:13px;padding:5px 0;cursor:pointer;"><input type="checkbox" class="aic-rule-'+kind+'" value="'+_aicEsc(val)+'"'+(on?' checked':'')+' style="width:16px;height:16px;margin-top:1px;"/><span>'+_aicEsc(label)+(sub?'<span class="aia-sb" style="display:block;">'+_aicEsc(sub)+'</span>':'')+'</span></label>'; };
+  var head = function(t){ return '<div style="font-size:12px;font-weight:700;color:var(--text3);margin-bottom:4px;">'+t+'</div>'; };
   var segs = (typeof _allSegments==='function' ? _allSegments() : []).slice();
   (_aicRules.segments||[]).forEach(function(s){ if (!has(segs, s)) segs.push(s); });
-  var n = (_aicRules.sources||[]).length + (_aicRules.segments||[]).length;
-  host.innerHTML = '<details'+(n?' open':'')+' style="border:1px solid var(--border);border-radius:8px;padding:8px 10px;"><summary style="cursor:pointer;font-weight:700;">Turn on AI follow-up by itself'+(n?' <span style="font-weight:500;color:var(--text3);">('+n+' on)</span>':'')+'</summary>'
-    + '<div style="font-size:11.5px;color:var(--text3);margin:6px 0 8px;">New leads from what you pick get AI follow-up right away. Never your existing contacts.</div>'
-    + '<div style="display:flex;gap:14px;flex-wrap:wrap;">'
-    + '<div style="flex:1;min-width:200px;"><div style="font-size:12px;font-weight:700;color:var(--text3);margin-bottom:3px;">Lead sources</div><div style="max-height:180px;overflow:auto;">'
-    + _aicRuleSourceList().map(function(s){ return box('src', s, has(_aicRules.sources||[], s)); }).join('') + '</div></div>'
-    + '<div style="flex:1;min-width:200px;"><div style="font-size:12px;font-weight:700;color:var(--text3);margin-bottom:3px;">Added to a segment</div><div style="max-height:180px;overflow:auto;">'
-    + (segs.length ? segs.map(function(s){ return box('seg', s, has(_aicRules.segments||[], s)); }).join('') : '<div style="font-size:12px;color:var(--text3);">No segments yet.</div>') + '</div></div>'
+  var otherOn = L.other.filter(function(o){ return has(_aicRules.sources, o.source); }).length;
+  host.innerHTML = '<div class="aia-sb" style="margin:0 0 12px;">When a new lead comes in from one of these, AI follow-up turns on for them by itself. Your existing contacts are never added.</div>'
+    + '<div style="display:flex;gap:20px;flex-wrap:wrap;">'
+    + '<div style="flex:1;min-width:220px;">'+head('Your landing pages')
+    + (L.pages.length ? L.pages.map(function(p){ return box('src', p.source, p.label, p.source !== p.label ? 'Lead source: '+p.source : '', has(_aicRules.sources, p.source)); }).join('') : '<div class="aia-sb">No landing pages set up yet.</div>')
+    + (L.other.length ? '<details style="margin-top:6px;"'+(otherOn?' open':'')+'><summary style="cursor:pointer;font-size:12px;color:var(--text3);">Other lead sources in your CRM ('+L.other.length+')</summary>'
+      + '<div class="aia-sb" style="margin:4px 0;">From lead emails, imports, Zapier and contacts you added.</div>'
+      + L.other.map(function(o){ return box('src', o.source, o.source, o.n ? o.n+' contact'+(o.n===1?'':'s') : '', has(_aicRules.sources, o.source)); }).join('') + '</details>' : '')
     + '</div>'
-    + '<div id="aic-rules-ask" style="margin-top:8px;"></div>'
-    + '<button class="btn btn-sm btn-g" style="margin-top:8px;" onclick="_aicRulesSave(\'ask\')">Save</button></details>';
+    + '<div style="flex:1;min-width:220px;">'+head('When added to a segment')
+    + (segs.length ? segs.map(function(s){ return box('seg', s, s, '', has(_aicRules.segments, s)); }).join('') : '<div class="aia-sb">No segments yet.</div>') + '</div>'
+    + '</div>'
+    + '<div id="aic-rules-ask" style="margin-top:10px;"></div>'
+    + '<button class="btn btn-sm btn-g" style="margin-top:10px;" onclick="_aicRulesSave(\'ask\')">Save</button>';
 }
 async function _aicRulesSave(existing){
   var pick = function(kind){ return Array.prototype.slice.call(document.querySelectorAll('.aic-rule-'+kind+':checked')).map(function(e){ return e.value; }); };
@@ -27258,7 +27277,7 @@ async function _aicRulesSave(existing){
         + '<button class="btn btn-sm" onclick="_aicRulesSave(\'no\')">No, only new ones</button><button class="btn btn-sm btn-g" onclick="_aicRulesSave(\'yes\')">Yes, them too</button></div></div>';
       return;
     }
-    _aicRules = { sources: pick('src'), segments: pick('seg') };
+    _aicRules.sources = pick('src'); _aicRules.segments = pick('seg');
     _aicRulesPaint();
     if (typeof showToast==='function') showToast(j.turnedOn ? ('Saved. AI follow-up is on for '+j.turnedOn+' more.') : 'Saved.');
   } catch(e){ spToast(e.message); }
@@ -27299,7 +27318,13 @@ async function renderAiAssist(){
   // Before they buy, trying it is the point of the page, so it stays open.
   if (tryEl) tryEl.innerHTML = sec('try', j.paid ? 'Test it on yourself' : 'Try it on yourself', null, tryBody, !j.paid);
   if (!act) return;
-  if (!j.paid) { act.innerHTML = ''; return; }
+  var rulesEl = document.getElementById('aia-rules-sec');
+  if (!j.paid) { act.innerHTML = ''; if (rulesEl) rulesEl.innerHTML = ''; return; }
+  // Rules: drawn at a fixed height first so nothing below jumps when they finish loading.
+  if (rulesEl && !document.getElementById('aic-rules')) {
+    rulesEl.innerHTML = sec('rules', 'Automatic AI follow-up', null, '<div class="aia-card" style="padding:14px;"><div id="aic-rules" style="min-height:160px;"><div class="aia-sb">Loading\u2026</div></div></div>', true);
+  }
+  _aicRulesLoad();
   var when = function(ms){ try { return new Date(ms).toLocaleString('en-US',{weekday:'short',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}); } catch(e){ return ''; } };
   var good = function(x){ return /^booked|talk_now|interested|call_back|transferred/.test(x.outcome) || !!x.booked; };
   var ini = function(n){ var p = String(n||'').replace(/[^\p{L}\s]/gu,'').trim().split(/\s+/); return ((p[0]||'')[0]||'').toUpperCase() + ((p[1]||'')[0]||'').toUpperCase(); };
