@@ -20297,7 +20297,7 @@ function _buyerRowHTML(b, teamLeader) {
         <div class="buyer-name">${partnerEsc((b.firstName||'')+' '+(b.lastName||''))}</div>
         <div class="buyer-meta">${escapeHtml(b.email||'')} ${b.phone?'· '+escapeHtml(b.phone):''}</div>
         <div style="margin-top:3px;">${_portalBadge}</div>
-        <div>${crmStatusPill(b)}${b.segment?' <span style="font-size:10px;padding:2px 7px;border-radius:20px;font-weight:500;background:#EEF2FF;color:#4F46E5;">&#127991; '+partnerEsc(b.segment)+'</span>':''}</div>
+        <div>${crmStatusPill(b)}${b.segment?' <span style="font-size:10px;padding:2px 7px;border-radius:20px;font-weight:500;background:#EEF2FF;color:#4F46E5;">&#127991; '+partnerEsc(b.segment)+'</span>':''}${b.aiFollowOn===true?' <span title="AI follow-up is on" style="font-size:10px;padding:2px 7px;border-radius:20px;font-weight:700;background:#0F766E;color:#fff;">AI on</span>':''}</div>
         ${agentLine}${coAgentLine}
         ${(()=>{ var ctBtns=''; if(b.phone||b.email){ ctBtns='<div style="display:flex;gap:5px;margin-top:5px;flex-wrap:wrap;">'; if(b.phone) ctBtns+='<a href="tel:'+b.phone.replace(/[^0-9]/g,'')+'" onclick="event.stopPropagation()" style="background:var(--green-lt);color:var(--green-dk);border:1px solid var(--green-md);border-radius:20px;padding:3px 9px;font-size:10.5px;text-decoration:none;">&#128222; Call</a>'; if(b.phone) ctBtns+=' <a href="sms:'+b.phone.replace(/[^0-9]/g,'')+'" onclick="event.stopPropagation()" style="background:var(--green-lt);color:var(--green-dk);border:1px solid var(--green-md);border-radius:20px;padding:3px 9px;font-size:10.5px;text-decoration:none;">&#128172; Text</a>'; if(b.email) ctBtns+=' <a href="mailto:'+partnerEsc(b.email)+'" onclick="event.stopPropagation()" style="background:var(--green-lt);color:var(--green-dk);border:1px solid var(--green-md);border-radius:20px;padding:3px 9px;font-size:10.5px;text-decoration:none;">&#9993; Email</a>'; if(!b.pending) ctBtns+=' <button onclick="event.stopPropagation();go(\'messages\',document.querySelector(\'[data-pg=messages]\'));setTimeout(function(){openMsgThread(\''+b.uid+'\')},400);" style="background:var(--green);color:#fff;border:none;border-radius:20px;padding:3px 9px;font-size:10.5px;cursor:pointer;">&#128172; Message</button>'; ctBtns+='</div>'; } return ctBtns; })()}
       </div>
@@ -24525,13 +24525,31 @@ async function _aicLoad(uid, msg){
   if (j.planPaused === 'consent') state = 'Their Smart Plan is paused until you confirm they OK\u2019d calls and texts.';
   // Folds up: the open/closed choice is remembered on this device. Opens by itself while a call is
   // going, or when there's a message to show.
+  // AI follow-up: off until someone turns it on. Then the AI reaches out right away and keeps
+  // following up on a schedule (4 months) until they reply, book or ask to stop.
+  var fo = j.follow || {}, followHtml = '';
+  if (!j.dnc && j.consent && j.follow) {
+    var fWhen = function(ms){ try { return new Date(ms).toLocaleString('en-US',{weekday:'short',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}); } catch(e){ return ''; } };
+    var fEnd = { talked:'Ended: they talked with the AI. Take it from here.', done:'Ended: the schedule finished with no reply.', agent:'Ended: you took over.', agent_off:'Turned off.',
+      stopped:'Ended: they asked to stop.', no_consent:'Ended: no OK for calls and texts on file.', no_phone:'Ended: no phone number.' }[fo.end] || '';
+    var fState = fo.on
+      ? ('On · touch '+Math.min((fo.step||0)+1, fo.steps||10)+' of '+(fo.steps||10)+(fo.nextAt ? ' · next '+fWhen(fo.nextAt) : '')+(j.aiPaused ? ' · on hold: Pause all AI is on' : ''))
+      : (fEnd || 'Off. Turn it on and the AI reaches out right away, then follows up for up to 4 months until they reply.');
+    followHtml = '<div style="border:1px solid var(--border);border-radius:var(--r-sm);padding:9px 11px;margin-bottom:8px;background:'+(fo.on?'#E6F4F1':'var(--surface)')+';">'
+      + '<label style="display:flex;align-items:center;gap:8px;font-size:13px;font-weight:700;cursor:pointer;"><input type="checkbox" id="aif-on-'+uid+'"'+(fo.on?' checked':'')+' onchange="_aifSet(\''+uid+'\',this.checked)" style="width:17px;height:17px;"/>AI follow-up</label>'
+      + '<div style="font-size:11.5px;color:var(--text3);margin:3px 0 7px 25px;">'+_aicEsc(fState)+'</div>'
+      + '<textarea id="aif-note-'+uid+'" rows="2" onchange="_aifNote(\''+uid+'\')" placeholder="What should the AI talk about? (optional)" style="width:100%;box-sizing:border-box;font-size:12.5px;padding:7px 9px;border:1px solid var(--border);border-radius:var(--r-sm);font-family:inherit;">'+_aicEsc(fo.note||'')+'</textarea>'
+      + '</div>';
+  }
   var openPref = null; try { openPref = localStorage.getItem('nt_aic_box_open'); } catch(e){}
   var isOpen = busy || !!msg || openPref !== '0';
   var count = (j.calls || []).length + (j.texts || []).length;
   host.innerHTML = '<details id="aic-box-'+uid+'"'+(isOpen?' open':'')+' ontoggle="try{localStorage.setItem(\'nt_aic_box_open\',this.open?\'1\':\'0\')}catch(e){}">'
     + '<summary style="list-style:none;cursor:pointer;display:flex;align-items:center;gap:6px;margin-bottom:6px;">'
-    + '<div style="font-size:12.5px;font-weight:700;color:var(--text2);flex:1;">&#128222; AI calls &amp; texts'+(count?' <span style="font-weight:500;color:var(--text3);">('+count+')</span>':'')+'</div>'
+    + '<div style="font-size:12.5px;font-weight:700;color:var(--text2);flex:1;">&#128222; AI calls &amp; texts'+(count?' <span style="font-weight:500;color:var(--text3);">('+count+')</span>':'')
+    + (fo.on ? ' <span style="font-size:10.5px;font-weight:700;background:#0F766E;color:#fff;border-radius:20px;padding:1px 8px;margin-left:4px;">AI on</span>' : '')+'</div>'
     + '<span class="aic-hs" style="font-size:11px;color:var(--text3);">'+(isOpen?'Hide':'Show')+' \u25BE</span></summary>'
+    + followHtml
     + '<div style="display:flex;align-items:center;gap:6px;margin-bottom:6px;flex-wrap:wrap;">' + btns + '</div>'
     + (state ? '<div style="font-size:11.5px;color:var(--text3);margin-bottom:6px;">'+_aicEsc(state)+'</div>' : '')
     + '<div id="aic-msg-'+uid+'" style="font-size:12px;color:var(--text2);'+(msg?'':'display:none;')+'margin-bottom:6px;">'+_aicEsc(msg||'')+'</div>'
@@ -24567,6 +24585,21 @@ async function _aicConsent(uid){
     _aicLoad(uid, j.resumed ? 'Saved. Their Smart Plan picked back up.' : 'Saved. The AI can call them now.');
   } catch(e){ spToast(e.message); }
 }
+async function _aifSet(uid, on){
+  var n = document.getElementById('aif-note-'+uid);
+  try {
+    await _socialApi('/api/v1/ai-follow', 'POST', { clientId: uid, on: !!on, note: n ? n.value : undefined });
+    var b = (allBuyers||myBuyers||[]).find(function(x){ return x.uid===uid; }); if (b) b.aiFollowOn = !!on;
+    _aicLoad(uid, on ? 'AI follow-up is on. The first call goes out within a minute (during calling hours).' : 'AI follow-up is off.');
+  } catch(e){ spToast(e.message); _aicLoad(uid); }
+}
+window._aifSet = _aifSet;
+async function _aifNote(uid){
+  var n = document.getElementById('aif-note-'+uid); if (!n) return;
+  try { await _socialApi('/api/v1/ai-follow', 'POST', { clientId: uid, note: n.value }); if (typeof showToast==='function') showToast('Saved.'); }
+  catch(e){ spToast(e.message); }
+}
+window._aifNote = _aifNote;
 async function _aicTakeover(uid, stop){
   try {
     await _socialApi('/api/v1/ai-calls/takeover', 'POST', { clientId: uid, stop: stop });
@@ -27133,7 +27166,21 @@ function _aicPlanPaint(j){
     // Your choice: hear about every text that comes in, or only when it matters (booked, call me, a question, stop).
     + '<label style="display:flex;align-items:flex-start;gap:8px;margin:0 0 8px;cursor:pointer;"><input type="checkbox" id="aic-pushall" '+((userProfile && userProfile.aiTextPushAll) ? 'checked ' : '')+'onchange="_aicPushAll(this)" style="width:16px;height:16px;margin-top:2px;"/>'
     + '<span>Tell me every time a lead texts my AI number. <span style="color:var(--text3);">Off: you hear only when it matters (a showing or booking, &ldquo;call me&rdquo;, a question, or stop).</span></span></label>'
+    // One switch that holds every automatic AI call and text, for a vacation or a busy week.
+    + '<label style="display:flex;align-items:flex-start;gap:8px;margin:0 0 8px;cursor:pointer;"><input type="checkbox" id="aic-pauseall" onchange="_aicPauseAll(this)" style="width:16px;height:16px;margin-top:2px;"/>'
+    + '<span><b>Pause all AI</b> <span style="color:var(--text3);">Holds every automatic AI call and text (AI follow-up and Smart Plan AI steps) until you turn this back off. Call with AI on a client card still works.</span></span></label>'
     + (j.tester ? '<div style="font-size:11.5px;color:var(--text3);">Owner number. Not billed.</div>' : '<div style="font-size:11.5px;color:var(--text3);">'+(j.periodEnd ? 'Resets ' + new Date(j.periodEnd).toLocaleDateString('en-US',{month:'short',day:'numeric'}) + '. ' : '')+'Start calls from a client\u2019s card or add an AI call step to a Smart Plan. To cancel, use Manage billing.</div>');
+  _aicPauseLoad();
+}
+async function _aicPauseAll(el){
+  var p = !!el.checked;
+  try { await _socialApi('/api/v1/ai-pause', 'POST', { paused: p }); if (typeof showToast==='function') showToast(p ? 'All automatic AI calls and texts are paused.' : 'AI is back on.'); }
+  catch(e){ el.checked = !p; spToast(e.message); }
+}
+window._aicPauseAll = _aicPauseAll;
+async function _aicPauseLoad(){
+  var el = document.getElementById('aic-pauseall'); if (!el) return;
+  try { var s = await _socialApi('/api/v1/ai-calls/status'); el.checked = !!(s && s.paused); } catch(e){}
 }
 async function _aicPushAll(el){
   var on = !!el.checked;
