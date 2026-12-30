@@ -43000,7 +43000,7 @@ function _sgeDraw(n){
       html+='<div class="'+cls+'" data-id="'+i.id+'"'+tip+' style="position:absolute;'+pos+'height:auto;min-height:'+(i.h*100)+'%;'+fbox+ring+'font:'+((i.fs||10)*sc)+'px/1.2 Helvetica,Arial,sans-serif;color:#000;white-space:pre-wrap;cursor:'+(i.locked?'default':'move')+';">'
         + (i.fmt==='date' && sel && !i.locked && !i.role
           ? '<input type="date" class="sge-date" value="'+partnerEsc((String(i.text||'').match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/)||[]).length ? (function(m){ return m[3]+'-'+('0'+m[1]).slice(-2)+'-'+('0'+m[2]).slice(-2); })(String(i.text).match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/)) : '')+'" style="display:block;width:100%;box-sizing:border-box;font:inherit;padding:0 2px;border:none;background:#EFF6FF;color:#000;outline:none;">'
-          : '<div class="sge-txt" '+(sel&&!i.locked?'contenteditable="true"':'')+(i.kind==='number'?' inputmode="decimal"':'')+' data-ph="'+partnerEsc(i.label||'')+'" style="outline:none;min-height:1em;'+(sel&&!i.locked?'background:#EFF6FF;':(String(i.text||'').trim()?'background:#fff;':''))+'">'+partnerEsc(i.text||'')+'</div>')
+          : '<div class="sge-txt" '+((sel || (_sgeTouch() && !i.role && !i.signedAt && (i.kind==='text'||i.kind==='number'))) && !i.locked?'contenteditable="true"':'')+(i.kind==='number'?' inputmode="decimal"':'')+' data-ph="'+partnerEsc(i.label||'')+'" style="outline:none;min-height:1em;'+(sel&&!i.locked?'background:#EFF6FF;':(String(i.text||'').trim()?'background:#fff;':''))+'">'+partnerEsc(i.text||'')+'</div>')
         + (emptyField && !sel ? '<span style="position:absolute;left:2px;top:0;color:#A0662F;font:'+Math.max(7,(i.fs||10)*sc*0.85)+'px DM Sans,sans-serif;opacity:.75;pointer-events:none;white-space:nowrap;overflow:hidden;max-width:100%;">'+partnerEsc(i.label||'Type here')+'</span>' : '')
         + handle+'</div>';
     } else if (i.kind==='strike') {
@@ -43028,14 +43028,16 @@ function _sgeDraw(n){
     dp.onchange=function(){ var it=_sgeSel(); if (!it) return; var m=String(dp.value||'').match(/^(\d{4})-(\d{2})-(\d{2})$/); it.text=m?m[2]+'/'+m[3]+'/'+m[1]:''; SGE.dirty=true; };
     if (SGE._focus) { SGE._focus=false; if (_sgeTouch()) SGE._focusId=n+':'+(_sgeSel()||{}).id; else { dp.focus(); try { dp.showPicker(); } catch(_){} } }
   }
-  var ed=lay.querySelector('[contenteditable="true"]');
-  if (ed) {
-    ed.oninput=function(){ var it=_sgeSel(); if (!it) return; var t=ed.innerText.replace(/\n+$/,''); if (it.kind==='number') t=t.replace(/\n/g,' '); if (it.bind) it.typed=true;
+  // Each box you can type in (the selected one; on a phone, all of your text boxes, so one tap opens the keyboard).
+  var itemOf=function(ed){ var b=ed.closest('[data-id]'); return b ? SGE.items.find(function(i){ return i.id===b.dataset.id; }) : null; };
+  lay.querySelectorAll('[contenteditable="true"]').forEach(function(ed){
+    ed.oninput=function(){ var it=itemOf(ed); if (!it) return; var t=ed.innerText.replace(/\n+$/,''); if (it.kind==='number') t=t.replace(/\n/g,' '); if (it.bind) it.typed=true;
       it.text=t; SGE.dirty=true; var dm=SGE.dims[it.page]; var lines=Math.max(1, (it.text.match(/\n/g)||[]).length+1); it.h=Math.max(it.h, Math.min(0.5, lines*(it.fs||10)*1.25/dm.h)); };
-    ed.onblur=function(){ if (SGE.drag) return; if (Date.now()-(SGE._focusAt||0) < 1500) return; var it=_sgeSel(); if (it && (it.kind==='text'||it.kind==='number') && !it.field && !it.role && !String(it.text||'').trim()) { SGE.items=SGE.items.filter(function(x){ return x.id!==it.id; }); SGE.sel=null; _sgeDraw(n); _sgeToolbar(); } };
-    // Phones only bring up the keyboard from the tap itself, so there the focus waits for the tap (see _sgeWire).
-    if (SGE._focus) { SGE._focus=false; SGE._focusAt=Date.now(); if (_sgeTouch()) SGE._focusId=n+':'+(_sgeSel()||{}).id; else _sgeCaret(ed); }
-  }
+    ed.onblur=function(){ if (SGE.drag) return; if (Date.now()-(SGE._focusAt||0) < 1500) return; var it=itemOf(ed); if (it && (it.kind==='text'||it.kind==='number') && !it.field && !it.role && !String(it.text||'').trim()) { SGE.items=SGE.items.filter(function(x){ return x.id!==it.id; }); if (SGE.sel===it.id) SGE.sel=null; _sgeDraw(n); _sgeToolbar(); } };
+  });
+  var ed=SGE.sel ? lay.querySelector('[data-id="'+String(SGE.sel).replace(/"/g,'')+'"] [contenteditable="true"]') : null;
+  // Phones only bring up the keyboard from the tap itself, so there the focus waits for the tap (see _sgeWire).
+  if (ed && SGE._focus) { SGE._focus=false; SGE._focusAt=Date.now(); if (_sgeTouch()) SGE._focusId=n+':'+SGE.sel; else _sgeCaret(ed); }
 }
 function _sgeTouch(){ try { return !!(window.matchMedia && matchMedia('(pointer:coarse)').matches); } catch(_){ return false; } }
 function _sgeCaret(ed){ ed.focus(); try { var r=document.createRange(); r.selectNodeContents(ed); r.collapse(false); var s=window.getSelection(); s.removeAllRanges(); s.addRange(r); } catch(_){} }
@@ -43150,6 +43152,8 @@ function _sgeWire(){
     if (el && (e.target.closest('[contenteditable="true"]') || e.target.closest('.sge-date'))) {   // typing in a text box or picking a date: a drag still moves it
       var ti=SGE.items.find(function(i){ return i.id===el.dataset.id; });
       if (ti && !ti.locked && !ti.auto && !ti.signedAt) SGE.drag={ id:ti.id, mode:'move', sx:e.clientX, sy:e.clientY, ox:ti.x, oy:ti.y, ow:ti.w, oh:ti.h, rw:rect.width, rh:rect.height, moved:false, was:true, typing:true };
+      // A phone tap on another of your boxes: it becomes the selected one without a redraw, so the keyboard opens on this tap.
+      if (ti && SGE.sel!==ti.id) { SGE.sel=ti.id; SGE._picked=ti.id; SGE._focusAt=Date.now(); _sgeToolbar(); }
       return;
     }
     if (el) {
@@ -43188,7 +43192,8 @@ function _sgeWire(){
     if (SGE.pend && (Math.abs(e.clientX-SGE.pend.x)>8 || Math.abs(e.clientY-SGE.pend.y)>8)) SGE.pend=null;
     var dg=SGE.drag; if (!dg) return;
     var it=SGE.items.find(function(i){ return i.id===dg.id; }); if (!it) return;
-    if (!dg.moved && dg.mode!=='strike' && Math.abs(e.clientX-dg.sx)<4 && Math.abs(e.clientY-dg.sy)<4) return;
+    var thr=(dg.typing && _sgeTouch()) ? 10 : 4;   // a finger tap wiggles: on a phone a typing tap isn't a drag
+    if (!dg.moved && dg.mode!=='strike' && Math.abs(e.clientX-dg.sx)<thr && Math.abs(e.clientY-dg.sy)<thr) return;
     var prev={ x:it.x, y:it.y, w:it.w, h:it.h };
     if (dg.mode!=='strike' && !dg.hits) dg.hits=_sgeHits(it);   // what it already overlapped when the drag began
     if (dg.mode==='strike') {
