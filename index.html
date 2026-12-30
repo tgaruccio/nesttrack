@@ -47205,7 +47205,7 @@ var SP_CHANNELS = {
   setstatus:   { label:'Change status',      icon:'🔀', color:'#A0662F', bg:'#FBF1E4', desc:'Move to a pipeline stage (cold, nurture…)' },
   setsegment:  { label:'Change segment',     icon:'🏷️', color:'#7C3AED', bg:'#F3E8FF', desc:'Re-tag the contact into a segment' },
   todo:        { label:'To-do for you',      icon:'\u2705', color:'#2F6B57', bg:'#EEF5F1', desc:'Adds a to-do to your list (call them, drop off a gift\u2026)' },
-  aicall:      { label:'AI call',            icon:'\uD83E\uDD16', color:'#0F766E', bg:'#E6F4F1', desc:'Your AI assistant calls them and tries to book you' }
+  aicall:      { label:'AI outreach',        icon:'\uD83E\uDD16', color:'#0F766E', bg:'#E6F4F1', desc:'Your AI assistant calls or texts them and tries to book you' }
 };
 // The AI call step only shows for accounts with AI calling turned on.
 var _aicOk = false;
@@ -53840,7 +53840,8 @@ function _spStepCard(s,i){
   else if(s.channel==='setstatus'){ _rdy=!!(s.newStatus&&s.newStatus.trim()); _rdyLabel=_rdy?('✓ Move to: '+s.newStatus):'⚠ Pick a status — tap Edit'; }
   else if(s.channel==='setsegment'){ _rdy=!!(s.newSegment&&s.newSegment.trim()); _rdyLabel=_rdy?('✓ Set segment: '+s.newSegment):'⚠ Pick a segment — tap Edit'; }
   else if(s.channel==='todo'){ _rdy=!!(s.content&&s.content.trim()); _rdyLabel=_rdy?('✓ '+s.content):'⚠ Say what to do — tap Edit'; }
-  else if(s.channel==='aicall'){ _rdy=true; _rdyLabel='✓ AI calls them 9am–8pm Eastern, if they OK\u2019d calls'; }
+  else if(s.channel==='aicall'){ _rdy=true; var _aim={call:'AI calls them',text:'AI texts them'}[s.aiMode]||'AI decides: call or text';
+    _rdyLabel='✓ '+_aim+(s.aiNote&&s.aiNote.trim()?' · about: '+s.aiNote.trim().slice(0,60)+(s.aiNote.trim().length>60?'…':''):''); }
   else { _rdy=!!(s.content&&s.content.trim()); _rdyLabel=_rdy?'✓ Zapier step ready':'⚠ Add a label — tap Edit'; }
   return '<div style="background:var(--surface);border:0.5px solid var(--border);border-left:3px solid '+c.color+';border-radius:var(--r);padding:12px 16px;">'
     +'<div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px;">'
@@ -54101,9 +54102,17 @@ function spEditStep(i){
         +'<div style="font-size:11px;color:var(--text3);margin-top:6px;">{first}, {last} and {years} fill in.</div>';
     } else if(s.channel==='aicall'){
       inner=hdr
-        +'<div style="font-size:12px;color:var(--text2);line-height:1.6;margin-bottom:12px;background:#E6F4F1;border-radius:var(--r-sm);padding:12px 13px;">When a contact reaches this step, your AI assistant <strong>calls them</strong> and tries to book a quick call or a meeting at the property with you. The summary, recording and result land on their client card.</div>'
+        +'<div style="font-size:12px;color:var(--text2);line-height:1.6;margin-bottom:12px;background:#E6F4F1;border-radius:var(--r-sm);padding:12px 13px;">When a contact reaches this step, your AI assistant <strong>reaches out</strong> and works toward a quick call or a meeting with you. The summary and result land on their client card.</div>'
+        +'<label style="font-size:12px;font-weight:700;color:var(--text3);">How</label>'
+        +'<select id="sp-step-aimode" style="width:100%;font-size:13px;padding:9px 10px;margin:4px 0 4px;border:1px solid var(--border);border-radius:var(--r-sm);background:var(--surface);">'
+          +[['auto','Let AI decide'],['call','Call'],['text','Text']].map(function(o){ return '<option value="'+o[0]+'"'+((s.aiMode||'auto')===o[0]?' selected':'')+'>'+o[1]+'</option>'; }).join('')
+        +'</select>'
+        +'<div style="font-size:11px;color:var(--text3);margin-bottom:12px;">Let AI decide calls first, and if no one answers it follows up by text. Someone who keeps missing calls but texts back gets a text.</div>'
+        +'<label style="font-size:12px;font-weight:700;color:var(--text3);">What should the AI talk about? <span style="font-weight:400;">(optional)</span></label>'
+        +'<textarea id="sp-step-ainote" rows="3" placeholder="e.g. I reached out before about selling their home. Ask if they\u2019re still thinking about it." style="width:100%;box-sizing:border-box;font-size:13px;padding:9px 10px;margin:4px 0 4px;border:1px solid var(--border);border-radius:var(--r-sm);font-family:inherit;">'+partnerEsc(s.aiNote||'')+'</textarea>'
+        +'<div style="font-size:11px;color:var(--text3);margin-bottom:12px;">Left blank, the AI goes by what the lead asked for and your past calls and texts with them.</div>'
         +'<div style="font-size:11.5px;color:var(--text3);line-height:1.65;margin-bottom:12px;">'
-          +'&bull; Calls go out <strong>9am&ndash;8pm Eastern</strong>. After hours, the plan waits and calls at the next opening.<br>'
+          +'&bull; Calls go out <strong>9am&ndash;8pm</strong>, texts 8am&ndash;9pm, your time. After hours, the plan waits for the next opening.<br>'
           +'&bull; Only people who <strong>OK\u2019d calls and texts</strong>. If there\u2019s no OK on file, the plan pauses and you\u2019re alerted to confirm it.<br>'
           +'&bull; If they book, want to talk, or say no thanks, the plan <strong>pauses</strong> and you take it from there.<br>'
           +'&bull; Never more than one AI call to the same person every 4 hours.</div>'
@@ -54324,6 +54333,10 @@ function spSaveStep(i){
     if(subjEl) s.emailSubject=subjEl.value;
     var emailEl=document.getElementById('sp-step-email');
     if(emailEl) s.emailBody=emailEl.value;
+    var aiModeEl=document.getElementById('sp-step-aimode');
+    if(aiModeEl) s.aiMode=aiModeEl.value||'auto';
+    var aiNoteEl=document.getElementById('sp-step-ainote');
+    if(aiNoteEl) s.aiNote=aiNoteEl.value.trim();
   }
   document.getElementById('sp-edit-overlay').remove();
   spRenderCanvas();
