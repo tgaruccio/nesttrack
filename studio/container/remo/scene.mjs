@@ -12,7 +12,11 @@ fs.copyFileSync(job + '/src.mp4', serve + '/public/src.mp4');
 const browserExecutable = process.env.CHROME_PATH || undefined;
 const t = Date.now();
 const composition = await selectComposition({ serveUrl: serve, id: 'Scene', inputProps: props, browserExecutable });
-await renderMedia({ composition, serveUrl: serve, codec: 'h264', crf: 18, concurrency: Number(process.env.SCENE_CONCURRENCY || 2),
-  outputLocation: job + '/scene.mp4', inputProps: props, browserExecutable, chromiumOptions: { gl: 'swangle' } });
+await renderMedia({ composition, serveUrl: serve, codec: 'h264', crf: 18, concurrency: Number(process.env.SCENE_CONCURRENCY || 1),   // one tab: less memory, and on 2 processors no slower
+  outputLocation: job + '/scene.mp4', inputProps: props, browserExecutable, chromiumOptions: { gl: 'swangle' },
+  // Remotion's frame caches default to about half of all memory; on the 8 GB editing server a heavy scene then ran out
+  // of room and crashed ("Page crashed!"). Capped, the scene renders the same picture in far less memory.
+  offthreadVideoCacheSizeInBytes: Number(process.env.SCENE_VIDEO_CACHE || 768 * 1024 * 1024),
+  mediaCacheSizeInBytes: Number(process.env.SCENE_MEDIA_CACHE || 512 * 1024 * 1024) });
 fs.rmSync(serve, { recursive: true, force: true });
 console.log(JSON.stringify({ rendered: job + '/scene.mp4', seconds: (Date.now() - t) / 1000 }));

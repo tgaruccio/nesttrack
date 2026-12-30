@@ -10,7 +10,7 @@ HEAD /media/<mid>            200 if this engine already has the file
 POST /media/<mid>            body = the file (streamed)
 GET  /health                 -> {"ok":true}
 """
-import asyncio, json, os, resource, subprocess, time, re, uuid
+import asyncio, concurrent.futures, json, os, resource, subprocess, threading, time, re, uuid
 
 import render as R
 MEDIA = R.MEDIA_DIR
@@ -349,12 +349,13 @@ def _add_scenes(ep, out_dir, scenes, args, name="out"):
         brand = json.load(open(ep)).get("brand")
     except Exception:
         brand = None
-    done = []
+    # Prepare every scene (its footage and data), then build them. One at a time: a scene peaks near 6 GB, so two
+    # at once would not fit on the editing server (SCENES_AT_ONCE can raise it on a bigger one).
+    jobs = []
     for k, sc in enumerate(scenes):
-        _prog("scenes", i=k + 1, n=len(scenes))
         props, a, b = _scene_props(sc, comp, F["fps"], F["width"], F["height"])
         if isinstance(brand, dict):
-            props["brand"] = {k: brand[k] for k in ("accent", "base") if isinstance(brand.get(k), str) and re.match(r"^#[0-9A-Fa-f]{6}$", brand[k])}
+            props["brand"] = {kk: brand[kk] for kk in ("accent", "base") if isinstance(brand.get(kk), str) and re.match(r"^#[0-9A-Fa-f]{6}$", brand[kk])}
         jd = os.path.join(out_dir, "%s_scene%d" % (name, k))
         os.makedirs(jd, exist_ok=True)
         subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", "%.4f" % (a / 1000.0), "-i", os.path.join(clean, "render.mp4"),
@@ -362,12 +363,30 @@ def _add_scenes(ep, out_dir, scenes, args, name="out"):
                         os.path.join(jd, "src.mp4")], check=True)
         with open(os.path.join(jd, "props.json"), "w") as f:
             json.dump(props, f)
-        env = dict(os.environ, CHROME_PATH=os.environ.get("CHROME_PATH", "/usr/bin/chromium"))
-        rr = subprocess.run(["node", os.path.join(REMO_DIR, "scene.mjs"), jd], capture_output=True, text=True, env=env)
-        if rr.returncode != 0 or not os.path.exists(os.path.join(jd, "scene.mp4")):
-            tail = [l for l in (rr.stderr or rr.stdout or "").splitlines() if l.strip()][-1:] or ["unknown error"]
-            raise RuntimeError(("Animated scene %d did not render: %s" % (k + 1, tail[0]))[:300])
-        done.append((os.path.join(jd, "scene.mp4"), a / 1000.0, b / 1000.0))
+        jobs.append((k, jd, a, b))
+    env = dict(os.environ, CHROME_PATH=os.environ.get("CHROME_PATH", "/usr/bin/chromium"))
+    at_once = int(os.environ.get("SCENES_AT_ONCE") or 1)
+    finished = [0]
+    lock = threading.Lock()
+
+    def build(job):
+        k, jd, a, b = job
+        # A one-off crash (the browser running out of room) gets one more try before the video fails.
+        for attempt in (1, 2):
+            rr = subprocess.run(["node", os.path.join(REMO_DIR, "scene.mjs"), jd], capture_output=True, text=True, env=env)
+            if rr.returncode == 0 and os.path.exists(os.path.join(jd, "scene.mp4")):
+                break
+            if attempt == 2:
+                lines = [l.strip() for l in (rr.stderr or rr.stdout or "").splitlines() if l.strip()]
+                why = [l for l in lines if "Error" in l or "error" in l][:1] or lines[-1:] or ["unknown error"]
+                raise RuntimeError(("Animated scene %d did not render: %s" % (k + 1, why[0]))[:300])
+        with lock:
+            finished[0] += 1
+            _prog("scenes", i=finished[0], n=len(jobs))
+        return (os.path.join(jd, "scene.mp4"), a / 1000.0, b / 1000.0)
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, min(at_once, len(jobs)))) as ex:
+        done = list(ex.map(build, jobs))
     # Overlay every scene at its place; the finished video's sound (voice, sound effects) is kept as it is.
     out = os.path.join(out_dir, name, "render.mp4")
     ins, g, last = ["-i", out], "", "[0:v]"
@@ -493,6 +512,43 @@ def _first_frame_fix(path):
         return 0
 
 
+def _stream_secs(path, sel):
+    """Exact length of one stream: frames / frame rate for video, samples / 48000 for audio (decoded, not guessed)."""
+    if sel == "v":
+        r = subprocess.run(["ffprobe", "-v", "error", "-count_frames", "-select_streams", "v:0", "-show_entries",
+                            "stream=nb_read_frames,r_frame_rate", "-of", "csv=p=0", path], capture_output=True, text=True)
+        try:
+            rate, n = r.stdout.strip().split(",")[:2]
+            a, b = rate.split("/")
+            return int(n) / (float(a) / float(b or 1))
+        except (ValueError, ZeroDivisionError):
+            return 0.0
+    r = subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-map", "0:a:0", "-ac", "1", "-ar", "48000", "-f", "s16le", "-"],
+                       capture_output=True)
+    return len(r.stdout) / 2 / 48000.0
+
+
+def _match_lengths(path):
+    """Every finished video: the picture must run exactly as long as the sound. If it comes up short (a scene or the
+    last shot ended early) the last frame is held; if it runs long, it is trimmed. Returns the seconds fixed (+ held,
+    - trimmed), or 0 when they already match within a frame."""
+    try:
+        v, a = _stream_secs(path, "v"), _stream_secs(path, "a")
+        if not v or not a or abs(a - v) < 0.034:
+            return 0
+        tmp = path + ".len.mp4"
+        vf = ("tpad=stop_mode=clone:stop_duration=%.3f," % (a - v + 0.1) if a > v else "") + "trim=end=%.4f,setpts=PTS-STARTPTS" % a
+        r = subprocess.run(["ffmpeg", "-hide_banner", "-y", "-i", path, "-vf", vf, "-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
+                            "-pix_fmt", "yuv420p", "-c:a", "copy", "-movflags", "+faststart", tmp], capture_output=True, text=True, timeout=1800)
+        if r.returncode != 0 or not os.path.exists(tmp):
+            return 0
+        os.replace(tmp, path)
+        return round(a - v, 2)
+    except Exception as e:
+        print("length check:", e, flush=True)
+        return 0
+
+
 def _render_one(edit, scenes, out_dir, name, final, media):
     _prog("prepare")
     _prepare(edit, media, out_dir)
@@ -523,7 +579,12 @@ def _render_one(edit, scenes, out_dir, name, final, media):
         _add_scenes(ep, out_dir, scenes, args, name)
     _prog("final")
     fixed = _first_frame_fix(out)
+    matched = _match_lengths(out)
     findings = list(info.get("findings") or [])
+    if matched:
+        findings.append({"level": "info", "code": "length_matched",
+                         "message": "The picture ran %.2f s %s than the sound, so it was matched to the sound."
+                                    % (abs(matched), "shorter" if matched > 0 else "longer")})
     if fixed:
         findings.append({"level": "warn", "code": "first_frame_black",
                          "message": "The video opened on %.2f s of black, so its cover and feed preview would have been black. "
@@ -703,6 +764,30 @@ async def handle_media_put(req):
     return web.json_response({"ok": True})
 
 
+# The light working copy (see ensure_proxy) moves between this agent's two editing servers through storage:
+# the transcribe server makes it during the stutter check, the render server takes it instead of making it again.
+async def handle_proxy_head(req):
+    mid = _mid(req.match_info["mid"])
+    return web.Response(status=200 if mid and os.path.exists(os.path.join(MEDIA, mid + ".proxy.mp4")) else 404)
+
+
+async def handle_proxy_get(req):
+    mid = _mid(req.match_info["mid"])
+    px = os.path.join(MEDIA, mid + ".proxy.mp4") if mid else ""
+    if not px or not os.path.exists(px):
+        return web.Response(status=404)
+    return web.FileResponse(px, headers={"Content-Type": "video/mp4"})
+
+
+async def handle_proxy_put(req):
+    mid = _mid(req.match_info["mid"])
+    if not mid:
+        return web.json_response({"ok": False, "error": "bad id"}, status=400)
+    _tidy()
+    await _save_body(req, os.path.join(MEDIA, mid + ".proxy.mp4"))
+    return web.json_response({"ok": True})
+
+
 async def handle_health(_req):
     return web.json_response({"ok": True, "jobs": len(JOBS)})
 
@@ -722,6 +807,9 @@ def main():
     app.router.add_delete("/jobs/{jid}", handle_job_delete)
     app.router.add_route("HEAD", "/media/{mid}", handle_media_head)
     app.router.add_post("/media/{mid}", handle_media_put)
+    app.router.add_route("HEAD", "/media/{mid}/proxy", handle_proxy_head)
+    app.router.add_get("/media/{mid}/proxy", handle_proxy_get)
+    app.router.add_post("/media/{mid}/proxy", handle_proxy_put)
     web.run_app(app, host="0.0.0.0", port=8080)
 
 

@@ -52354,7 +52354,9 @@ function _nstHtml(){
             + '<button class="nst-dots" title="More" onclick="event.stopPropagation();nstMenu(\''+p.id+'\')">⋯</button>'
             + (_nst.menu===p.id ? '<div class="nst-menu" onclick="event.stopPropagation()"><button onclick="nstDeleteId(\''+p.id+'\')">Delete video</button><button onclick="nstMenu(\'\')">Cancel</button></div>' : '')
             + '</div>'
-            + '<div class="adx-body"><div class="adx-nm">'+partnerEsc(p.title)+'</div><div class="adx-sub">'+_nstStateTag(p.state)+new Date(p.updatedAt).toLocaleDateString()+'</div></div></div>';
+            + '<div class="adx-body"><div class="adx-nm">'+partnerEsc(p.title)+'</div><div class="adx-sub">'+_nstStateTag(p.state)+new Date(p.updatedAt).toLocaleDateString()+'</div>'
+            + (p.waitFor ? '<div class="adx-sub" style="margin-top:3px;">Waiting for your “'+partnerEsc(p.waitFor)+'” video to finish. It starts on its own.</div>' : '')
+            + '</div></div>';
         }).join('')+'</div>' : '<div class="soc-empty"><h3>No videos yet</h3><p>Start one and drop your clips and photos in.</p></div>');
   }
   var pr=_nst.pr; if(!pr) return '<div class="soc-msg">Opening…</div>';
@@ -52542,7 +52544,8 @@ async function nstMake(){
   if(hd && hd.value!==(pr.edit||{}).headline) patch.headline=hd.value;
   try {
     if(Object.keys(patch).length) await _nstApi('/v1/projects/'+pr.id+'/edit','POST',patch);
-    var j=await _nstApi('/v1/projects/'+pr.id+'/render','POST',{});
+    // The agent pressed the button: full quality, and it counts as asking (even if nothing changed).
+    var j=await _nstApi('/v1/projects/'+pr.id+'/render','POST',{ final:true, again:true });
     _nst.pr=j.project; _nstRedraw(); nstRefresh();
   } catch(e){ _socToast(e.message); }
 }
@@ -52706,13 +52709,24 @@ async function nstLoad(){
   if(_nst.loading) return; _nst.loading=true;
   try { var j=await _nstApi('/v1/projects'); _nst.list=j.projects||[]; _nst.err=''; try { var ju=await _nstApi('/v1/usage'); _nst.usage=ju.usage; if(ju.brand) _nst.brand=ju.brand; } catch(e){} }
   catch(e){ _nst.err=e.message; }
-  _nst.loading=false; _nstRedraw();
+  _nst.loading=false;
+  // Redraw only when something changed, and never in the middle of a click or with a menu open,
+  // so a refresh can't swallow a tap on a card.
+  var key=JSON.stringify([_nst.list, _nst.err, _nst.usage]);
+  if(key!==_nst.listKey || !document.querySelector('#nst-root .adx-grid, #nst-root .soc-empty')){
+    if(_nst.pressing || _nst.menu){ _nst.redrawLater=true; }
+    else { _nst.listKey=key; _nstRedraw(); }
+  }
   // While anything is uploading, transcribing or editing, the cards keep themselves up to date.
   if(_nst.listTimer){ clearTimeout(_nst.listTimer); _nst.listTimer=null; }
   var busy=(_nst.list||[]).some(function(p){ return NST_BUSY[p.state]; });
   if(busy && !_nst.open) _nst.listTimer=setTimeout(function(){ _nst.listTimer=null; if(!_nst.open && document.getElementById('nst-root')) nstLoad(); }, 6000);
 }
 var NST_BUSY={ editing:1, transcribing:1, checking:1, waiting:1, waiting_edit:1, uploading:1 };
+// A press in progress holds back list redraws until it ends.
+document.addEventListener('pointerdown', function(e){ var r=document.getElementById('nst-root'); if(r && r.contains(e.target)) _nst.pressing=true; }, true);
+document.addEventListener('pointerup', function(){ if(!_nst.pressing) return; _nst.pressing=false; setTimeout(function(){ if(_nst.redrawLater && !_nst.open && !_nst.menu){ _nst.redrawLater=false; _nst.listKey=''; _nstRedraw(); } }, 350); }, true);
+document.addEventListener('pointercancel', function(){ _nst.pressing=false; }, true);
 var NST_STATE={ editing:['Editing','run'], transcribing:['Transcribing','run'], checking:['Checking for stutters','run'], waiting:['Waiting','wait'],
   waiting_edit:['Waiting to edit','wait'], uploading:['Uploading','run'], complete:['Complete','done'], ready:['Ready to edit','ready'],
   attention:['Needs attention','bad'], empty:['Add clips','wait'] };

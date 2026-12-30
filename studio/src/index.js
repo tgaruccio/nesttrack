@@ -42,10 +42,13 @@ export class AgentStudio extends DurableObject {
 
   async list() {
     const ids = await this._ids(); const out = [];
-    const run = await this._get('running', null), q = await this._get('queue', []);
-    // One job runs at a time per agent: each card says where its video stands.
+    const runs = await this._runs(), q = await this._get('queue', []);
+    // Each card says where its video stands.
     const state = (x) => {
-      if (run && run.job.pid === x.id) return run.job.type === 'render' ? 'editing' : run.job.type === 'check' ? 'checking' : 'transcribing';
+      const mine = runs.filter(r => r.job.pid === x.id);
+      if (mine.some(r => r.job.type === 'render')) return 'editing';
+      if (mine.some(r => r.job.type === 'transcribe')) return 'transcribing';
+      if (mine.some(r => r.job.type === 'check')) return 'checking';
       const qj = q.find(j => j.pid === x.id && j.type !== 'check');
       if (qj) return qj.type === 'render' ? 'waiting_edit' : 'waiting';
       const ms = x.order.map(i => x.media[i]).filter(Boolean);
@@ -55,10 +58,22 @@ export class AgentStudio extends DurableObject {
       if (ms.some(m => m.kind === 'video') && ms.every(m => m.kind !== 'video' || m.status === 'ready')) return 'ready';
       return 'empty';
     };
-    for (const id of ids) {
-      const x = await this.ctx.storage.get('p:' + id); if (!x) continue;
+    const all = [];
+    for (const id of ids) { const x = await this.ctx.storage.get('p:' + id); if (x) all.push(x); }
+    const titleOf = (pid) => ((all.find(p => p.id === pid) || {}).title || '');
+    // A waiting video says what it waits for: the video ahead of it in its lane.
+    const waitFor = (x) => {
+      const qj = q.find(j => j.pid === x.id && j.type !== 'check'); if (!qj) return '';
+      const r = runs.find(rr => laneOf(rr.job) === laneOf(qj));
+      if (r && r.job.pid !== x.id) return titleOf(r.job.pid);
+      const ahead = q.find(j => laneOf(j) === laneOf(qj) && j.pid !== x.id);
+      return ahead && q.indexOf(ahead) < q.indexOf(qj) ? titleOf(ahead.pid) : '';
+    };
+    for (const x of all) {
+      const st = state(x);
       out.push({ id: x.id, title: x.title, cardId: x.cardId || '', updatedAt: x.updatedAt, count: x.order.length,
-        thumb: (x.media[x.order[0]] || {}).thumb || '', rendered: !!(x.render && x.render.status === 'ready'), state: state(x) });
+        thumb: (x.media[x.order[0]] || {}).thumb || '', rendered: !!(x.render && x.render.status === 'ready'), state: st,
+        waitFor: st === 'waiting' || st === 'waiting_edit' ? waitFor(x) : '' });
     }
     return out.sort((a, b) => b.updatedAt - a.updatedAt);
   }
@@ -80,15 +95,15 @@ export class AgentStudio extends DurableObject {
     // A job that is neither running nor waiting (cut off by a server update) is shown as stopped, so it can be tried again.
     const r = pr.render;
     if (r && (r.status === 'rendering' || r.status === 'queued') && Date.now() - (r.startedAt || r.queuedAt || 0) > 120000) {
-      const run = await this._get('running', null), q = await this._get('queue', []);
-      const live = (run && run.job.pid === pid && run.job.type === 'render') || q.some(j => j.pid === pid && j.type === 'render');
+      const runs = await this._runs(), q = await this._get('queue', []);
+      const live = runs.some(x => x.job.pid === pid && x.job.type === 'render') || q.some(j => j.pid === pid && j.type === 'render');
       if (!live) { pr.render = Object.assign({}, r, { status: 'error', error: 'It was stopped part way' }); await this._put(pr); }
     }
     for (const mid of pr.order) {
       const m = pr.media[mid];
       if (m && m.kind === 'video' && (m.status === 'transcribing' || m.status === 'queued') && Date.now() - (m.startedAt || m.addedAt || 0) > 120000) {
-        const run = await this._get('running', null), q = await this._get('queue', []);
-        const live = (run && run.job.mid === mid) || q.some(j => j.mid === mid);
+        const runs = await this._runs(), q = await this._get('queue', []);
+        const live = runs.some(x => x.job.mid === mid) || q.some(j => j.mid === mid);
         if (!live) { m.status = 'error'; m.error = 'Transcription was stopped part way. Remove it and add it again.'; await this._put(pr); }
       }
     }
@@ -239,8 +254,12 @@ export class AgentStudio extends DurableObject {
     if (pr.render.seenV === v) return;
     pr.render.seenV = v; await this._put(pr);
   }
-  async startRender(pid, final) {
+  async startRender(pid, final, again) {
     const pr = await this._p(pid); if (!pr) return { error: 'Video not found.' };
+    // One render per edit: the same edit, unchanged, is not rendered again unless the agent asked (again: true).
+    const editKey = keyOf(pr.edit || {});
+    if (!again && pr.render && pr.render.status === 'ready' && pr.render.editKey === editKey)
+      return { error: 'Nothing has changed since the last render, so it was not made again. Tell the agent what you would change; render again only after they ask and you save the change.' };
     const day = new Date().toISOString().slice(0, 10), rd = pr.renderDay && pr.renderDay.d === day ? pr.renderDay : { d: day, n: 0 };
     if (rd.n >= MAX_RENDERS_DAY) return { error: 'This video has been made ' + MAX_RENDERS_DAY + ' times today. Try again tomorrow, or start a new video.' };
     const ch = await this._renderCharge(pr), u = await this.usage();
@@ -253,7 +272,7 @@ export class AgentStudio extends DurableObject {
     if (vids.some(m => m.status !== 'ready')) return { error: 'Wait for every video to finish transcribing.' };
     try { buildDoc(pr, Object.assign(defaultEdit(pr), pr.edit || {}), await this._transcripts(pr)); }
     catch (err) { return { error: String(err.message || err).slice(0, 300) }; }
-    pr.render = Object.assign({}, pr.render || {}, { status: 'queued', queuedAt: Date.now(), error: '', progress: null, n: ch.n, paid: !!ch.sec, fix: !!ch.fix });
+    pr.render = Object.assign({}, pr.render || {}, { status: 'queued', queuedAt: Date.now(), error: '', progress: null, n: ch.n, paid: !!ch.sec, fix: !!ch.fix, editKey });
     rd.n += 1; pr.renderDay = rd;
     if (pr.ai) pr.ai = { step: 'rendering', at: Date.now() };
     await this._put(pr);
@@ -369,11 +388,20 @@ export class AgentStudio extends DurableObject {
   async _ensureFiles(eng, uid, pid, mids) {
     for (const mid of mids) {
       const h = await eng.fetch(new Request('http://engine/media/' + mid, { method: 'HEAD' }));
-      if (h.status === 200) continue;
-      const obj = await this.env.STUDIO.get(mediaKey(uid, pid, mid));
-      if (!obj) throw new Error('A file is missing. Remove it and add it again.');
-      const up = await eng.fetch(new Request('http://engine/media/' + mid, { method: 'POST', body: obj.body }));
-      if (!up.ok) throw new Error('Could not hand a file to the editing server (' + up.status + ').');
+      if (h.status !== 200) {
+        const obj = await this.env.STUDIO.get(mediaKey(uid, pid, mid));
+        if (!obj) throw new Error('A file is missing. Remove it and add it again.');
+        const up = await eng.fetch(new Request('http://engine/media/' + mid, { method: 'POST', body: obj.body }));
+        if (!up.ok) throw new Error('Could not hand a file to the editing server (' + up.status + ').');
+      }
+      // the working copy, when the transcribe server made one (best effort: the render server can make its own)
+      try {
+        const hp = await eng.fetch(new Request('http://engine/media/' + mid + '/proxy', { method: 'HEAD' }));
+        if (hp.status === 404) {
+          const px = await this.env.STUDIO.get(proxyKey(uid, pid, mid));
+          if (px) await eng.fetch(new Request('http://engine/media/' + mid + '/proxy', { method: 'POST', body: px.body }));
+        }
+      } catch (e) {}
     }
   }
 
@@ -381,7 +409,7 @@ export class AgentStudio extends DurableObject {
     if (!(await this._mark(job.pid, job.mid, { status: 'transcribing', startedAt: Date.now() }))) return null;
     const obj = await this.env.STUDIO.get(mediaKey(uid, job.pid, job.mid));
     if (!obj) throw new Error('The upload was not found.');
-    const r = await engine(this.env, uid).fetch(new Request('http://engine/jobs/transcribe?mid=' + job.mid, { method: 'POST', body: obj.body }));
+    const r = await engine(this.env, uid, 't').fetch(new Request('http://engine/jobs/transcribe?mid=' + job.mid, { method: 'POST', body: obj.body }));
     const j = await r.json().catch(() => ({}));
     if (!j.ok) throw new Error(j.error || ('The editing server did not take the clip (' + r.status + ').'));
     return j.job;
@@ -403,7 +431,7 @@ export class AgentStudio extends DurableObject {
     const pr = await this._p(job.pid); const m = pr && pr.media[job.mid]; if (!m || m.status !== 'ready') return null;
     const o = await this.env.STUDIO.get(transcriptKey(uid, job.pid, job.mid)); if (!o) return null;
     const t = await o.json();
-    const eng = engine(this.env, uid);
+    const eng = engine(this.env, uid, 't');
     await this._ensureFiles(eng, uid, job.pid, [job.mid]);
     const r = await eng.fetch(new Request('http://engine/jobs/check?mid=' + job.mid, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ words: t.words || [] }) }));
     const j = await r.json().catch(() => ({}));
@@ -415,6 +443,17 @@ export class AgentStudio extends DurableObject {
     const key = transcriptKey(uid, job.pid, job.mid);
     const o = await this.env.STUDIO.get(key);
     if (o) { const t = await o.json(); t.check = res.check || null; await this.env.STUDIO.put(key, JSON.stringify(t), { httpMetadata: { contentType: 'application/json' } }); }
+    // The light working copy made during the check goes to storage, so the render server takes it instead of making it again.
+    try {
+      const r = await engine(this.env, uid, 't').fetch(new Request('http://engine/media/' + job.mid + '/proxy'));
+      const len = parseInt(r.headers.get('Content-Length') || '0', 10);
+      if (r.ok && len > 0) {
+        const { readable, writable } = new FixedLengthStream(len);
+        const pipe = r.body.pipeTo(writable);
+        await this.env.STUDIO.put(proxyKey(uid, job.pid, job.mid), readable, { httpMetadata: { contentType: 'video/mp4' } });
+        await pipe;
+      }
+    } catch (e) {}                                   // without it the render server makes its own
     await this._mark(job.pid, job.mid, { checking: false });
     await this._addCost(0, jobCost(res));
   }
@@ -467,7 +506,10 @@ export class AgentStudio extends DurableObject {
     // A version past the free ones uses minutes (its finished length). Never the AI's own fix, never an unlimited account.
     const paid = !job.fix && ver > FREE_RENDERS;
     if (paid) { const uu = await this.usage(); if (!uu.unlimited) await this._addCost(Math.max(30, Math.round(res.duration || 0)), 0); }
-    await this._markRender(pr.id, { status: 'ready', doneAt: Date.now(), v, ver, fixes, duration: res.duration, bytes: res.bytes || len,
+    // What the editing server noticed while finishing (a transition made a plain cut, lengths matched, a black first frame).
+    const late = (res.findings || []).slice(0, 10).map(f => f.type ? f : { type: f.code || 'note', level: f.level || 'info', note: f.message || '' });
+    const findings = (((pr.render && pr.render.findings) || []).filter(f => f.type !== 'transition_dropped' && f.type !== 'length_matched' && f.type !== 'first_frame_black')).concat(late).slice(0, 30);
+    await this._markRender(pr.id, { status: 'ready', doneAt: Date.now(), v, ver, fixes, duration: res.duration, bytes: res.bytes || len, findings,
       stats: { cpu: res.cpu, wall: res.wall, cost }, error: '', shorts, progress: null, paid });
     const u = await this.usage(); u.cost = Math.round((u.cost + cost) * 100000) / 100000; u.renders = (u.renders || 0) + 1;
     await this.ctx.storage.put('usage', u);
@@ -493,58 +535,99 @@ export class AgentStudio extends DurableObject {
     } else await this._fail(job, 'All editors were busy for 20 minutes. Please try again in a little while.');
   }
 
+  async _runs() {
+    return [await this._get('running', null), await this._get('running_t', null)].filter(Boolean);
+  }
+
+  // A render waits until every clip in it has finished its stutter check, so stutters are cut.
+  async _renderReady(job) {
+    const pr = await this._p(job.pid); if (!pr) return 'ready';
+    const vids = pr.order.map(i => pr.media[i]).filter(m => m && m.kind === 'video');
+    if (vids.some(m => m.status === 'error')) return 'fail';
+    return vids.some(m => m.status !== 'ready' || m.checking) ? 'wait' : 'ready';
+  }
+
   async alarm() {
     const uid = await this.ctx.storage.get('uid');
-    let run = await this._get('running', null);
-    if (run) {                                     // check on the job in progress
+    for (const lane of ['r', 't']) await this._tick(uid, lane);
+    const runs = await this._runs(), q = await this._get('queue', []), now = Date.now();
+    let next = runs.length ? now + 8000 : 0;
+    const idle = q.filter(j => !runs.some(r => laneOf(r.job) === laneOf(j)));
+    if (idle.length) {
+      const t = Math.min.apply(null, idle.map(j => j.notBefore > now ? j.notBefore : now + (j.type === 'render' ? 5000 : 200)));
+      next = next ? Math.min(next, t) : t;
+    }
+    if (next) await this.ctx.storage.setAlarm(next);
+  }
+
+  // One lane: check on its job in progress, or start its next job.
+  async _tick(uid, lane) {
+    const key = runKey(lane), eng = engine(this.env, uid, lane);
+    let run = await this._get(key, null);
+    if (run) {
       let st = null;
       try {
-        const r = await engine(this.env, uid).fetch(new Request('http://engine/jobs/' + run.jid));
+        const r = await eng.fetch(new Request('http://engine/jobs/' + run.jid));
         st = r.status === 404 ? { gone: true } : await r.json();
       } catch (e) { st = { wait: true }; }         // engine busy starting: look again shortly
       const age = Date.now() - run.at;
       try {
-        if (st.gone) { await this.ctx.storage.delete('running'); await this._retryOrFail(run.job, 'The editing server restarted. Please try again.'); }
+        if (st.gone) { await this.ctx.storage.delete(key); await this._retryOrFail(run.job, 'The editing server restarted. Please try again.'); }
         else if (st.status === 'done') {
           if (run.job.type === 'render') await this._finishRender(uid, run.job, st.result || {}, run.jid);
-          else if (run.job.type === 'check') { await this._finishCheck(uid, run.job, st.result || {}); await engine(this.env, uid).fetch(new Request('http://engine/jobs/' + run.jid, { method: 'DELETE' })).catch(() => {}); }
+          else if (run.job.type === 'check') { await this._finishCheck(uid, run.job, st.result || {}); await eng.fetch(new Request('http://engine/jobs/' + run.jid, { method: 'DELETE' })).catch(() => {}); }
           else await this._finishTranscribe(uid, run.job, st.result || {});
-          await this.ctx.storage.delete('running');
-        } else if (st.status === 'error') { await this.ctx.storage.delete('running'); await this._fail(run.job, st.error || 'It did not finish.'); }
+          await this.ctx.storage.delete(key);
+        } else if (st.status === 'error') { await this.ctx.storage.delete(key); await this._fail(run.job, st.error || 'It did not finish.'); }
         else if (run.job.type === 'render' && st.progress && JSON.stringify(st.progress) !== JSON.stringify(run.progress || null)) {
           await this._markRender(run.job.pid, { progress: st.progress });
-          run.progress = st.progress; await this.ctx.storage.put('running', run);
+          run.progress = st.progress; await this.ctx.storage.put(key, run);
         }
-        else if (age > 90 * 60 * 1000) { await this.ctx.storage.delete('running'); await this._fail(run.job, 'This took too long and was stopped.'); }
-      } catch (e) { await this.ctx.storage.delete('running'); await this._retryOrFail(run.job, String(e.message || e).slice(0, 200)); }
-      run = await this._get('running', null);
-      if (run) { await this.ctx.storage.setAlarm(Date.now() + 8000); return; }
+        else if (age > 90 * 60 * 1000) { await this.ctx.storage.delete(key); await this._fail(run.job, 'This took too long and was stopped.'); }
+      } catch (e) { await this.ctx.storage.delete(key); await this._retryOrFail(run.job, String(e.message || e).slice(0, 200)); }
+      if (await this._get(key, null)) return;
     }
-    // nothing in progress: start the next job
+    // nothing in progress in this lane: start its next job
     const q = await this._get('queue', []);
-    // A job waiting for a free editing server keeps its place but is not started before its time.
-    const at = q.findIndex(j => !(j.notBefore > Date.now()));
-    if (at === -1 && q.length) { await this.ctx.storage.setAlarm(Math.min.apply(null, q.map(j => j.notBefore))); return; }
-    const job = at === -1 ? null : q.splice(at, 1)[0]; await this.ctx.storage.put('queue', q);
-    if (job) {
-      try {
-        const jid = job.type === 'render' ? await this._startRender(uid, job) : job.type === 'check' ? await this._startCheck(uid, job) : await this._startTranscribe(uid, job);
-        if (jid) await this.ctx.storage.put('running', { job, jid, at: Date.now() });
-        if (jid && job.notBefore) { if (job.type === 'render') await this._markRender(job.pid, { note: '' }); else if (job.type !== 'check') await this._mark(job.pid, job.mid, { note: '' }); }
-      } catch (e) { await this._retryOrFail(job, String(e.message || e).slice(0, 200)); }
+    let at = -1;
+    for (let k = 0; k < q.length; k++) {
+      const j = q[k];
+      if (laneOf(j) !== lane || j.notBefore > Date.now()) continue;
+      if (j.type === 'render') {
+        const rr = await this._renderReady(j);
+        if (rr === 'wait') continue;
+        if (rr === 'fail') { q.splice(k, 1); k--; await this.ctx.storage.put('queue', q); await this._fail(j, 'A clip in this video did not transcribe. Remove it or add it again, then render.'); continue; }
+      }
+      at = k; break;
     }
-    const busy = (await this._get('running', null)) || (await this._get('queue', [])).length;
-    if (busy) await this.ctx.storage.setAlarm(Date.now() + ((await this._get('running', null)) ? 8000 : 200));
+    if (at === -1) return;
+    const job = q.splice(at, 1)[0]; await this.ctx.storage.put('queue', q);
+    try {
+      const jid = job.type === 'render' ? await this._startRender(uid, job) : job.type === 'check' ? await this._startCheck(uid, job) : await this._startTranscribe(uid, job);
+      if (jid) await this.ctx.storage.put(key, { job, jid, at: Date.now() });
+      if (jid && job.notBefore) { if (job.type === 'render') await this._markRender(job.pid, { note: '' }); else if (job.type !== 'check') await this._mark(job.pid, job.mid, { note: '' }); }
+    } catch (e) { await this._retryOrFail(job, String(e.message || e).slice(0, 200)); }
   }
 }
 
 
 // The editing server for this agent. ENGINE_URL is only ever set when testing on a computer.
-function engine(env, uid) {
+// Two lanes per agent, each with its own editing server: 'r' renders videos, 't' transcribes and checks clips,
+// so a new clip never waits behind a render.
+function engine(env, uid, lane) {
   if (env.ENGINE_URL) return { fetch: (req) => fetch(new Request(env.ENGINE_URL + new URL(req.url).pathname + new URL(req.url).search, req)) };
-  return env.ENGINE.getByName('engine-' + uid);
+  return env.ENGINE.getByName('engine-' + uid + (lane === 't' ? '-t' : ''));
 }
+function laneOf(job) { return job && job.type === 'render' ? 'r' : 't'; }
+function runKey(lane) { return lane === 't' ? 'running_t' : 'running'; }
 
+// A fingerprint of an edit (what the agent and their AI chose), to tell whether anything changed since the last render.
+function keyOf(edit) {
+  const e = Object.assign({}, edit); delete e.by; delete e.at; delete e.updatedAt;
+  const s = JSON.stringify(e); let h = 5381;
+  for (let i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0;
+  return h.toString(36) + ':' + s.length;
+}
 function jobCost(j) {
   const c = (j.cpu || 0) * RATE.cpu + (j.wall || 0) * RATE.memGiB * RATE.mem + (j.wall || 0) * RATE.diskGB * RATE.disk;
   return Math.round(c * 100000) / 100000;
@@ -552,6 +635,7 @@ function jobCost(j) {
 function renderKey(uid, pid, n) { return 'r/' + uid + '/' + pid + (n == null ? '/video.mp4' : '/short' + n + '.mp4'); }
 
 function mediaKey(uid, pid, mid) { return 'm/' + uid + '/' + pid + '/' + mid; }
+function proxyKey(uid, pid, mid) { return mediaKey(uid, pid, mid) + '.proxy'; }
 function transcriptKey(uid, pid, mid) { return 't/' + uid + '/' + pid + '/' + mid + '.json'; }
 
 // ---------- Firebase sign-in check ----------
@@ -667,7 +751,7 @@ export default {
       if (seg.length === 2 && req.method === 'POST') { const pr = await ag.rename(pid, body.title); return pr ? out({ ok: true, project: pr }) : out({ ok: false, error: 'Project not found.' }, 404); }
       if (seg.length === 2 && req.method === 'DELETE') {
         const pr = await ag.removeProject(pid); if (!pr) return out({ ok: false, error: 'Project not found.' }, 404);
-        const keys = pr.order.flatMap(mid => [mediaKey(uid, pid, mid), transcriptKey(uid, pid, mid)]).concat([renderKey(uid, pid), 0, 1, 2, 3, 4].map((x, k) => k ? renderKey(uid, pid, k - 1) : x)).filter(x => typeof x === 'string');
+        const keys = pr.order.flatMap(mid => [mediaKey(uid, pid, mid), proxyKey(uid, pid, mid), transcriptKey(uid, pid, mid)]).concat([renderKey(uid, pid), 0, 1, 2, 3, 4].map((x, k) => k ? renderKey(uid, pid, k - 1) : x)).filter(x => typeof x === 'string');
         if (keys.length) await env.STUDIO.delete(keys);
         return out({ ok: true });
       }
@@ -680,7 +764,7 @@ export default {
         return out(check ? { ok: true, project: pr, check } : { ok: true, project: pr });
       }
       if (seg[2] === 'render' && seg.length === 3 && req.method === 'POST') {
-        const r = await ag.startRender(pid, body.final === true); return r.error ? out({ ok: false, error: r.error, outOfMinutes: !!r.out }, 400) : out({ ok: true, project: r.project });
+        const r = await ag.startRender(pid, body.final === true, body.again === true); return r.error ? out({ ok: false, error: r.error, outOfMinutes: !!r.out }, 400) : out({ ok: true, project: r.project });
       }
       if (seg[2] === 'render' && seg[3] === 'seen' && req.method === 'POST') { await ag.renderSeen(pid, Number(body.v) || 0); return out({ ok: true }); }
       if (seg[2] === 'frames' && req.method === 'GET') {
@@ -739,7 +823,7 @@ export default {
         }
         if (seg.length === 4 && req.method === 'DELETE') {
           const pr = await ag.removeMedia(pid, mid); if (!pr) return out({ ok: false, error: 'Not found.' }, 404);
-          await env.STUDIO.delete([mediaKey(uid, pid, mid), transcriptKey(uid, pid, mid)]);
+          await env.STUDIO.delete([mediaKey(uid, pid, mid), proxyKey(uid, pid, mid), transcriptKey(uid, pid, mid)]);
           return out({ ok: true, project: pr });
         }
       }

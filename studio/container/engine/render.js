@@ -10,6 +10,26 @@
 const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
+
+// How many samples an audio filter chain delays the sound by: the chain runs over the first 20 s of the file, and
+// the cleaned sound is lined up against the original (coarse at 6 kHz, then exact at 48 kHz). 0 if unsure.
+function chainLag(file, chain) {
+  try {
+    const pcm = af => { const r = spawnSync('ffmpeg', ['-v', 'error', '-i', file, '-t', '20', '-vn', '-af', af + ',pan=mono|c0=0.5*c0+0.5*c1', '-ar', '48000', '-f', 's16le', '-'], { maxBuffer: 1 << 26 });
+      const b = r.stdout || Buffer.alloc(0); return new Int16Array(b.buffer, b.byteOffset, Math.floor(b.length / 2)); };
+    const A = pcm('aformat=sample_rates=48000:channel_layouts=stereo'), B = pcm(chain);
+    const n = Math.min(A.length, B.length) - 4800; if (n < 48000) return 0;
+    const dec = (x, k) => { const o = new Float32Array(Math.floor(x.length / k)); for (let i = 0; i < o.length; i++) o[i] = x[i * k]; return o; };
+    const corr = (x, y, lag, step, len) => { let s = 0, ex = 0, ey = 0; for (let i = 0; i < len; i += step) { const u = x[i], v = y[i + lag]; s += u * v; ex += u * u; ey += v * v; } return ex && ey ? s / Math.sqrt(ex * ey) : 0; };
+    const a8 = dec(A, 8), b8 = dec(B, 8), n8 = Math.floor(n / 8);
+    let best = 0, bc = -1;
+    for (let L = 0; L <= 600; L++) { const c = corr(a8, b8, L, 1, n8); if (c > bc) { bc = c; best = L; } }
+    if (bc < 0.5) return 0;
+    let fine = best * 8, fc = -1;
+    for (let L = Math.max(0, best * 8 - 12); L <= best * 8 + 12; L++) { const c = corr(A, B, L, 4, n); if (c > fc) { fc = c; fine = L; } }
+    return fine > 0 && fine < 4800 ? fine : 0;
+  } catch (e) { console.error('sound delay check skipped: ' + e.message); return 0; }
+}
 const { compile } = require('./compiler');
 
 // ---------- fonts: Inter in the cloud workspace, Lato on Tom's Mac VM ----------
@@ -273,7 +293,12 @@ function main() {
     for (let i = 0; i < args.length; i++) { if (args[i] === '-i') withIn.push('-reinit_filter', '0'); withIn.push(args[i]); }
     const r = spawnSync('ffmpeg', ['-hide_banner', '-nostats', '-y', ...withIn], { stdio: ['ignore', 'ignore', 'pipe'], maxBuffer: 1 << 26 });
     const err = r.stderr ? r.stderr.toString() : '';
-    if (r.status !== 0) throw new Error('ffmpeg failed (' + (r.status ?? r.signal) + '): ' + err.slice(-1500));
+    if (r.status !== 0) {
+      // The cause first: FFmpeg's last lines ("Error reinitializing filters!", "Conversion failed!") only say that it stopped.
+      const why = err.split('\n').map(x => x.trim()).filter(x => x && /error|invalid|not match|mismatch|failed|cannot|unable/i.test(x)
+        && !/^Error reinitializing filters!?$|^Conversion failed!?$|^Error while filtering/i.test(x));
+      throw new Error('ffmpeg failed (' + (r.status ?? r.signal) + '): ' + (why.slice(0, 3).join(' | ') || '') + ' || ' + err.slice(-1200));
+    }
     return err;
   };
   const work = path.resolve(outDir, 'pieces');
@@ -293,6 +318,8 @@ function main() {
   const grade = gradeFilter(edit.grade, root);
 
   // Step 1: pieces (resumable; stops starting new ones when the time budget is spent).
+  // A piece whose transition FFmpeg won't build is made again as a plain cut, so the video still finishes.
+  const plain = new Set();
   for (let k = 0; k < compiled.pieces.length; k++) {
     if (fs.existsSync(pf(k))) continue;
     if (Date.now() - t0 > budgetMs) break;
@@ -448,7 +475,8 @@ function main() {
       const q = compiled.pieces[j];
       return q.video ? { src: q.video.src, ms: q.video.inMs + (after ? q.outMs - q.inMs : 0) } : { src: q.src, ms: after ? q.outMs : q.inMs };
     };
-    const tIn = k > 0 && firstOfSeg(k) ? segOf(p.seg).transIn : null;
+    const tIn = k > 0 && firstOfSeg(k) && !plain.has(k) ? segOf(p.seg).transIn : null;
+    let lcutUsed = false;
     if (tIn && XF[tIn.type]) {
       const style = tIn.style || XF[tIn.type][0], tl = Math.min(d * 0.8, (tIn.ms || XF[tIn.type][1]) / 1000);
       const a = picAt(k - 1, true), A = srcOf(a.src);
@@ -470,7 +498,7 @@ function main() {
       cur = 'tp';
     }
     // L-cut: the NEXT segment's picture appears under the end of this piece's audio (next.transIn.type === 'lcut').
-    if (k + 1 < compiled.pieces.length && firstOfSeg(k + 1)) {
+    if (k + 1 < compiled.pieces.length && firstOfSeg(k + 1) && !plain.has(k)) {
       const nt = segOf(compiled.pieces[k + 1].seg).transIn;
       if (nt && nt.type === 'lcut') {
         const nx = picAt(k + 1, false), N = srcOf(nx.src);
@@ -478,7 +506,7 @@ function main() {
         if (tl > 0.05) {
           const i0 = nIn(); inputs.push('-ss', (nx.ms / 1000 - tl).toFixed(4), '-t', tl.toFixed(4), '-i', path.resolve(root, N.m.path));
           g += `[${i0}:v]${chainFor(N.so, k + 1, 'start')},setpts=PTS-STARTPTS+${(d - tl).toFixed(4)}/TB[tlc];[${cur}][tlc]overlay=eof_action=pass:enable='gte(t,${(d - tl).toFixed(4)})'[tlo];`;
-          cur = 'tlo';
+          cur = 'tlo'; lcutUsed = true;
         }
       }
     }
@@ -506,14 +534,28 @@ function main() {
       g += `[${cur}][br${j}]overlay=enable='between(t,${off.toFixed(4)},${(off + len).toFixed(4)})':eof_action=pass[ov${j}];`;
       cur = `ov${j}`;
     });
-    g += `[${cur}]null${grade}` + (burn ? `,setpts=PTS-STARTPTS+${(p.outStartMs / 1000).toFixed(4)}/TB,ass='${assEsc}',setpts=PTS-STARTPTS` : '') + ',format=yuv420p[vout];';
+    // Picture and sound are each cut to the exact length inside the graph (frames / samples), so the piece ends
+    // with both complete. (Stopping on -frames:v dropped the last few ms of sound still in the pipe: the sound of
+    // every later piece then started early, and the drift added up over the video.)
+    const nSamples = Math.round(nFrames * 48000 / fps);
+    g += `[${cur}]null${grade}` + (burn ? `,setpts=PTS-STARTPTS+${(p.outStartMs / 1000).toFixed(4)}/TB,ass='${assEsc}',setpts=PTS-STARTPTS` : '')
+      + `,format=yuv420p,tpad=stop_mode=clone:stop_duration=2,trim=end_frame=${nFrames}[vout];`;
     // atempo accepts 0.5–2.0 per stage (FFmpeg 4.4): chain stages for 0.25–4x.
     let tempo = '', r = spd; while (r > 2.0001) { tempo += 'atempo=2.0,'; r /= 2; } while (r < 0.4999) { tempo += 'atempo=0.5,'; r /= 0.5; } if (Math.abs(r - 1) > 1e-3) tempo += `atempo=${r.toFixed(4)},`;
     g += p.freeze || !hasAud(m)
-      ? `anullsrc=r=48000:cl=stereo,atrim=end=${d.toFixed(4)}[aout]`
-      : `[0:a]aformat=sample_rates=48000:channel_layouts=stereo,${tempo}volume=${p.gain},afade=t=in:d=0.012,afade=t=out:st=${Math.max(0, d - 0.015).toFixed(4)}:d=0.015,apad,atrim=end=${d.toFixed(4)}[aout]`;
-    run([...inputs, '-filter_complex', g, '-map', '[vout]', '-map', '[aout]', '-frames:v', String(nFrames),
-      '-c:v', 'libx264', '-preset', 'veryfast', '-crf', draft ? '21' : '18', '-maxrate', '12M', '-bufsize', '24M', '-g', String(fps * 2), '-c:a', 'pcm_s16le', tmp]);
+      ? `anullsrc=r=48000:cl=stereo,atrim=end_sample=${nSamples}[aout]`
+      : `[0:a]aformat=sample_rates=48000:channel_layouts=stereo,${tempo}volume=${p.gain},afade=t=in:d=0.012,afade=t=out:st=${Math.max(0, d - 0.015).toFixed(4)}:d=0.015,apad,atrim=end_sample=${nSamples}[aout]`;
+    try {
+      run([...inputs, '-filter_complex', g, '-map', '[vout]', '-map', '[aout]',
+        '-c:v', 'libx264', '-preset', 'veryfast', '-crf', draft ? '21' : '18', '-maxrate', '12M', '-bufsize', '24M', '-g', String(fps * 2), '-c:a', 'pcm_s16le', tmp]);
+    } catch (e) {
+      if (plain.has(k) || !(tIn || lcutUsed)) throw e;
+      plain.add(k);
+      try { fs.unlinkSync(tmp); } catch (x) {}
+      compiled.findings.push({ type: 'transition_dropped', piece: k, atMs: p.outStartMs, note: 'This transition could not be built, so it is a plain cut.', why: String(e.message || e).slice(0, 240) });
+      console.error('transition dropped on piece ' + k + ': ' + String(e.message || e).slice(0, 400));
+      k--; continue;                                // the same piece again, without its transition
+    }
     fs.renameSync(tmp, pf(k));
   }
   const total = compiled.pieces.length;
@@ -554,7 +596,12 @@ function main() {
   const outFile = path.join(outDir, 'render.mp4');
   const D = compiled.durationMs / 1000;
   const fmt = 'aresample=48000,aformat=sample_rates=48000:channel_layouts=stereo';
-  const voice = `aresample=async=1:first_pts=0,${clean},${ln},${fmt}`;
+  // The voice chain hands the sound back late: afftdn ~25 ms, and loudnorm adds its own look-ahead when it can't
+  // stay linear (~19 ms). Measure this chain's real lag on this video's own first 20 s (line the cleaned sound up
+  // against the original), then cut exactly that much off the front so the voice stays on the lips.
+  const voiceRaw = `aresample=async=1:first_pts=0,aformat=sample_rates=48000,${clean},${ln},${fmt}`;
+  const lag = silent ? 0 : chainLag(joined, voiceRaw);
+  const voice = voiceRaw + (lag ? `,atrim=start_sample=${lag},asetpts=PTS-STARTPTS` : '');
   const M = AU.music;
   const sfxDir = AU.sfxDir ? path.resolve(root, AU.sfxDir) : path.join(require('os').homedir(), 'vs', 'sfx');
   const fx = (compiled.sfx || []).filter(e => e.outMs < compiled.durationMs && fs.existsSync(path.join(sfxDir, e.name + '.wav')));
@@ -585,6 +632,6 @@ function main() {
   if (mixIn.length > 1) g += `${mixIn.join('')}amix=inputs=${mixIn.length}:duration=first:dropout_transition=0,volume=${mixIn.length},alimiter=limit=0.84:level=false[a]`;
   else g += `[voice]anull[a]`;
   run([...ins, '-filter_complex', g, '-map', '0:v:0', '-map', '[a]', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', '-t', D.toFixed(3), outFile]);
-  console.log(JSON.stringify({ stage: 'finished', out: outFile, durationMs: compiled.durationMs, pieces: total, captionPages: compiled.captions.length, inputLufs: js.input_i, clean: AU.clean || 'standard', sfx: fx.length, sfxMissing: [...new Set(missing)], findings: compiled.findings.filter(f => f.type !== 'silence_removed') }));
+  console.log(JSON.stringify({ stage: 'finished', out: outFile, durationMs: compiled.durationMs, findings: compiled.findings.filter(f => f.type === 'transition_dropped'), pieces: total, captionPages: compiled.captions.length, inputLufs: js.input_i, clean: AU.clean || 'standard', sfx: fx.length, sfxMissing: [...new Set(missing)], findings: compiled.findings.filter(f => f.type !== 'silence_removed') }));
 }
 main();
