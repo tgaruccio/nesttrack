@@ -646,6 +646,7 @@ setTimeout(function(){
     <div class="ns">Outreach</div>
     <button class="nb" id="nb-showings" onclick="go('agent',document.querySelector('[data-pg=agent]'));switchAgentTab('showings')">📅 Showings &amp; Appts</button>
     <button class="nb" data-pg="marketing" onclick="go('marketing',this)">📣 Marketing</button>
+    <button class="nb" data-pg="aiassist" onclick="go('aiassist',this)">🤖 AI Assistant</button>
     <!-- Website and Email open from their Marketing tiles; the buttons stay (hidden) so those tiles can still light up the menu. -->
     <button class="nb" data-pg="website" onclick="go('website',this)" style="display:none;">🌐 Website</button>
     <button class="nb" data-pg="newsletter" onclick="go('newsletter',this)" style="display:none;">📧 Email</button>
@@ -1768,6 +1769,13 @@ setTimeout(function(){
 </div>
 
 <!-- MARKETING / SMART PLANS -->
+<div class="page" id="page-aiassist">
+  <div class="ph"><div class="pt">AI Assistant</div></div>
+  <div id="aia-video"></div>
+  <div id="aia-try" style="background:var(--surface);border:1px solid var(--border);border-radius:var(--r);padding:14px;margin-bottom:12px;"></div>
+  <div id="aia-activity"></div>
+  <div id="aia-settings" style="margin-top:12px;"></div>
+</div>
 <div class="page" id="page-marketing">
   <div class="ph"><div class="pt">Marketing <span onclick="showHelp('marketing')" title="What is this? How does it connect?" style="width:16px;height:16px;border-radius:50%;background:var(--surface2);border:1px solid var(--border);display:inline-flex;align-items:center;justify-content:center;font-size:10px;cursor:pointer;color:var(--text3);vertical-align:middle;">?</span></div><span class="pill" style="background:#EDE9FE;color:#6D28D9;border:1px solid #C4B5FD;">Smart Plans</span> <span onclick="showHelp('smartplans')" title="What is this? How does it connect?" style="width:16px;height:16px;border-radius:50%;background:var(--surface2);border:1px solid var(--border);display:inline-flex;align-items:center;justify-content:center;font-size:10px;cursor:pointer;color:var(--text3);flex-shrink:0;">?</span></div>
   <!-- LIST VIEW -->
@@ -14328,6 +14336,7 @@ function go(page, el) {
   if (page === 'agent-todo') { todoRender(); todoLoad(); }
   if (page === 'agent-dash') { renderAgentDashboard(); }
   if (page === 'marketing') { renderMarketing(); }
+  if (page === 'aiassist') { renderAiAssist(); }
   if (page === 'social') { renderSocialPage(); }
   if (page === 'cma') { cmaOpen(); }
   if (page === 'website') { siteOpen(); }
@@ -27233,6 +27242,108 @@ async function _aicRulesSave(existing){
   } catch(e){ spToast(e.message); }
 }
 window._aicRulesSave = _aicRulesSave;
+
+// ── AI Assistant page (Outreach): try it, see what the AI is doing, and its settings ──
+// Tom's demo video(s): a YouTube or Loom link goes here and shows at the top of the page.
+var AIA_VIDEO_URL = '';
+function _aiaEmbed(u){
+  u = String(u||'').trim(); if (!u) return '';
+  var m = u.match(/(?:youtu\.be\/|youtube\.com\/(?:watch\?v=|shorts\/|embed\/))([A-Za-z0-9_-]{6,})/);
+  if (m) return 'https://www.youtube.com/embed/' + m[1];
+  var l = u.match(/loom\.com\/(?:share|embed)\/([A-Za-z0-9]+)/);
+  if (l) return 'https://www.loom.com/embed/' + l[1];
+  return '';
+}
+var AIA_TOPICS = [['selling','Seller'],['buying','Buyer'],['cash_offer','Cash offer'],['home_value','Home value'],['move_up','Moving up'],['cash_or_list','Cash offer or listing']];
+async function renderAiAssist(){
+  // The settings card (price and turn-on, or number, minutes, rules and Pause) lives on this page.
+  var card = document.getElementById('intg-acc-aic'), slot = document.getElementById('aia-settings');
+  if (card && slot && card.parentNode !== slot) { slot.appendChild(card); card.open = true; }
+  try { _aicPlanLoad(null, true); } catch(e){}
+  var vid = document.getElementById('aia-video'), emb = _aiaEmbed(AIA_VIDEO_URL);
+  if (vid) vid.innerHTML = emb ? '<div style="position:relative;padding-top:56.25%;border-radius:var(--r);overflow:hidden;margin-bottom:12px;background:#000;"><iframe src="'+_aicEsc(emb)+'" allowfullscreen style="position:absolute;inset:0;width:100%;height:100%;border:0;"></iframe></div>' : '';
+  var tryEl = document.getElementById('aia-try'), act = document.getElementById('aia-activity');
+  if (tryEl) tryEl.innerHTML = '<div style="font-size:13px;color:var(--text3);">Loading\u2026</div>';
+  var j;
+  try { j = await _socialApi('/api/v1/ai-activity'); } catch(e){ if (tryEl) tryEl.innerHTML = '<div class="soc-err">'+_aicEsc(e.message)+'</div>'; return; }
+  window._aiaState = j;
+  var left = function(n, word){ return j.paid ? '' : ' <span style="font-weight:400;color:var(--text3);">('+n+' left)</span>'; };
+  if (tryEl) tryEl.innerHTML = '<div style="font-size:14px;font-weight:700;margin-bottom:4px;">'+(j.paid ? 'Test it on yourself' : 'Try it on yourself')+'</div>'
+    + '<div style="font-size:12px;color:var(--text3);margin-bottom:10px;">You play the lead. Nothing is booked or saved.</div>'
+    + '<label style="font-size:12px;font-weight:700;color:var(--text3);">Pretend you\u2019re a</label>'
+    + '<select id="aia-topic" style="width:100%;max-width:320px;display:block;font-size:13px;padding:8px 10px;margin:4px 0 10px;border:1px solid var(--border);border-radius:var(--r-sm);background:var(--surface);">'
+    + AIA_TOPICS.map(function(t){ return '<option value="'+t[0]+'">'+t[1]+'</option>'; }).join('') + '</select>'
+    + '<div style="display:flex;gap:8px;flex-wrap:wrap;">'
+    + '<button class="btn btn-g btn-sm" id="aia-call-btn" onclick="_aiaDemoCall()"'+(j.callsLeft>0?'':' disabled')+'>&#128222; Call my phone'+left(j.callsLeft)+'</button>'
+    + '<button class="btn btn-sm" onclick="_aiaDemoText()"'+(j.textsLeft>0?'':' disabled')+'>&#128172; Try texting'+left(j.textsLeft)+'</button></div>'
+    + '<div id="aia-try-msg" style="font-size:12px;margin-top:8px;color:var(--text2);"></div>';
+  if (!act) return;
+  if (!j.paid) { act.innerHTML = ''; return; }
+  var when = function(ms){ try { return new Date(ms).toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}); } catch(e){ return ''; } };
+  var good = function(x){ return /^booked|talk_now|interested|call_back|transferred/.test(x.outcome) || !!x.booked; };
+  var rows = (j.items||[]).map(function(x){
+    var open = x.clientId && x.clientId !== 'demo' ? ' onclick="openBuyerDetail(\''+_aicEsc(x.clientId)+'\')" style="cursor:pointer;"' : '';
+    return '<div'+open+'><div style="padding:9px 0;border-top:1px solid var(--border);">'
+      + '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;"><b style="font-size:13px;">'+_aicEsc(x.name || 'Lead')+'</b>'
+      + '<span style="font-size:11px;font-weight:600;border-radius:20px;padding:2px 9px;border:1px solid var(--border);background:'+(good(x)?'var(--green-lt)':'var(--surface)')+';color:'+(good(x)?'var(--green-dk)':'var(--text2)')+';">'+(x.kind==='text'?'&#128172; ':'&#128222; ')+_aicEsc(x.label || (x.kind==='text'?'Texted':'Called'))+'</span>'
+      + '<span style="font-size:11.5px;color:var(--text3);">'+_aicEsc(when(x.at))+(x.demo?' \u00b7 demo':'')+'</span></div>'
+      + (x.booked ? '<div style="font-size:12.5px;margin-top:4px;"><b>When:</b> '+_aicEsc(x.booked)+'</div>' : '')
+      + (x.summary ? '<div style="font-size:12.5px;color:var(--text2);margin-top:4px;line-height:1.5;">'+_aicEsc(x.summary)+'</div>' : '')
+      + '</div></div>';
+  }).join('');
+  var fol = (j.following||[]).map(function(f){
+    return '<div onclick="openBuyerDetail(\''+_aicEsc(f.clientId)+'\')" style="cursor:pointer;display:flex;justify-content:space-between;gap:8px;padding:8px 0;border-top:1px solid var(--border);font-size:12.5px;">'
+      + '<b>'+_aicEsc(f.name)+'</b><span style="color:var(--text3);">touch '+Math.min(f.step+1,f.steps)+' of '+f.steps+(f.nextAt?' \u00b7 next '+_aicEsc(when(f.nextAt)):'')+'</span></div>';
+  }).join('');
+  act.innerHTML = (j.paused ? '<div style="padding:9px 11px;background:#FFF7E6;border:1px solid #F3D9A4;border-radius:8px;font-size:12.5px;margin-bottom:12px;">Pause all AI is on. Nothing automatic goes out until you turn it off below.</div>' : '')
+    + '<div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--r);padding:14px;margin-bottom:12px;"><div style="font-size:14px;font-weight:700;margin-bottom:4px;">On AI follow-up <span style="font-weight:500;color:var(--text3);">('+(j.following||[]).length+')</span></div>'
+    + (fol || '<div style="font-size:12.5px;color:var(--text3);">No one yet. Turn it on from a client card, or set rules below.</div>') + '</div>'
+    + '<div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--r);padding:14px;"><div style="font-size:14px;font-weight:700;margin-bottom:4px;">Recent calls and texts</div>'
+    + (rows || '<div style="font-size:12.5px;color:var(--text3);">Nothing yet.</div>') + '</div>';
+}
+window.renderAiAssist = renderAiAssist;
+async function _aiaDemoCall(){
+  var btn = document.getElementById('aia-call-btn'), m = document.getElementById('aia-try-msg'), t = (document.getElementById('aia-topic')||{}).value||'';
+  if (btn) btn.disabled = true;
+  try { await _socialApi('/api/v1/ai-demo/call','POST',{ topic: t }); if (m) { m.style.color='var(--green-dk)'; m.textContent='Calling your phone now. Answer it like a lead would.'; } setTimeout(renderAiAssist, 4000); }
+  catch(e){ if (m) { m.style.color='var(--red-dk)'; m.textContent=e.message; } if (btn) btn.disabled = false; }
+}
+window._aiaDemoCall = _aiaDemoCall;
+// The texting demo: the same chat window as the client card's test, playing the lead. Nothing is texted.
+function _aiaDemoText(){
+  var topic = (document.getElementById('aia-topic')||{}).value||'';
+  var old = document.getElementById('ait-test'); if (old) old.remove();
+  var ov = document.createElement('div'); ov.id = 'ait-test';
+  ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:10060;display:flex;align-items:center;justify-content:center;padding:16px;';
+  ov.innerHTML = '<div style="background:var(--surface);border-radius:var(--r);max-width:420px;width:100%;display:flex;flex-direction:column;max-height:86vh;">'
+    + '<div style="display:flex;align-items:center;padding:12px 14px;border-bottom:1px solid var(--border);"><div style="flex:1;"><div style="font-size:14px;font-weight:700;">Try texting</div>'
+    + '<div style="font-size:11.5px;color:var(--text3);">You\u2019re the lead. Nothing is texted, booked or saved.</div></div><button class="btn btn-sm" id="ait-x">Close</button></div>'
+    + '<div id="ait-log" style="flex:1;overflow:auto;padding:12px 14px;display:flex;flex-direction:column;gap:8px;min-height:220px;"><div style="font-size:12px;color:var(--text3);">Starting\u2026</div></div>'
+    + '<div style="display:flex;gap:6px;padding:10px 14px;border-top:1px solid var(--border);"><input id="ait-in" placeholder="Reply as the lead" style="flex:1;font-size:14px;padding:8px 10px;" disabled/><button class="btn btn-g btn-sm" id="ait-go" disabled>Send</button></div></div>';
+  document.body.appendChild(ov);
+  var log = ov.querySelector('#ait-log'), inp = ov.querySelector('#ait-in'), go = ov.querySelector('#ait-go'), chatId = '';
+  ov.querySelector('#ait-x').onclick = function(){ ov.remove(); renderAiAssist(); };
+  var add = function(role, text){
+    var d = document.createElement('div'), me = role === 'user', sys = role === 'sys';
+    d.style.cssText = sys ? 'font-size:12px;color:var(--text3);' : 'max-width:85%;font-size:13.5px;line-height:1.45;padding:8px 11px;border-radius:14px;white-space:pre-wrap;' + (me ? 'align-self:flex-end;background:var(--green-dk);color:#fff;' : 'align-self:flex-start;background:var(--surface2);color:var(--text);');
+    d.textContent = text; log.appendChild(d); log.scrollTop = log.scrollHeight;
+  };
+  var show = function(msgs){ (msgs||[]).forEach(function(x){ if (x.role !== 'user') add(x.role, x.text); }); };
+  var send = async function(){
+    var t = inp.value.trim(); if (!t || !chatId) return;
+    inp.value = ''; add('user', t); inp.disabled = true; go.disabled = true;
+    try { var r = await _socialApi('/api/v1/ai-demo/text','POST',{ chatId: chatId, text: t }); show(r.messages); }
+    catch(e){ add('sys', e.message); }
+    inp.disabled = false; go.disabled = false; inp.focus();
+  };
+  go.onclick = send; inp.onkeydown = function(e){ if (e.key === 'Enter') send(); };
+  _socialApi('/api/v1/ai-demo/text','POST',{ topic: topic }).then(function(r){
+    chatId = r.chatId; log.innerHTML = ''; show(r.messages);
+    if (!(r.messages||[]).length) add('sys', 'Type a first reply as the lead (for example "hi").');
+    inp.disabled = false; go.disabled = false; inp.focus();
+  }).catch(function(e){ log.innerHTML = ''; add('sys', e.message); });
+}
+window._aiaDemoText = _aiaDemoText;
 async function _aicPauseAll(el){
   var p = !!el.checked;
   try { await _socialApi('/api/v1/ai-pause', 'POST', { paused: p }); if (typeof showToast==='function') showToast(p ? 'All automatic AI calls and texts are paused.' : 'AI is back on.'); }
