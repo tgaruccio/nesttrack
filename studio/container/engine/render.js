@@ -15,7 +15,7 @@ const { spawnSync } = require('child_process');
 // the cleaned sound is lined up against the original (coarse at 6 kHz, then exact at 48 kHz). 0 if unsure.
 function chainLag(file, chain) {
   try {
-    const pcm = af => { const r = spawnSync('ffmpeg', ['-v', 'error', '-i', file, '-t', '20', '-vn', '-af', af + ',pan=mono|c0=0.5*c0+0.5*c1', '-ar', '48000', '-f', 's16le', '-'], { maxBuffer: 1 << 26 });
+    const pcm = af => { const r = spawnSync('ffmpeg', ['-v', 'error', '-i', file, '-t', '20', '-vn', '-af', af + ',pan=mono|c0=0.5*c0+0.5*c1', '-ar', '48000', '-f', 's16le', '-'], { timeout: 120000, maxBuffer: 1 << 26 });
       const b = r.stdout || Buffer.alloc(0); return new Int16Array(b.buffer, b.byteOffset, Math.floor(b.length / 2)); };
     const A = pcm('aformat=sample_rates=48000:channel_layouts=stereo'), B = pcm(chain);
     const n = Math.min(A.length, B.length) - 4800; if (n < 48000) return 0;
@@ -284,15 +284,17 @@ function main() {
   const assEsc = assPath.replace(/\\/g, '/').replace(/:/g, '\\:');
 
   const F = edit.format, fps = F.fps;
-  const run = (args) => {
+  const run = (args, limitMs) => {
     // Every input gets -reinit_filter 0: when a source's frames change size or format part-way
     // (phone video, screenshots used as B-roll), FFmpeg would otherwise try to rebuild the whole
     // filter graph mid-render and stop with "Error reinitializing filters!". With it, the graph
     // stays as built and the changed frames are scaled to fit.
     const withIn = [];
     for (let i = 0; i < args.length; i++) { if (args[i] === '-i') withIn.push('-reinit_filter', '0'); withIn.push(args[i]); }
-    const r = spawnSync('ffmpeg', ['-hide_banner', '-nostats', '-y', ...withIn], { stdio: ['ignore', 'ignore', 'pipe'], maxBuffer: 1 << 26 });
+    // A time limit on every step: a step that never ends fails with a clear message instead of hanging the render.
+    const r = spawnSync('ffmpeg', ['-hide_banner', '-nostats', '-y', ...withIn], { stdio: ['ignore', 'ignore', 'pipe'], maxBuffer: 1 << 26, timeout: Math.round(limitMs || 20 * 60000), killSignal: 'SIGKILL' });
     const err = r.stderr ? r.stderr.toString() : '';
+    if (r.error && r.error.code === 'ETIMEDOUT') throw new Error('ffmpeg took too long and was stopped (' + Math.round((limitMs || 20 * 60000) / 60000) + ' min): ' + err.slice(-600));
     if (r.status !== 0) {
       // The cause first: FFmpeg's last lines ("Error reinitializing filters!", "Conversion failed!") only say that it stopped.
       const why = err.split('\n').map(x => x.trim()).filter(x => x && /error|invalid|not match|mismatch|failed|cannot|unable/i.test(x)
@@ -546,8 +548,11 @@ function main() {
       ? `anullsrc=r=48000:cl=stereo,atrim=end_sample=${nSamples}[aout]`
       : `[0:a]aformat=sample_rates=48000:channel_layouts=stereo,${tempo}volume=${p.gain},afade=t=in:d=0.012,afade=t=out:st=${Math.max(0, d - 0.015).toFixed(4)}:d=0.015,apad,atrim=end_sample=${nSamples}[aout]`;
     try {
+      // The graph ends picture and sound at their exact length; -t at that same length is only a safety stop, so an
+      // FFmpeg build that doesn't end the graph by itself still finishes the piece, with sound and picture equal.
       run([...inputs, '-filter_complex', g, '-map', '[vout]', '-map', '[aout]',
-        '-c:v', 'libx264', '-preset', 'veryfast', '-crf', draft ? '21' : '18', '-maxrate', '12M', '-bufsize', '24M', '-g', String(fps * 2), '-c:a', 'pcm_s16le', tmp]);
+        '-c:v', 'libx264', '-preset', 'veryfast', '-crf', draft ? '21' : '18', '-maxrate', '12M', '-bufsize', '24M', '-g', String(fps * 2), '-c:a', 'pcm_s16le',
+        '-t', (nFrames / fps).toFixed(6), tmp], 6 * 60000 + dMs * 20);
     } catch (e) {
       if (plain.has(k) || !(tIn || lcutUsed)) throw e;
       plain.add(k);
