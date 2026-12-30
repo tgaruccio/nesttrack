@@ -27173,10 +27173,66 @@ function _aicPlanPaint(j){
     + '<span>Tell me every time a lead texts my AI number. <span style="color:var(--text3);">Off: you hear only when it matters (a showing or booking, &ldquo;call me&rdquo;, a question, or stop).</span></span></label>'
     // One switch that holds every automatic AI call and text, for a vacation or a busy week.
     + '<label style="display:flex;align-items:flex-start;gap:8px;margin:0 0 8px;cursor:pointer;"><input type="checkbox" id="aic-pauseall" onchange="_aicPauseAll(this)" style="width:16px;height:16px;margin-top:2px;"/>'
-    + '<span><b>Pause all AI</b> <span style="color:var(--text3);">Holds every automatic AI call and text (AI follow-up and Smart Plan AI steps) until you turn this back off. Call with AI on a client card still works.</span></span></label>'
+    + '<span><b>Pause all AI</b> <span style="color:var(--text3);">Holds every automatic AI call and text (AI follow-up and Smart Plan AI steps) until you turn this back off. One AI call now on a client card still works.</span></span></label>'
+    + '<div id="aic-rules" style="margin:4px 0 10px;"></div>'
     + (j.tester ? '<div style="font-size:11.5px;color:var(--text3);">Owner number. Not billed.</div>' : '<div style="font-size:11.5px;color:var(--text3);">'+(j.periodEnd ? 'Resets ' + new Date(j.periodEnd).toLocaleDateString('en-US',{month:'short',day:'numeric'}) + '. ' : '')+'Start calls from a client\u2019s card or add an AI call step to a Smart Plan. To cancel, use Manage billing.</div>');
   _aicPauseLoad();
+  _aicRulesLoad();
 }
+// AI follow-up rules: new leads from the sources and segments picked here get AI follow-up by themselves.
+var _aicRules = { sources: [], segments: [] };
+function _aicRuleSourceList(){
+  // Lead sources already in the CRM, plus the landing page templates' and custom pages' own.
+  var seen = {}, out = [];
+  var add = function(s){ s = String(s||'').trim(); if (!s || seen[s.toLowerCase()]) return; seen[s.toLowerCase()] = 1; out.push(s); };
+  (_aicRules.sources||[]).forEach(add);
+  try { Object.keys(LP_TEMPLATES).forEach(function(k){ var d = LP_TEMPLATES[k].defaults||{}; if (d.source) add(d.source); }); } catch(e){}
+  try { (_cp && _cp.list || []).forEach(function(p){ if (p && p.name) add('Custom page: '+p.name); }); } catch(e){}
+  var cnt = {}; (allBuyers||myBuyers||[]).forEach(function(b){ var s = String(b && b.source || '').trim(); if (s) cnt[s] = (cnt[s]||0) + 1; });
+  Object.keys(cnt).sort(function(a,b){ return cnt[b]-cnt[a]; }).slice(0, 40).forEach(add);
+  return out;
+}
+async function _aicRulesLoad(){
+  var host = document.getElementById('aic-rules'); if (!host) return;
+  try { var j = await _socialApi('/api/v1/ai-rules'); _aicRules = { sources: j.sources||[], segments: j.segments||[] }; } catch(e){ host.innerHTML = ''; return; }
+  _aicRulesPaint();
+}
+function _aicRulesPaint(){
+  var host = document.getElementById('aic-rules'); if (!host) return;
+  var has = function(list, s){ return list.some(function(x){ return String(x).toLowerCase() === String(s).toLowerCase(); }); };
+  var box = function(kind, s, on){ return '<label style="display:flex;align-items:center;gap:7px;font-size:12.5px;padding:3px 0;cursor:pointer;"><input type="checkbox" class="aic-rule-'+kind+'" value="'+_aicEsc(s)+'"'+(on?' checked':'')+' style="width:15px;height:15px;"/>'+_aicEsc(s)+'</label>'; };
+  var segs = (typeof _allSegments==='function' ? _allSegments() : []).slice();
+  (_aicRules.segments||[]).forEach(function(s){ if (!has(segs, s)) segs.push(s); });
+  var n = (_aicRules.sources||[]).length + (_aicRules.segments||[]).length;
+  host.innerHTML = '<details'+(n?' open':'')+' style="border:1px solid var(--border);border-radius:8px;padding:8px 10px;"><summary style="cursor:pointer;font-weight:700;">Turn on AI follow-up by itself'+(n?' <span style="font-weight:500;color:var(--text3);">('+n+' on)</span>':'')+'</summary>'
+    + '<div style="font-size:11.5px;color:var(--text3);margin:6px 0 8px;">New leads from what you pick get AI follow-up right away. Never your existing contacts.</div>'
+    + '<div style="display:flex;gap:14px;flex-wrap:wrap;">'
+    + '<div style="flex:1;min-width:200px;"><div style="font-size:12px;font-weight:700;color:var(--text3);margin-bottom:3px;">Lead sources</div><div style="max-height:180px;overflow:auto;">'
+    + _aicRuleSourceList().map(function(s){ return box('src', s, has(_aicRules.sources||[], s)); }).join('') + '</div></div>'
+    + '<div style="flex:1;min-width:200px;"><div style="font-size:12px;font-weight:700;color:var(--text3);margin-bottom:3px;">Added to a segment</div><div style="max-height:180px;overflow:auto;">'
+    + (segs.length ? segs.map(function(s){ return box('seg', s, has(_aicRules.segments||[], s)); }).join('') : '<div style="font-size:12px;color:var(--text3);">No segments yet.</div>') + '</div></div>'
+    + '</div>'
+    + '<div id="aic-rules-ask" style="margin-top:8px;"></div>'
+    + '<button class="btn btn-sm btn-g" style="margin-top:8px;" onclick="_aicRulesSave(\'ask\')">Save</button></details>';
+}
+async function _aicRulesSave(existing){
+  var pick = function(kind){ return Array.prototype.slice.call(document.querySelectorAll('.aic-rule-'+kind+':checked')).map(function(e){ return e.value; }); };
+  var ask = document.getElementById('aic-rules-ask');
+  try {
+    var j = await _socialApi('/api/v1/ai-rules', 'POST', { sources: pick('src'), segments: pick('seg'), existing: existing });
+    if (j.needAnswer) {
+      var lines = (j.counts||[]).filter(function(c){ return c.total; }).map(function(c){ return '<b>'+c.total+'</b> '+(c.total===1?'person is':'people are')+' already in <b>'+_aicEsc(c.segment)+'</b> ('+c.eligible+' with an OK for calls and texts).'; }).join('<br>');
+      if (ask) ask.innerHTML = '<div style="padding:9px 11px;background:#FFF7E6;border:1px solid #F3D9A4;border-radius:8px;font-size:12.5px;">'+lines
+        + '<div style="margin-top:6px;">Turn AI follow-up on for them too?</div><div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap;">'
+        + '<button class="btn btn-sm" onclick="_aicRulesSave(\'no\')">No, only new ones</button><button class="btn btn-sm btn-g" onclick="_aicRulesSave(\'yes\')">Yes, them too</button></div></div>';
+      return;
+    }
+    _aicRules = { sources: pick('src'), segments: pick('seg') };
+    _aicRulesPaint();
+    if (typeof showToast==='function') showToast(j.turnedOn ? ('Saved. AI follow-up is on for '+j.turnedOn+' more.') : 'Saved.');
+  } catch(e){ spToast(e.message); }
+}
+window._aicRulesSave = _aicRulesSave;
 async function _aicPauseAll(el){
   var p = !!el.checked;
   try { await _socialApi('/api/v1/ai-pause', 'POST', { paused: p }); if (typeof showToast==='function') showToast(p ? 'All automatic AI calls and texts are paused.' : 'AI is back on.'); }
