@@ -766,11 +766,6 @@ async def handle_media_put(req):
 
 # The light working copy (see ensure_proxy) moves between this agent's two editing servers through storage:
 # the transcribe server makes it during the stutter check, the render server takes it instead of making it again.
-async def handle_proxy_head(req):
-    mid = _mid(req.match_info["mid"])
-    return web.Response(status=200 if mid and os.path.exists(os.path.join(MEDIA, mid + ".proxy.mp4")) else 404)
-
-
 async def handle_proxy_get(req):
     mid = _mid(req.match_info["mid"])
     px = os.path.join(MEDIA, mid + ".proxy.mp4") if mid else ""
@@ -807,8 +802,7 @@ def main():
     app.router.add_delete("/jobs/{jid}", handle_job_delete)
     app.router.add_route("HEAD", "/media/{mid}", handle_media_head)
     app.router.add_post("/media/{mid}", handle_media_put)
-    app.router.add_route("HEAD", "/media/{mid}/proxy", handle_proxy_head)
-    app.router.add_get("/media/{mid}/proxy", handle_proxy_get)
+    app.router.add_get("/media/{mid}/proxy", handle_proxy_get)      # add_get answers HEAD too (no separate HEAD route: aiohttp refuses two)
     app.router.add_post("/media/{mid}/proxy", handle_proxy_put)
     web.run_app(app, host="0.0.0.0", port=8080)
 
