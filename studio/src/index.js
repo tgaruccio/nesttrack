@@ -616,8 +616,11 @@ export class AgentStudio extends DurableObject {
 // so a new clip never waits behind a render.
 function engine(env, uid, lane) {
   if (env.ENGINE_URL) return { fetch: (req) => fetch(new Request(env.ENGINE_URL + new URL(req.url).pathname + new URL(req.url).search, req)) };
-  return env.ENGINE.getByName('engine-' + uid + (lane === 't' ? '-t' : ''));
+  return env.ENGINE.getByName('engine-' + uid + (lane === 't' ? '-t' : '') + ENGINE_GEN);
 }
+// Bumped when a running editing server has to be left behind (e.g. one stuck on an old version): every agent gets a
+// fresh one on the current version; the old one sleeps once nothing calls it. Files are handed over again from storage.
+const ENGINE_GEN = '-g2';
 function laneOf(job) { return job && job.type === 'render' ? 'r' : 't'; }
 function runKey(lane) { return lane === 't' ? 'running_t' : 'running'; }
 
