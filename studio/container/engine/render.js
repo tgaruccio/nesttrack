@@ -484,10 +484,12 @@ function main() {
       const a = picAt(k - 1, true), A = srcOf(a.src);
       const i0 = nIn(); inputs.push('-ss', (a.ms / 1000).toFixed(4), '-t', (tl + 0.2).toFixed(4), '-i', path.resolve(root, A.m.path));
       // xfade needs both sides identical (size, frame rate, pixel format, time base). Phone video is
-      // often variable frame rate, so both sides are pinned to the output's fps and size first.
+      // often variable frame rate, so both sides are pinned to the output's fps and size first, and pinned
+      // again last: on FFmpeg 7 the timing filters in between leave the frame rate unknown ("1/0"), and xfade
+      // then refuses to build ("The inputs needs to be a constant frame rate").
       const norm = `fps=${fps},scale=${F.width}:${F.height},setsar=1,format=yuv420p`;
-      g += `[${i0}:v]${chainFor(A.so, k - 1, 'end')},${norm},tpad=stop_mode=clone:stop_duration=${tl.toFixed(4)},trim=end=${tl.toFixed(4)},setpts=PTS-STARTPTS,settb=AVTB[ta];`
-        + `[${cur}]${norm},settb=AVTB[tb];[ta][tb]xfade=transition=${style}:duration=${tl.toFixed(4)}:offset=0[tx];`;
+      g += `[${i0}:v]${chainFor(A.so, k - 1, 'end')},${norm},tpad=stop_mode=clone:stop_duration=${tl.toFixed(4)},trim=end=${tl.toFixed(4)},setpts=PTS-STARTPTS,settb=AVTB,fps=${fps}[ta];`
+        + `[${cur}]${norm},settb=AVTB,fps=${fps}[tb];[ta][tb]xfade=transition=${style}:duration=${tl.toFixed(4)}:offset=0[tx];`;
       cur = 'tx';
     } else if (tIn && tIn.type === 'jcut') {          // J-cut: this segment's audio starts under the previous picture for ms
       const tl = Math.min(d * 0.8, (tIn.ms || 500) / 1000), a = picAt(k - 1, true), A = srcOf(a.src);
