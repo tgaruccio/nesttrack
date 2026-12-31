@@ -23963,8 +23963,32 @@ async function todoSave() {
   } catch(e) { console.log('todoSave:', e.message); alert('Could not save your to-do change \u2014 check your connection and try again.'); }
 }
 
+// Appointments (NestTrack's appt-… and Google Calendar's cal-…) are set times, not tasks: they show on the
+// to-do list only on their day. Upcoming ones live in the calendar and the daily wrap.
+function _todoIsAppt(t){ var s = String(t && t.id || ''); return s.indexOf('appt-') === 0 || s.indexOf('cal-') === 0; }
+function _todoLocalYmd(){ var d = new Date(); return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0'); }
+// What the list shows: open tasks, plus appointments from today (or earlier, until they're checked off).
+// The same meeting can arrive from both NestTrack and Google Calendar: the calendar copy is hidden
+// when a NestTrack appointment has the same day, time and a name in common.
+function _todoShown(){
+  var today = _todoLocalYmd();
+  var open = _todos.filter(function(t){ return !t.done && !(_todoIsAppt(t) && t.date && t.date > today); });
+  var words = function(x){ return String(x || '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter(function(w){ return w.length >= 4; }); };
+  var norm = function(x){ return String(x || '').toLowerCase().replace(/\s+/g, ''); };
+  var appts = open.filter(function(t){ return String(t.id).indexOf('appt-') === 0; });
+  return open.filter(function(t){
+    if (String(t.id).indexOf('cal-') !== 0) return true;
+    var cw = words(t.text);
+    return !appts.some(function(a){
+      if (a.date !== t.date || norm(a.time) !== norm(t.time)) return false;
+      var aw = words(a.text);
+      var common = ['nesttrack','call','demo','meeting','review','with','appointment','showing','zoom','google','meet'];
+      return cw.some(function(w){ return aw.indexOf(w) !== -1 && common.indexOf(w) === -1; });
+    });
+  });
+}
 function todoUpdateBadge() {
-  var active = _todos.filter(function(t){ return !t.done; }).length;
+  var active = _todoShown().length;
   var badge = document.getElementById('todo-count-badge');
   if (badge) {
     if (active > 0) { badge.textContent = active; badge.style.display = 'inline'; }
@@ -24350,9 +24374,15 @@ function todoRender() {
   }
   if (empty) empty.style.display = 'none';
   var today = new Date(); today.setHours(0,0,0,0);
-  var active = _todos.filter(function(t){ return !t.done; });
+  var active = _todoShown();
   var done = _todos.filter(function(t){ return t.done; });
-  var todayStr = today.toISOString().split('T')[0];
+  if (!active.length && !done.length) {          // only upcoming appointments: nothing to do yet
+    container.innerHTML = '';
+    if (empty) empty.style.display = 'block';
+    todoUpdateBadge();
+    return;
+  }
+  var todayStr = _todoLocalYmd();
   active.sort(function(a, b) {
     var aOver = a.date && a.date < todayStr;
     var bOver = b.date && b.date < todayStr;
